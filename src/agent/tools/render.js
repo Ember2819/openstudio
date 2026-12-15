@@ -5,7 +5,6 @@ import { renderSteps, renderStems } from '../../audio/render.js';
 import { encodeWav } from '../../audio/wav.js';
 import { encodeFlac } from '../../audio/flac.js';
 import { encodeMp3 } from '../../audio/mp3.js';
-import { STEPS_PER_BAR } from '../../state.js';
 import { roleOf } from '../music/roles.js';
 import { flattenSong } from '../music/critique.js';
 import { busiestWindow, measure } from '../stems.js';
@@ -18,7 +17,7 @@ async function stemReport(app, a, steps, channels) {
   const win = a.fromStep !== undefined || a.toStep !== undefined
     ? { from: Math.floor(a.fromStep ?? 0), to: Math.min(steps, Math.ceil(a.toStep ?? steps)) }
     : busiestWindow(store);
-  if (win.to - win.from > 64 * STEPS_PER_BAR) fail('Stems over more than 64 bars take too long: narrow it with fromStep / toStep');
+  if (win.to - win.from > 64 * store.barSteps) fail('Stems over more than 64 bars take too long: narrow it with fromStep / toStep');
   const { notes } = flattenSong(store);
   const players = channels.filter((c) => (notes.get(c.id) ?? []).length).slice(0, 24);
   const mix = await measure(app, { ...win });
@@ -37,7 +36,7 @@ async function stemReport(app, a, steps, channels) {
   }
   const low = rows.filter((r) => ['sub', 'bass', 'lowMid'].includes(r.band) && r.share > 0.12);
   if (low.length > 2) warnings.push(`${low.map((r) => `"${r.name}"`).join(', ')} all sit in the low range and will mask each other: high-pass the chords / pads, or move parts up an octave.`);
-  return { barsMeasured: `${win.from / STEPS_PER_BAR + 1}-${win.to / STEPS_PER_BAR}`, mixRmsDb: Math.round(mix.rmsDb * 10) / 10, mixPeakDb: Math.round(mix.peakDb * 10) / 10, channels: rows, warnings };
+  return { barsMeasured: `${win.from / store.barSteps + 1}-${win.to / store.barSteps}`, mixRmsDb: Math.round(mix.rmsDb * 10) / 10, mixPeakDb: Math.round(mix.peakDb * 10) / 10, channels: rows, warnings };
 }
 
 export const tools = [
@@ -105,10 +104,10 @@ export const tools = [
         const stepDur = 60 / proj.bpm / 4;
         const at = (step) => (scope === 'song' ? transport.tempo.timeAt(step) : step * stepDur);
         const result = {
-          scope, channel: only?.id ?? null, steps, bars: steps / STEPS_PER_BAR, bpm: proj.bpm, sampleRate,
+          scope, channel: only?.id ?? null, steps, bars: steps / store.barSteps, bpm: proj.bpm, sampleRate,
           bandsHz: Object.fromEntries(BANDS.map(([name, lo, hi]) => [name, `${lo}-${hi}`])),
           ...analyze(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate, {
-            windowSeconds: STEPS_PER_BAR * stepDur,
+            windowSeconds: store.barSteps * stepDur,
             from: at(a.fromStep ?? 0),
             to: a.toStep === undefined ? undefined : at(a.toStep),
           }),

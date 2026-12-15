@@ -1,11 +1,11 @@
 name: Release builds
-description: >-
-  Builds distributable OpenStudio packages for x64 and ARM64. Windows produces
-  standalone portable .exe files, Linux .AppImage files, and macOS .dmg files.
-# Manual only ("Run workflow" in the Actions tab) — releases are never created
-# automatically, not on branch or tag pushes. This does a test build of the
-# current branch; the packages are uploaded as workflow artifacts and can be
-# published to the releases page by hand if wanted.
+# Builds distributable OpenStudio packages for x64 and ARM64: standalone portable .exe files for Windows, .AppImage, .deb
+# and .rpm for Linux, and .dmg files for macOS.
+#
+# Manual only ("Run workflow" in the Actions tab) — releases are never created automatically, not on branch or tag
+# pushes. This does a test build of the current branch; the packages are uploaded as workflow artifacts and can be
+# published to the releases page by hand if wanted. The file names matter: the app's updater looks for them
+# (src-tauri/src/updater.rs).
 
 on:
   workflow_dispatch:
@@ -19,22 +19,47 @@ concurrency:
 
 jobs:
   build:
-    name: Build (${{ matrix.os }})
+    name: Build (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest # standalone portable .exe
-          - os: ubuntu-latest # .AppImage
-          - os: macos-latest # .dmg (unsigned)
+          # the oldest Ubuntu with WebKitGTK 4.1, so the packages run on as many distributions as possible
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'appimage,deb,rpm', runtime: x86_64 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, bundles: 'appimage,deb,rpm', runtime: aarch64 }
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: windows-arm64, os: windows-latest, target: aarch64-pc-windows-msvc }
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin, bundles: dmg }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, bundles: dmg }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
+
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libasound2-dev librsvg2-dev patchelf rpm xdg-utils file \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-pulseaudio
+
+      - name: Rust target
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.target }}
 
       - name: Install dependencies
         run: npm ci
@@ -45,62 +70,39 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Stamp build number
-        # lets the installed app compare itself with the newest release (see updater.js)
-        run: node scripts/stamp-build.mjs
+      - name: Build
+        # the build number lets the installed app compare itself with the newest release (src-tauri/src/updater.rs)
+        run: npx tauri build --target ${{ matrix.target }} ${{ matrix.bundles && format('--bundles {0}', matrix.bundles) || '--no-bundle' }}
         env:
-          BUILD_NUMBER: ${{ github.run_number }}
+          OPENSTUDIO_BUILD: ${{ github.run_number }}
+          APPIMAGE_EXTRACT_AND_RUN: 1 # the bundling tools are AppImages themselves, and the runners have no FUSE
 
-      - name: Package distributable(s)
-        run: npx electron-builder --publish never
-        env:
-          # Skip macOS code-signing; the .dmg is left unsigned
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Collect the packages under their release names
+        run: |
+          out="src-tauri/target/${{ matrix.target }}/release"
+          name="OpenStudio-$(node -p "require('./package.json').version")-${{ matrix.name }}"
+          mkdir -p release
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$out/openstudio.exe" "release/$name-portable.exe"
+          else
+            for ext in $(tr ',' ' ' <<< "${{ matrix.bundles }}"); do
+              [ "$ext" = appimage ] && suffix=AppImage || suffix=$ext
+              cp "$out/bundle/$ext/"*."$suffix" "release/$name.$suffix"
+            done
+          fi
+          ls -l release
 
       - name: Splice in the FUSE-free static AppImage runtime
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          # electron-builder's AppImage runtime dlopen()s libfuse.so.2, which
-          # modern distros don't ship by default, so a downloaded AppImage
-          # fails to launch out of the box. Splice in the official statically
-          # linked runtime (libfuse2 compiled in) instead; the squashfs
-          # payload is untouched.
-          pin=20251108
-          base="https://github.com/AppImage/type2-runtime/releases/download/${pin}"
-          mkdir -p runtime
-          curl -fsSL -o runtime/runtime-x86_64 "$base/runtime-x86_64"
-          curl -fsSL -o runtime/runtime-aarch64 "$base/runtime-aarch64"
-          chmod +x runtime/runtime-*
-          for f in release/*.AppImage; do
-            case "$f" in
-              *x86_64*) arch=x86_64 ;;
-              *arm64*) arch=aarch64 ;;
-              *) echo "Unknown architecture in $f" >&2; exit 1 ;;
-            esac
-            node scripts/repack-appimage.mjs "$f" "runtime/runtime-${arch}"
-          done
-
-      - name: Normalize Linux architecture suffix
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          # electron-builder names deb packages "amd64" and rpm packages
-          # "x86_64"/"aarch64"; normalize to "x64"/"arm64" so artifact names
-          # are consistent across all platforms and package formats
-          shopt -s nullglob
-          for f in release/*x86_64*; do mv "$f" "${f/x86_64/x64}"; done
-          for f in release/*amd64*; do mv "$f" "${f/amd64/x64}"; done
-          for f in release/*aarch64*; do mv "$f" "${f/aarch64/arm64}"; done
+          # a runtime that dlopen()s libfuse.so.2 fails on modern distros, which don't ship it by default. Splice in the
+          # official statically linked runtime (libfuse2 compiled in) instead; the squashfs payload is untouched.
+          curl -fsSL -o runtime "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${{ matrix.runtime }}"
+          node scripts/repack-appimage.mjs release/*.AppImage runtime
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: openstudio-${{ matrix.os }}
-          path: |
-            release/*.exe
-            release/*.AppImage
-            release/*.deb
-            release/*.rpm
-            release/*.dmg
+          name: openstudio-${{ matrix.name }}
+          path: release/*
           if-no-files-found: error

@@ -881,9 +881,9 @@ export function createPlaylist(app) {
     } else if (store.samples.has(sampleId)) {
       await placeAudio(sampleId, track, start);
     } else {
-      for (const file of e.dataTransfer.files) {
+      for (const file of files) { // the event's own list is emptied once the first file has been awaited
         if (/\.(mid|midi|rmi)$/i.test(file.name)) { await app.actions.importMidiFile(file, { track: track++, start }); continue; }
-        if (!/^audio\//.test(file.type) && !/\.(wav|mp3|ogg|flac|aac|m4a)$/i.test(file.name)) continue;
+        if (!/^audio\//.test(file.type) && !/\.(wav|mp3|ogg|flac|aiff?|aac|m4a)$/i.test(file.name)) continue;
         const id = store.addSample(file.name, await file.arrayBuffer());
         await placeAudio(id, track++, start);
       }

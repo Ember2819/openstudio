@@ -4,14 +4,11 @@ node_modules/
 # large audio assets are downloaded by `npm run assets` (see assets/CREDITS.md)
 assets/soundfonts/*.sf2
 
-# build output / packaging
+# build output / packaging (src-tauri/ has its own .gitignore)
 dist/
 out/
 release/
 *.tgz
-
-# stamped by CI so the app knows its build number
-buildinfo.json
 
 # logs, caches, temp
 *.log

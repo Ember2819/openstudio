@@ -6,7 +6,7 @@ const label = (version, build) => `${version}${build ? ` (build ${build})` : ''}
 
 /**
  * In-app updates: checks GitHub for a newer release and, on one click, downloads and installs it.
- * All network and file work happens in the main process (main.js / updater.js); this is only the UI.
+ * All network and file work happens on the native side (src-tauri/src/updater.rs); this is only the UI.
  */
 export function createUpdater(app) {
   const api = window.studioAPI?.updates;
@@ -68,26 +68,24 @@ export function createUpdater(app) {
     const dlg = progressDialog('Updating OpenStudio', 'Starting download…');
     let cancelled = false;
     dlg.done.then(() => { cancelled = true; api.cancel(); });
-    const off = api.onProgress(({ received, total }) => {
+    const onProgress = ({ received, total }) => {
       dlg.set(total ? received / total : null, total ? `Downloading… ${mb(received)} of ${mb(total)}` : `Downloading… ${mb(received)}`);
-    });
+    };
 
     let result;
     try {
-      result = await api.install();
+      result = await api.install(onProgress);
     } catch (err) {
       if (!cancelled) {
         dlg.close();
-        await messageDialog('Update failed', err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+        await messageDialog('Update failed', err.message);
       }
       return;
-    } finally {
-      off();
     }
     dlg.close();
 
     if (result.action === 'manual') {
-      await messageDialog('Update downloaded', app.store && info.platform === 'darwin'
+      await messageDialog('Update downloaded', app.store && info.platform === 'macos'
         ? `The installer was opened from:\n${result.path}\n\nDrag OpenStudio into Applications to finish updating.`
         : `Saved to:\n${result.path}\n\nClose OpenStudio and run the new version to finish updating.`);
       return;

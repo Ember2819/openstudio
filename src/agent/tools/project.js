@@ -4,7 +4,7 @@ import { summarize, transportInfo } from '../describe.js';
 import { importMidi, parseMidi } from '../../midiimport.js';
 import { buildMidi } from '../../midifile.js';
 import { parseFlp, importFlp, flpSamplePaths } from '../../flp.js';
-import { STEPS_PER_BAR, validTimeSig } from '../../state.js';
+import { validTimeSig } from '../../state.js';
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -226,7 +226,7 @@ export const tools = [
         case 'toggle': t.togglePlay(); break;
         case 'seek': {
           if (a.step === undefined && a.bar === undefined) fail('seek needs step or bar');
-          t.seek(a.step ?? (a.bar - 1) * STEPS_PER_BAR);
+          t.seek(a.step ?? (a.bar - 1) * app.store.barSteps);
           break;
         }
         default: break;

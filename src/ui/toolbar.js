@@ -42,7 +42,7 @@ export function createToolbar(app) {
       { label: 'Save', shortcut: keymap.label('save'), action: () => actions.saveProject(false) },
       { label: 'Save as…', shortcut: keymap.label('save-as'), action: () => actions.saveProject(true) },
       { separator: true },
-      { label: 'Open demo project', action: actions.loadDemo },
+      { label: 'Open demo project', action: actions.openDemo },
       { label: 'Import sample…', action: actions.addSamplerFromFile },
       { label: 'Import MIDI file…', action: () => actions.importMidiFile() },
       { separator: true },

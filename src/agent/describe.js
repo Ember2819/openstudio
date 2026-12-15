@@ -1,7 +1,7 @@
 // Read-only views of the project for agents: compact, named, and without the 125 empty mixer/playlist tracks.
 import { PARAM_META } from '../audio/instruments.js';
 import { noteName } from '../util.js';
-import { MIXER_TRACKS, STEPS_PER_BAR } from '../state.js';
+import { MIXER_TRACKS } from '../state.js';
 import { round } from './helpers.js';
 import { roleOf } from './music/roles.js';
 
@@ -108,7 +108,7 @@ export function summarize(app) {
     transport: transportInfo(app),
     channels: p.channels.map((c) => channelInfo(app, c)),
     patterns: p.patterns.map((pat) => patternInfo(store, pat)),
-    playlist: { clipCount: p.playlist.clips.length, endStep: end, endBar: end / STEPS_PER_BAR, tracks: usedTracks },
+    playlist: { clipCount: p.playlist.clips.length, endStep: end, endBar: end / store.barSteps, tracks: usedTracks },
     mixer: mixerTracks,
     automations: p.automations.map((a) => automationInfo(store, a)),
     samples: [...store.samples].map(([id, s]) => ({ id, name: s.name, bytes: s.data.byteLength })),

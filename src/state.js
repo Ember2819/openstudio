@@ -61,6 +61,7 @@ export class Store extends Emitter {
     this.redoStack = [];
     this.dirty = false;
     this.filePath = null;
+    this.session = 0; // counts the projects opened since the start
     this.resetToDefault();
   }
 
@@ -89,6 +90,7 @@ export class Store extends Emitter {
   }
 
   finishLoad() {
+    this.session++;
     this.undoStack = [];
     this.redoStack = [];
     this.dirty = false;
@@ -113,6 +115,7 @@ export class Store extends Emitter {
     if (!this.undoStack.length) return false;
     this.redoStack.push(this.snapshot());
     this.project = JSON.parse(this.undoStack.pop());
+    this.dirty = true; // no longer what was last saved
     this.emit('project', { history: true });
     return true;
   }
@@ -121,6 +124,7 @@ export class Store extends Emitter {
     if (!this.redoStack.length) return false;
     this.undoStack.push(this.snapshot());
     this.project = JSON.parse(this.redoStack.pop());
+    this.dirty = true;
     this.emit('project', { history: true });
     return true;
   }

@@ -5,6 +5,34 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 
 ## [Unreleased]
 
+### Changed
+- **OpenStudio now runs on [Tauri](https://tauri.app) instead of Electron.** The app uses the webview of the system
+  (WebView2 on Windows, WebKit on macOS and Linux) instead of shipping a browser of its own. Windows, files, the updater
+  and the MCP server are written in Rust (`src-tauri/`); the interface and the audio engine are the same code as before.
+  - Sample folders and recent files are taken over from the previous version. The theme, window layout, shortcuts and an
+    unsaved autosave are not, as the old browser profile can't be read: save your work before updating.
+  - The packages keep their names, so the in-app updater of earlier versions finds them.
+  - Building from source needs [Rust](https://rustup.rs) and, on Linux, WebKitGTK 4.1 (see the README).
+  - MIDI input is opened by the native side, so it works the same in every webview, and devices can be plugged in at any time.
+
+### Fixed
+- **Work could be lost**: undoing or redoing after a save did not count as a change, *Open demo project* replaced unsaved
+  work without asking (and Save then overwrote your project with the demo), edits made while a save was running were
+  marked as saved, and a full disk during a save could destroy the project file, or stop autosave for good.
+- **Failed saves, exports and imports are reported** instead of silently doing nothing.
+- **Clips that don't start on a step play correctly**: audio clips off the grid (such as recorded takes) were silent, and
+  pattern clips lost the notes before the next step.
+- **Recording**: pressing Play right after Stop lost the new take, and the input device could stay open after Record was
+  switched off.
+- Dropping an `.osp` project on the window opens it.
+- Unplugging or switching off a MIDI device releases the keys held on it.
+- Dropping a sample on a multi-sample channel replaces its zones, which kept playing the old samples.
+- *Reset* on a mixer track also routes it to the master again.
+- FLAC and 16-bit WAV used a different scale for the two halves of the wave; they now decode to exactly the samples written.
+- Dropping several files on the playlist or the channel rack adds all of them, and the playlist takes `.aiff`.
+- Agents: bar numbers follow the time signature, and `~` in project paths is resolved.
+- *Help → About* shows the version that is running.
+
 ## [1.0.2]
 
 ### Fixed

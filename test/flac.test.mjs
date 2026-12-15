@@ -43,7 +43,7 @@ test('the reference decoder reads it back bit for bit', { skip: !hasFlac && 'fla
     for (let i = 0; i < b.length; i += 97) {
       for (let c = 0; c < ch; c++) {
         const s = Math.max(-1, Math.min(1, b.d[c][i]));
-        assert.equal(raw.readInt16LE((i * ch + c) * 2), Math.round(s < 0 ? s * 0x8000 : s * 0x7fff));
+        assert.equal(raw.readInt16LE((i * ch + c) * 2), Math.min(0x7fff, Math.round(s * 0x8000)));
       }
     }
   }

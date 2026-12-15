@@ -160,7 +160,7 @@ export function createChannelRack(app) {
     const libSample = Number(e.dataTransfer.getData('text/openstudio-sample'));
     if (libFile) samples.push({ name: libFile.split(/[\\/]/).pop(), data: (await app.browser.readFile(libFile)).slice(0) });
     else if (store.samples.has(libSample)) samples.push({ id: libSample, name: store.samples.get(libSample).name });
-    else for (const f of e.dataTransfer.files) if (/^audio\//.test(f.type) || /\.(wav|mp3|ogg|flac|aiff?|m4a|aac)$/i.test(f.name)) samples.push({ name: f.name, data: await f.arrayBuffer() });
+    else for (const f of files) if (/^audio\//.test(f.type) || /\.(wav|mp3|ogg|flac|aiff?|m4a|aac)$/i.test(f.name)) samples.push({ name: f.name, data: await f.arrayBuffer() });
     if (!samples.length) return;
     store.checkpoint();
     samples.forEach((smp, k) => {
@@ -170,6 +170,7 @@ export function createChannelRack(app) {
         target.sampleId = id;
         target.name = name;
         delete target.slices;
+        delete target.zones; // they would keep playing the old samples
       } else {
         const ch = store._addChannel({ name, type: 'sampler', sampleId: id });
         store.project.selected.channel = ch.id;

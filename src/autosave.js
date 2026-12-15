@@ -23,6 +23,7 @@ async function tx(mode, fn) {
       const req = fn(t.objectStore(STORE));
       t.oncomplete = () => resolve(req?.result);
       t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error); // a full disk aborts without an error event
     });
   } finally {
     db.close();

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OpenStudio",
+  "mainBinaryName": "openstudio",
+  "identifier": "dev.openstudio.app",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeDevCommand": { "script": "node scripts/stage-frontend.mjs", "cwd": "..", "wait": true },
+    "beforeBuildCommand": { "script": "node scripts/stage-frontend.mjs", "cwd": ".." }
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage", "deb", "rpm", "dmg"],
+    "category": "Music",
+    "shortDescription": "Pattern-based digital audio workstation",
+    "publisher": "OpenStudio",
+    "license": "MIT",
+    "homepage": "https://github.com/Ember2819/openstudio",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "linux": {
+      "appimage": { "bundleMediaFramework": true },
+      "deb": { "section": "sound", "depends": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"] },
+      "rpm": { "depends": ["gstreamer1-plugins-base", "gstreamer1-plugins-good"] }
+    },
+    "macOS": { "signingIdentity": "-" }
+  }
+}

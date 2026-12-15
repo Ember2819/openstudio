@@ -1,4 +1,4 @@
-// MCP tool layer. The main process hosts the actual MCP server (mcp/); this module defines the tools it
+// MCP tool layer. The native side hosts the actual MCP server (src-tauri/src/mcp/); this module defines the tools it
 // exposes, runs them against the live project, and reports back. Every tool works through the same Store /
 // Transport / Engine the UI uses, so whatever an agent does shows up in the windows immediately and lands on
 // the undo stack.
@@ -36,7 +36,7 @@ export async function runTool(app, name, args = {}, tools = TOOLS) {
   if (problem) return { ok: false, error: `Invalid arguments for ${name}: ${problem}` };
   try {
     const value = await tool.run(args, app);
-    // plain JSON only: results cross the IPC boundary and become MCP text content
+    // plain JSON only: results cross the bridge to the native side and become MCP text content
     return { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
   } catch (err) {
     if (!(err instanceof ToolError)) console.error(`[agent] ${name} failed`, err);
@@ -44,18 +44,15 @@ export async function runTool(app, name, args = {}, tools = TOOLS) {
   }
 }
 
-/** Main-process errors arrive wrapped by Electron ("Error invoking remote method …: Error: ENOENT …"). */
-const unwrap = (err) => new ToolError(String(err?.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
-
 function fileAccess(api) {
   return {
-    read: (path) => api.readFile(path).catch((e) => { throw unwrap(e); }),
-    write: (path, data) => api.writeFile(path, data).catch((e) => { throw unwrap(e); }),
+    read: (path) => api.readFile(path).catch((e) => { throw new ToolError(e.message); }),
+    write: (path, data) => api.writeFile(path, data).catch((e) => { throw new ToolError(e.message); }),
   };
 }
 
 /**
- * Connect the app to the MCP server running in the main process. Resolves to the agent handle
+ * Connect the app to the MCP server running on the native side. Resolves to the agent handle
  * ({ url, on('activity') }) or null when the server is disabled.
  */
 export async function installAgent(app) {
@@ -68,7 +65,8 @@ export async function installAgent(app) {
 
   // one call at a time: tools edit shared state and some (render) are async
   let queue = Promise.resolve();
-  api.onCall((name, args) => {
+  app.agent = agent;
+  await api.register(describeTools(), (name, args) => {
     const job = queue.then(async () => {
       agent.emit('activity', { name, running: true });
       const res = await runTool(app, name, args);
@@ -79,7 +77,5 @@ export async function installAgent(app) {
     queue = job.catch(() => {});
     return job;
   });
-  api.register(describeTools());
-  app.agent = agent;
   return agent;
 }
