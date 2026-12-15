@@ -29,9 +29,10 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
     if (len === undefined) { len = store.patternSteps(pat); opts.lengths?.set(pat.id, len); }
     return len;
   };
-  const emit = (pat, local) => {
-    const at = local + over; // where in the pattern we are right now
-    const shift = Math.floor(local) % 2 === 1 ? swing * sd * 0.5 : 0;
+  // play the notes of a pattern between `lo` and `hi` (song steps, at most one apart); `local` is where `lo` is in it
+  const emit = (pat, local, lo, hi) => {
+    const len = lengthOf(pat);
+    const when = time + (lo - step - over) * sd;
     for (const ch of proj.channels) {
       if (ch.mute || (anySolo && !ch.solo)) continue;
       const notes = pat.notes[ch.id];
@@ -39,13 +40,15 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       let slides = null;
       for (const n of notes) {
         if (n.m) continue;
-        if (n.s >= at - 1e-6 && n.s < local + 1 - 1e-6) {
-          // slide notes bend what is sounding, so they go after the notes that start with them
-          if (n.sl) (slides ??= []).push(n);
-          else engine.playNote(ch, n.p, n.v, time + shift + (n.s - at) * sd, n.l * sd, n.pan || n.fine || n.mx || n.my ? n : null);
-        }
+        // a pattern that does not sit on the grid can wrap around within the step
+        const into = (n.s >= local - 1e-6 ? n.s : n.s + len) - local;
+        if (into >= hi - lo - 1e-6) continue;
+        const at = when + into * sd + (Math.floor(n.s + 1e-6) % 2 === 1 ? swing * sd * 0.5 : 0);
+        // slide notes bend what is sounding, so they go after the notes that start with them
+        if (n.sl) (slides ??= []).push([n, at]);
+        else engine.playNote(ch, n.p, n.v, at, n.l * sd, n.pan || n.fine || n.mx || n.my ? n : null);
       }
-      if (slides) for (const n of slides) engine.playNote(ch, n.p, n.v, time + shift + (n.s - at) * sd, n.l * sd, n);
+      if (slides) for (const [n, at] of slides) engine.playNote(ch, n.p, n.v, at, n.l * sd, n);
     }
   };
 
@@ -53,12 +56,16 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   const songFallback = proj.mode === 'song' && !opts.only && !proj.playlist.clips.some((c) => !c.mute && (c.type || 'pattern') !== 'auto' && !proj.playlist.tracks[c.track]?.mute);
   if (proj.mode === 'pattern' || songFallback) {
     const pat = store.currentPattern;
-    if (pat) emit(pat, step % lengthOf(pat));
+    if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, step + 1);
     return;
   }
 
   for (const clip of proj.playlist.clips) {
-    if (clip.mute || step < clip.start || step >= clip.start + clip.len) continue;
+    // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
+    const lo = Math.max(step + over, clip.start);
+    const hi = Math.min(step + 1, clip.start + clip.len);
+    if (clip.mute || hi - lo < 1e-6) continue;
+    const when = time + (lo - step - over) * sd;
     // opts.only: render just these clips (automation keeps applying)
     if (opts.only && clip.type !== 'auto' && !opts.only.has(clip.id)) continue;
     const track = proj.playlist.tracks[clip.track];
@@ -68,13 +75,12 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       const pat = store.pattern(clip.pat);
       if (!pat) continue;
       const len = lengthOf(pat);
-      emit(pat, (((step - clip.start + clip.offset) % len) + len) % len);
+      emit(pat, (((lo - clip.start + clip.offset) % len) + len) % len, lo, hi);
     } else if (type === 'audio') {
-      const at = opts.from ?? step; // where we are in the song on a part-way resume
-      if (step !== clip.start && !(opts.first && at > clip.start)) continue;
+      if (clip.start < step + over - 1e-6 && !opts.first) continue; // already playing
       const sample = store.samples.get(clip.sampleId);
       if (!sample?.buffer) continue;
-      const into = Math.max(0, at - clip.start);
+      const into = lo - clip.start; // part-way in after a start or seek
       // tempo-following clips: `stretch` keeps the pitch, `resample` speeds up / slows down like a record
       // `pitch` (semitones) shifts without changing the length: time-stretch by 1/r, then play r times faster
       const st = clip.stretch;
@@ -84,16 +90,15 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       let buffer = sample.buffer;
       const rate = (st?.mode === 'resample' ? speed : 1) * r;
       if (Math.abs(timeSpeed - 1) > 1e-4 && engine.stretchedBuffer) buffer = engine.stretchedBuffer(sample, timeSpeed);
-      engine.playAudio(buffer, track?.mixer ?? 0, time, (clip.offset + into) * sd * rate, (clip.len - into) * sd, clip.gain ?? 1,
+      engine.playAudio(buffer, track?.mixer ?? 0, when, (clip.offset + into) * sd * rate, (clip.len - into) * sd, clip.gain ?? 1,
         { reverse: clip.reverse, fadeIn: (clip.fadeIn || 0) * sd, fadeOut: (clip.fadeOut || 0) * sd, into: into * sd, rate });
     } else if (type === 'auto') {
       const auto = store.automation(clip.autoId);
       if (!auto || auto.target?.kind === 'tempo' || !targetValid(store, auto.target)) continue; // tempo: see tempo.js
-      const at = opts.from ?? step;
-      const local = at - clip.start + (clip.offset || 0);
+      const local = lo - clip.start + (clip.offset || 0);
       const v0 = normToValue(store, auto.target, curveAt(auto.points, local));
-      const v1 = normToValue(store, auto.target, curveAt(auto.points, local + 1));
-      applyTarget(store, engine, auto.target, v0, time, v1, time + (1 - over) * sd);
+      const v1 = normToValue(store, auto.target, curveAt(auto.points, local + hi - lo));
+      applyTarget(store, engine, auto.target, v0, when, v1, when + (hi - lo) * sd);
     }
   }
 }
@@ -253,7 +258,7 @@ export class Transport extends Emitter {
       this.engine.killAll();
       this._arm(step);
       this.nextTime = this.ctx.currentTime + 0.03;
-      this.emit('jump', { time: this.nextTime, step: this.nextStep });
+      this.emit('jump', { time: this.nextTime, step });
     }
     this.emit('change');
   }

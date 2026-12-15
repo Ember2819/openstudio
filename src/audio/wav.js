@@ -30,7 +30,7 @@ export function encodeWav(buffer, { float = false } = {}) {
         continue;
       }
       const s = Math.max(-1, Math.min(1, data[c][i]));
-      v.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      v.setInt16(off, Math.min(0x7fff, Math.round(s * 0x8000)), true);
       off += 2;
     }
   }

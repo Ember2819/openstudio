@@ -1,4 +1,4 @@
-// Audio recording through Chromium's fake input device (a beeping test tone). Runs inside the renderer.
+// Audio recording through the webview's mock input device (a test tone). Runs inside the app.
 (async () => {
   const a = window.openstudio;
   const s = a.store;
@@ -14,7 +14,7 @@
   t.setRecordAudio(true);
   t.setRecording(true);
   ok('arming opens the input device', await until(() => a.recorder.armed));
-  ok('audio recording switches to song mode', t.mode === 'song');
+  ok('audio recording switches to song mode', await until(() => t.mode === 'song'));
   ok('the input has signal', await until(() => a.recorder.level > 0.01, 3000));
 
   t.seek(16);
@@ -60,6 +60,23 @@
 
   t.setRecording(false);
   ok('turning recording off closes the device', await until(() => !a.recorder.armed, 2000));
+
+  // playing again right after a stop, while the first take is still being finished
+  const audioClips = () => s.project.playlist.clips.filter((c) => c.type === 'audio').length;
+  t.setRecording(true);
+  await until(() => a.recorder.armed);
+  t.seek(0);
+  t.play();
+  await wait(700);
+  t.stop();
+  t.play();
+  await wait(900);
+  // …and switching recording off in the middle of a take
+  t.setRecording(false);
+  ok('stop and play in quick succession gives two takes', await until(() => audioClips() === 2, 3000));
+  ok('switching recording off during a take closes the device', await until(() => !a.recorder.armed, 2000));
+  t.stop();
+
   // monitoring: the input plays through a mixer track (its meter moves) without recording
   await a.recorder.setMonitor(5);
   ok('monitoring opens the input', await until(() => a.recorder.armed));

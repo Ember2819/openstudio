@@ -117,3 +117,14 @@ test('load can take samples as raw buffers (autosave recovery)', () => {
   assert.equal(other.samples.get(id).data, data);
   assert.ok(other.project.nextId > id);
 });
+
+test('undo and redo after a save count as unsaved changes', () => {
+  const s = new Store();
+  s.addPattern('Verse');
+  s.dirty = false; // saved
+  s.undo();
+  assert.equal(s.dirty, true);
+  s.dirty = false;
+  s.redo();
+  assert.equal(s.dirty, true);
+});

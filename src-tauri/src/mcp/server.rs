@@ -1,0 +1,323 @@
+//! A small Model Context Protocol server over the "Streamable HTTP" transport. It is stateless (no sessions, no SSE
+//! stream): every POST carries one JSON-RPC message (or a batch) and is answered with plain JSON, which every MCP
+//! client is required to accept. It only knows about tools; what the tools do is supplied by a [`Backend`].
+
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+
+use axum::body::{to_bytes, Body};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use futures_util::future::{join_all, BoxFuture};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+const SUPPORTED_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const MAX_BODY: usize = 16 * 1024 * 1024;
+/// Beyond this we stop reading and drop the connection: nothing legitimate is that large.
+const DRAIN_CAP: usize = 64 * 1024 * 1024;
+
+pub const PARSE: i64 = -32700;
+pub const INVALID_REQUEST: i64 = -32600;
+pub const METHOD_NOT_FOUND: i64 = -32601;
+pub const INVALID_PARAMS: i64 = -32602;
+pub const INTERNAL: i64 = -32603;
+
+#[derive(Debug)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl RpcError {
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+pub trait Backend: Send + Sync + 'static {
+    /// Tool definitions: `[{ name, description, inputSchema, annotations? }]`
+    fn list_tools(&self) -> BoxFuture<'_, Result<Vec<Value>, RpcError>>;
+    /// A CallToolResult: `{ content, structuredContent?, isError? }`. Errors are protocol-level (an unknown tool).
+    fn call_tool(&self, name: String, args: Value) -> BoxFuture<'_, Result<Value, RpcError>>;
+}
+
+pub struct Server<B> {
+    pub backend: B,
+    pub name: &'static str,
+    pub version: String,
+    pub instructions: &'static str,
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+impl<B: Backend> Server<B> {
+    async fn run(&self, method: &str, params: Option<&Value>) -> Result<Value, RpcError> {
+        match method {
+            "initialize" => {
+                let asked = params.and_then(|p| p.get("protocolVersion")).and_then(Value::as_str);
+                let version = asked.filter(|v| SUPPORTED_VERSIONS.contains(v)).unwrap_or(SUPPORTED_VERSIONS[0]);
+                Ok(json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": self.name, "version": self.version },
+                    "instructions": self.instructions,
+                }))
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({ "tools": self.backend.list_tools().await? })),
+            "tools/call" => {
+                let name =
+                    params.and_then(|p| p.get("name")).and_then(Value::as_str).ok_or_else(|| RpcError::new(INVALID_PARAMS, "tools/call needs a tool name"))?;
+                let args = match params.and_then(|p| p.get("arguments")) {
+                    None | Some(Value::Null) => json!({}),
+                    Some(args @ Value::Object(_)) => args.clone(),
+                    Some(_) => return Err(RpcError::new(INVALID_PARAMS, "Tool arguments must be an object")),
+                };
+                self.backend.call_tool(name.to_string(), args).await
+            }
+            _ => Err(RpcError::new(METHOD_NOT_FOUND, format!("Method not found: {method}"))),
+        }
+    }
+
+    /// The response to a message, or None for notifications and client responses.
+    async fn handle(&self, msg: &Value) -> Option<Value> {
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        // JSON-RPC ids are strings or numbers (absent for notifications); anything else is a protocol error
+        if !(id.is_null() || id.is_number() || id.is_string()) {
+            return Some(rpc_error(Value::Null, INVALID_REQUEST, "The request id must be a string or a number"));
+        }
+        if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(rpc_error(id, INVALID_REQUEST, "Not a JSON-RPC 2.0 message"));
+        }
+        let method = msg.get("method").and_then(Value::as_str)?; // a response to a server request: we never send any
+        if id.is_null() {
+            return None; // a notification (initialized, cancelled, …)
+        }
+        Some(match self.run(method, msg.get("params")).await {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(err) => rpc_error(id, err.code, &err.message),
+        })
+    }
+}
+
+/// Only loopback hosts / origins are served, so a web page cannot reach the server (DNS rebinding, CSRF).
+fn is_loopback(host: &str) -> bool {
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|h| h.eq_ignore_ascii_case(host))
+}
+
+fn host_allowed(headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else { return false };
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    is_loopback(name)
+}
+
+fn origin_allowed(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else { return true }; // not a browser request
+    let Some(url) = origin.to_str().ok().and_then(|o| url::Url::parse(o).ok()) else { return false };
+    matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(is_loopback)
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    kind.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("application/json")
+}
+
+fn reply(status: StatusCode, body: Option<Value>) -> Response {
+    let body = body.map(|b| Body::from(b.to_string())).unwrap_or_else(Body::empty);
+    let mut res = Response::new(body);
+    *res.status_mut() = status;
+    res.headers_mut().insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        res.headers_mut().insert(header::ALLOW, "POST".parse().unwrap());
+    }
+    res
+}
+
+async fn serve_request<B: Backend>(State(server): State<Arc<Server<B>>>, req: Request) -> Response {
+    let refuse = |status, code, message| reply(status, Some(rpc_error(Value::Null, code, message)));
+    let (parts, body) = req.into_parts();
+    let problem = if !host_allowed(&parts.headers) || !origin_allowed(&parts.headers) {
+        Some((StatusCode::FORBIDDEN, "Forbidden host or origin"))
+    } else if parts.uri.path() != "/mcp" {
+        Some((StatusCode::NOT_FOUND, "The MCP endpoint is /mcp"))
+    } else if parts.method != Method::POST {
+        Some((StatusCode::METHOD_NOT_ALLOWED, "Use POST"))
+    } else if !is_json(&parts.headers) {
+        Some((StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json"))
+    } else {
+        None
+    };
+
+    // always read the whole request before answering: replying on an unread body makes the client's socket get reset,
+    // which would also kill its next request on that keep-alive connection
+    let Ok(data) = to_bytes(body, DRAIN_CAP).await else {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, INVALID_REQUEST, "Request too large");
+    };
+    if let Some((status, message)) = problem {
+        return refuse(status, INVALID_REQUEST, message);
+    }
+    if data.len() > MAX_BODY {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, INVALID_REQUEST, "Request too large");
+    }
+    let out = match serde_json::from_slice::<Value>(&data) {
+        Err(_) => return refuse(StatusCode::BAD_REQUEST, PARSE, "Parse error"),
+        Ok(Value::Array(batch)) if batch.is_empty() => return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "Empty batch"),
+        Ok(Value::Array(batch)) => {
+            let replies: Vec<Value> = join_all(batch.iter().map(|m| server.handle(m))).await.into_iter().flatten().collect();
+            (!replies.is_empty()).then_some(Value::Array(replies))
+        }
+        Ok(msg) => server.handle(&msg).await,
+    };
+    match out {
+        Some(out) => reply(StatusCode::OK, Some(out)),
+        None => reply(StatusCode::ACCEPTED, None),
+    }
+}
+
+/// Listen on `port` (0 = any free one) of the loopback interface. Returns the port; serving goes on in the background.
+pub async fn listen<B: Backend>(server: Server<B>, port: u16) -> std::io::Result<u16> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let port = listener.local_addr()?.port();
+    let app = Router::new().fallback(serve_request::<B>).with_state(Arc::new(server));
+    tokio::spawn(async move {
+        if let Err(err) = axum::serve(listener, app).await {
+            eprintln!("[mcp] stopped: {err}");
+        }
+    });
+    Ok(port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Calculator;
+    impl Backend for Calculator {
+        fn list_tools(&self) -> BoxFuture<'_, Result<Vec<Value>, RpcError>> {
+            Box::pin(async { Ok(vec![json!({ "name": "add" }), json!({ "name": "fail" })]) })
+        }
+        fn call_tool(&self, name: String, args: Value) -> BoxFuture<'_, Result<Value, RpcError>> {
+            Box::pin(async move {
+                match name.as_str() {
+                    "add" => Ok(json!({ "structuredContent": { "sum": args["a"].as_i64().unwrap() + args["b"].as_i64().unwrap() } })),
+                    _ => Err(RpcError::new(INVALID_PARAMS, format!("Unknown tool: {name}"))),
+                }
+            })
+        }
+    }
+
+    async fn start() -> String {
+        let server = Server { backend: Calculator, name: "test", version: "1.2.3".into(), instructions: "Be nice." };
+        format!("http://127.0.0.1:{}/mcp", listen(server, 0).await.unwrap())
+    }
+
+    async fn post(url: &str, body: impl ToString) -> reqwest::Response {
+        post_with(url, body, &[]).await
+    }
+    async fn post_with(url: &str, body: impl ToString, headers: &[(&str, &str)]) -> reqwest::Response {
+        let mut req = reqwest::Client::new().post(url).header("Content-Type", "application/json").body(body.to_string());
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        req.send().await.unwrap()
+    }
+    async fn rpc(url: &str, method: &str, params: Value) -> Value {
+        post(url, json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).await.json().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn initialize_negotiates_the_version() {
+        let url = start().await;
+        for (asked, expected) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2024-11-05"), ("1999-01-01", "2025-11-25")] {
+            let res = rpc(&url, "initialize", json!({ "protocolVersion": asked })).await;
+            assert_eq!(res["result"]["protocolVersion"], expected);
+            assert_eq!(res["result"]["serverInfo"], json!({ "name": "test", "version": "1.2.3" }));
+            assert_eq!(res["result"]["instructions"], "Be nice.");
+        }
+    }
+
+    #[tokio::test]
+    async fn tools_are_listed_and_called() {
+        let url = start().await;
+        assert_eq!(rpc(&url, "tools/list", json!({})).await["result"]["tools"].as_array().unwrap().len(), 2);
+        let sum = rpc(&url, "tools/call", json!({ "name": "add", "arguments": { "a": 2, "b": 3 } })).await;
+        assert_eq!(sum["result"]["structuredContent"]["sum"], 5);
+        assert_eq!(rpc(&url, "tools/call", json!({ "name": "ghost" })).await["error"]["message"], "Unknown tool: ghost");
+        assert_eq!(rpc(&url, "tools/call", json!({})).await["error"]["code"], INVALID_PARAMS);
+        assert_eq!(rpc(&url, "tools/call", json!({ "name": "add", "arguments": [1] })).await["error"]["code"], INVALID_PARAMS);
+        assert_eq!(rpc(&url, "resources/list", json!({})).await["error"]["code"], METHOD_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn notifications_batches_and_bad_input() {
+        let url = start().await;
+        let note = post(&url, json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
+        assert_eq!(note.status(), 202);
+        assert_eq!(note.text().await.unwrap(), "");
+
+        let batch = json!([
+            { "jsonrpc": "2.0", "id": "a", "method": "ping" },
+            { "jsonrpc": "2.0", "method": "notifications/cancelled" },
+            { "jsonrpc": "2.0", "id": 2, "method": "tools/list" },
+        ]);
+        let out: Value = post(&url, batch).await.json().await.unwrap();
+        assert_eq!(out.as_array().unwrap().iter().map(|r| r["id"].clone()).collect::<Vec<_>>(), [json!("a"), json!(2)]);
+
+        let garbage = post(&url, "{not json").await;
+        assert_eq!(garbage.status(), 400);
+        assert_eq!(garbage.json::<Value>().await.unwrap()["error"]["code"], PARSE);
+        assert_eq!(post(&url, "[]").await.status(), 400);
+        for body in [json!({ "hello": "world" }), json!(3), json!(null)] {
+            assert_eq!(post(&url, body).await.json::<Value>().await.unwrap()["error"]["code"], INVALID_REQUEST);
+        }
+        for id in [json!([1]), json!({ "n": 1 }), json!(true)] {
+            let res: Value = post(&url, json!({ "jsonrpc": "2.0", "id": id, "method": "ping" })).await.json().await.unwrap();
+            assert_eq!((&res["error"]["code"], &res["id"]), (&json!(INVALID_REQUEST), &Value::Null));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_json_posts_to_the_endpoint_are_served() {
+        let url = start().await;
+        let client = reqwest::Client::new();
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 405);
+        assert_eq!(client.delete(&url).send().await.unwrap().headers()["allow"], "POST");
+        assert_eq!(post(&url.replace("/mcp", "/other"), "{}").await.status(), 404);
+        assert_eq!(client.post(&url).header("Content-Type", "text/plain").body("x").send().await.unwrap().status(), 415);
+        assert_eq!(client.post(&url).header("Content-Type", "application/jsonp").body("x").send().await.unwrap().status(), 415);
+    }
+
+    #[tokio::test]
+    async fn web_pages_and_rebound_hosts_are_refused() {
+        let url = start().await;
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        for origin in ["https://evil.example", "http://localhost.evil.example", "null", "file://localhost"] {
+            assert_eq!(post_with(&url, &ping, &[("Origin", origin)]).await.status(), 403, "{origin}");
+        }
+        for origin in ["http://localhost:1234", "http://127.0.0.1:3000", "http://[::1]:80"] {
+            assert_eq!(post_with(&url, &ping, &[("Origin", origin)]).await.status(), 200, "{origin}");
+        }
+        // a DNS-rebinding page reaches 127.0.0.1 but carries its own hostname in Host
+        for (host, status) in [("evil.example", 403), ("evil.example:80", 403), ("localhost:6736", 200), ("[::1]:6736", 200)] {
+            assert_eq!(post_with(&url, &ping, &[("Host", host)]).await.status(), status, "{host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_oversized_request_does_not_poison_the_connection() {
+        let url = start().await;
+        let client = reqwest::Client::new();
+        let send = |body: String| client.post(&url).header("Content-Type", "application/json").body(body).send();
+        assert_eq!(send(format!("\"{}\"", "x".repeat(20 * 1024 * 1024))).await.unwrap().status(), 413);
+        let next = send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string()).await.unwrap();
+        assert_eq!(next.json::<Value>().await.unwrap(), json!({ "jsonrpc": "2.0", "id": 2, "result": {} }));
+    }
+}

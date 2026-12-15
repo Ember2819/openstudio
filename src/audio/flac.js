@@ -185,8 +185,8 @@ export async function encodeFlac(buffer, { onProgress } = {}) {
     const d = buffer.getChannelData(c);
     const out = new Int32Array(frames);
     for (let i = 0; i < frames; i++) {
-      const s = Math.max(-1, Math.min(1, d[i]));
-      out[i] = Math.round(s < 0 ? s * 0x8000 : s * 0x7fff);
+      // one scale for both halves of the wave: the one decoders divide by
+      out[i] = Math.max(-0x8000, Math.min(0x7fff, Math.round(d[i] * 0x8000)));
     }
     return out;
   });

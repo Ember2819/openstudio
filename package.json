@@ -1,25 +1,26 @@
 {
   "name": "openstudio",
   "version": "1.0.2",
-  "description": "OpenStudio — an open-source, pattern-based digital audio workstation (Electron + Web Audio)",
-  "main": "main.js",
+  "description": "OpenStudio — an open-source, pattern-based digital audio workstation (Tauri + Web Audio)",
   "scripts": {
-    "start": "electron .",
+    "start": "tauri dev",
     "prestart": "node scripts/ensure.mjs",
     "postinstall": "node scripts/fetch-assets.mjs",
     "assets": "node scripts/fetch-assets.mjs",
+    "build": "tauri build",
+    "build:debug": "tauri build --debug --no-bundle",
     "lint": "eslint .",
     "test": "node --test \"test/**/*.test.mjs\"",
+    "test:native": "npm run stage && cargo test --manifest-path src-tauri/Cargo.toml",
     "test:e2e": "node scripts/e2e.mjs",
     "test:e2e:mcp": "node scripts/e2e-mcp.mjs",
-    "mcp": "node scripts/mcp-stdio.mjs --launch"
+    "mcp": "node scripts/mcp-stdio.mjs --launch",
+    "stage": "node scripts/stage-frontend.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "electron": "^45.0.0",
-    "electron-builder": "^26.18.0",
-    "electron-packager": "^17.1.2",
+    "@tauri-apps/cli": "^2.13.1",
     "eslint": "^10.13.0",
     "globals": "^17.13.0"
   },
@@ -31,15 +32,12 @@
     "music",
     "audio",
     "web-audio",
-    "electron",
+    "tauri",
     "sequencer",
     "soundfont"
   ],
   "engines": {
     "node": ">=22"
-  },
-  "allowScripts": {
-    "electron@45.0.0": true
   },
   "repository": {
     "type": "git",

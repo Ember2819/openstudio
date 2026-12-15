@@ -1,6 +1,7 @@
 # Architecture
 
-OpenStudio is an Electron app whose renderer is plain ES modules (no bundler). The audio engine is built on the
+OpenStudio is a [Tauri](https://tauri.app) app: a Rust binary that shows the system's webview, in which the app itself
+runs as plain ES modules (no bundler). The audio engine is built on the
 Web Audio API; everything is driven by one project model.
 
 ```
@@ -16,16 +17,20 @@ Web Audio API; everything is driven by one project model.
 ```
 
 ## Process model
-- `main.js` (Electron main): creates the window, file dialogs, reads bundled assets, MIDI permission. It also
-  contains the dev-only screenshot/eval harness (active only with `--screenshot`).
-- `mcp/`: the MCP server for AI agents (`server.js` protocol, `bridge.js` main↔renderer wiring). See
+- `src-tauri/` (native side, Rust): `main.rs` creates the window and registers the commands; `files.rs` has the dialogs
+  and all file access, `midi.rs` MIDI input (the webviews of Linux and macOS have no Web MIDI), `snapshot.rs` pictures of
+  the window, and `harness.rs` the screenshot/eval harness of debug builds (active only with `--screenshot`).
+- `src-tauri/src/mcp/`: the MCP server for AI agents (`server.rs` protocol, `bridge.rs` wiring to the page). See
   [AGENTS.md](AGENTS.md).
-- `updater.js` (+ the `update:*` handlers in `main.js`): in-app updates. Releases are tagged
-  `v<version>` by `release.yml`, which also stamps `buildinfo.json` (via
-  `scripts/stamp-build.mjs`) so a packaged app knows its own build number. The renderer UI is `src/ui/updater.js`; it
-  never passes URLs to the main process, which only downloads the asset found by its own last check.
-- `preload.js`: exposes a small `window.studioAPI` bridge (`contextIsolation` on, `nodeIntegration` off).
-- `src/main.js` (renderer entry): builds the `app` object — store, engine, transport, window manager, actions —
+- `src-tauri/src/updater.rs`: in-app updates. Releases are tagged `v<version>`, and `release.yml` compiles the build
+  number in (`OPENSTUDIO_BUILD`) so a packaged app knows its own. The UI is `src/ui/updater.js`; it never passes URLs to
+  the native side, which only downloads the asset found by its own last check.
+- `src/native.js`: defines `window.studioAPI`, the small bridge everything native goes through. The page has no Tauri
+  permissions beyond OpenStudio's own commands (`src-tauri/capabilities/`), and it can only read files that the user
+  picked or that lie in their sample folders; the agents' file commands are the exception. File contents cross as raw bytes, not JSON.
+- `scripts/stage-frontend.mjs`: copies `index.html`, `src/`, `styles/` and `assets/` to `dist/`, which Tauri embeds in the
+  binary.
+- `src/main.js` (entry of the page): builds the `app` object — store, engine, transport, window manager, actions —
   and creates each window. `window.openstudio` exposes it for debugging and tests.
 
 ## The project model (`src/state.js`)
@@ -75,7 +80,7 @@ handles by rebuilding.
 - `render.js` — offline rendering for export. It schedules steps just ahead of the render position with
   `OfflineAudioContext.suspend()`, so parameter automation lands on the right step exactly as in live playback.
 
-The bundled SoundFont is loaded through the main process (`asset:read`) and shared between the live engine and
+The bundled SoundFont is fetched from the app's own assets and shared between the live engine and
 the offline engine used for export.
 
 ## Automation (`src/automation.js`)
@@ -95,8 +100,8 @@ automation clip and ramps the matching `AudioParam` (or sets the effect paramete
   use an invisible native scroller for scrolling and draw only the visible region.
 - `knob.js`, `menu.js`, `dialog.js`, `snapselect.js` — shared controls. Colours come from `styles/theme.css`.
 
-## Agents (`src/agent/`, `mcp/`)
-The project lives in the renderer, so the MCP server (main process) only relays: the renderer registers its tool
+## Agents (`src/agent/`, `src-tauri/src/mcp/`)
+The project lives in the page, so the MCP server (native side) only relays: the page registers its tool
 definitions and executes calls (`src/agent/index.js`, one at a time) against the same `Store`/`Transport`/`Engine`
 the UI uses. Tools wrap mutations in `edit()` — one undo step, rolled back if the call fails — and emit the usual
 store events, so windows update as an agent works. `render_audio` reuses the offline renderer and analyses the

@@ -1,0 +1,93 @@
+// The bridge to the native side (src-tauri/): defines window.studioAPI, the only place that knows about Tauri. It is
+// imported first by main.js. Without Tauri (unit tests, a plain browser) nothing is defined.
+const tauri = globalThis.window?.__TAURI__?.core;
+
+/** Run a native command. Commands reject with plain text; callers expect an Error. */
+const call = (cmd, args, options) => tauri.invoke(cmd, args, options).catch((err) => { throw err instanceof Error ? err : new Error(String(err)); });
+
+const toBytes = (data) => (typeof data === 'string' ? new TextEncoder().encode(data)
+  : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data));
+
+/** Run a command that takes file contents: they travel as raw bytes, the other arguments in a header. */
+const send = (cmd, data, meta) => call(cmd, toBytes(data), { headers: { 'x-meta': encodeURIComponent(JSON.stringify(meta)) } });
+
+const listen = (fn) => Object.assign(new tauri.Channel(), { onmessage: fn });
+
+/** An opened project: { path, kind: 'osp', text } or { path, kind: 'flp', data }. */
+async function readProject(res) {
+  if (!res) return null;
+  const data = await call('file_read', { path: res.path });
+  return res.kind === 'flp' ? { ...res, data } : { ...res, text: new TextDecoder().decode(data) };
+}
+
+/** One file after the other, so a project with hundreds of samples does not read them all at once. */
+async function readSamples(list) {
+  const out = [];
+  for (const { ref, name, path } of list) out.push({ ref, name, data: await call('file_read', { path }) });
+  return out;
+}
+
+const byName = (a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1);
+
+if (tauri) {
+  window.studioAPI = {
+    testRun: !!window.__OPENSTUDIO__?.testRun,
+    saveProject: ({ text, ...meta }) => send('project_save', text, meta),
+    openProject: () => call('project_open').then(readProject),
+    recent: {
+      list: () => call('recent_list'),
+      open: (file) => call('recent_open', { file }).then(readProject),
+      clear: () => call('recent_clear'),
+    },
+    openSamples: () => call('sample_open').then(readSamples),
+    flpSamples: (paths) => call('flp_samples', { paths }).then(readSamples),
+    writeFile: ({ data, ...meta }) => send('file_write', data, meta),
+    pickFolder: (opts) => call('dir_pick', opts),
+    writeInFolder: ({ data, ...meta }) => send('dir_write', data, meta),
+    library: {
+      folders: () => call('lib_folders'),
+      add: () => call('lib_add'),
+      remove: (path) => call('lib_remove', { path }),
+      list: (dir) => call('lib_list', { dir }).then((list) => list.sort(byName)),
+      read: (file) => call('lib_read', { file }),
+    },
+    /** A file of the app itself, from assets/. */
+    readAsset: async (rel) => {
+      const res = await fetch(`assets/${rel}`);
+      if (!res.ok) throw new Error(`assets/${rel} is missing (${res.status})`);
+      return res.arrayBuffer();
+    },
+    updates: {
+      info: () => call('update_info'),
+      check: () => call('update_check'),
+      install: (onProgress) => call('update_install', { onProgress: listen(onProgress) }),
+      cancel: () => call('update_cancel'),
+      restart: () => call('update_restart'),
+      openRelease: () => call('update_open_release'),
+    },
+    copyText: (text) => call('clipboard_write', { text }),
+    setTitle: (title) => call('window_title', { title }),
+    /** MIDI input: resolves to the devices; `onEvent` gets { type: 'message', id, data } and { type: 'devices', devices }. */
+    openMidi: (onEvent) => call('midi_open', { onEvent: listen(onEvent) }),
+    // MCP (src/agent): the native side hosts the server, the page owns the project and runs the tools
+    agent: {
+      info: () => call('agent_info'),
+      register: (tools, handler) => call('agent_register', {
+        tools,
+        onCall: listen(async ({ id, name, args }) => call('agent_result', { id, result: await handler(name, args) })),
+      }),
+      readFile: (path) => call('agent_read_file', { path }),
+      writeFile: (path, data) => send('agent_write_file', data, { path }),
+    },
+  };
+
+  // A system webview is a browser: it has a context menu (Back, Reload …) and keys that reload the page, which would
+  // lose the session. Text fields keep their menu (cut, copy, paste).
+  const isField = (t) => t?.closest?.('input, textarea, [contenteditable]');
+  window.addEventListener('contextmenu', (e) => { if (!isField(e.target)) e.preventDefault(); });
+  const BROWSER_KEYS = new Set(['F3', 'F5', 'F7', 'Ctrl+KeyR', 'Ctrl+KeyF', 'Ctrl+KeyG', 'Ctrl+KeyP', 'Ctrl+KeyU', 'Ctrl+KeyJ', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'BrowserBack', 'BrowserForward', 'BrowserRefresh']);
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey ? 'Ctrl+' : e.altKey ? 'Alt+' : '';
+    if (BROWSER_KEYS.has(mod + e.code) || /^F\d+$/.test(e.key) && BROWSER_KEYS.has(e.key)) e.preventDefault();
+  }, true);
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The window may only call OpenStudio's own commands (src-tauri/src/main.rs). No plugin or core API is exposed to the page: dialogs, opening links and the clipboard are driven from Rust.",
+  "windows": ["main"],
+  "permissions": []
+}

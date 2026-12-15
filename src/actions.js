@@ -61,8 +61,15 @@ const SHORTCUTS = [
   ]],
 ];
 
+const baseName = (path) => String(path ?? '').split(/[\\/]/).pop();
+
 export function createActions(app) {
   const { store, transport } = app;
+
+  /** Run a file operation; a failure (disk full, no permission, file gone) is shown instead of getting lost. */
+  const tryFile = async (title, fn) => {
+    try { return await fn(); } catch (err) { messageDialog(title, err.message); return undefined; }
+  };
 
   const confirmDiscard = async () => !store.dirty || confirmDialog('Unsaved changes', 'Discard the current project?', 'Discard');
 
@@ -112,23 +119,37 @@ export function createActions(app) {
       return true;
     },
 
-    async openProject(recentPath = null, droppedPath = null) {
+    async openProject(recentPath = null) {
       if (!(await confirmDiscard())) return;
-      const res = droppedPath ? await window.studioAPI.openProjectPath(droppedPath)
-        : recentPath ? await window.studioAPI.recent.open(recentPath) : await window.studioAPI.openProject();
-      if (!res) { if (recentPath) messageDialog('Could not open project', `${recentPath} is no longer there.`); return; }
-      if (res.kind === 'flp') { await a.importFlpData(res.data, res.path); return; }
+      const res = await tryFile('Could not open project', () => (recentPath ? window.studioAPI.recent.open(recentPath) : window.studioAPI.openProject()));
+      if (!res) { if (res === null && recentPath) messageDialog('Could not open project', `${recentPath} is no longer there.`); return; }
+      if (res.kind === 'flp') await a.importFlpData(res.data, res.path);
+      else a.loadProjectText(res.text, res.path);
+    },
+
+    /** Open a project dropped on the window. The page only gets its contents, not where it is: Save asks for a place. */
+    async openDroppedProject(file) {
+      if (!(await confirmDiscard())) return;
+      if (/\.flp$/i.test(file.name)) await a.importFlpData(await file.arrayBuffer(), file.name, { dropped: true });
+      else a.loadProjectText(await file.text(), null, file.name);
+    },
+
+    loadProjectText(text, path, fileName = path) {
       try {
         transport.stop();
-        store.load(res.text, res.path);
-        app.autosave?.discard();
+        store.load(text, path);
       } catch (err) {
         messageDialog('Could not open project', err.message);
+        return;
       }
+      // a project is called what its file is called (the file was written before it got its name)
+      store.project.name = baseName(fileName).replace(/\.(osp|json)$/i, '') || store.project.name;
+      store.emit('project');
+      app.autosave?.discard();
     },
 
     /** Open an FL Studio project: its patterns, playlist, channels and mixer, with stand-ins for FL-only plugins. */
-    async importFlpData(data, path = '') {
+    async importFlpData(data, path = '', { dropped = false } = {}) {
       let flp;
       try {
         flp = parseFlp(data);
@@ -137,10 +158,11 @@ export function createActions(app) {
         return null;
       }
       const refs = flpSamplePaths(flp);
-      const found = refs.length && window.studioAPI.flpSamples ? await window.studioAPI.flpSamples(refs) : [];
+      // where a dropped project came from is unknown, so its samples can't be looked up
+      const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
       const samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
       transport.stop();
-      const fileName = path.split(/[\\/]/).pop().replace(/\.flp$/i, '');
+      const fileName = baseName(path).replace(/\.flp$/i, '');
       const report = importFlp(store, flp, { name: fileName, samples });
       store.filePath = null; // saving writes an .osp beside it, never over the .flp
       store.finishLoad();
@@ -150,23 +172,29 @@ export function createActions(app) {
       notes.push(`FL Studio ${flp.version || '(unknown version)'} project: ${report.channels} channels, ${report.patterns} patterns, ${report.clips} playlist clips, ${flp.bpm} BPM.`);
       if (report.substituted.length) notes.push(`\nStand-ins for FL Studio plugins and missing samples:\n• ${report.substituted.slice(0, 14).join('\n• ')}${report.substituted.length > 14 ? `\n… and ${report.substituted.length - 14} more` : ''}`);
       if (report.skipped.length) notes.push(`\nEffects with no equivalent (left out): ${report.skipped.slice(0, 10).join(', ')}${report.skipped.length > 10 ? '…' : ''}`);
-      if (report.missingSamples.length) notes.push(`\n${report.missingSamples.length} sample file(s) were not found next to the project. Use FL Studio's "Export project data files" (or zip the project with its samples) to bring them along.`);
+      if (report.missingSamples.length) notes.push(`\n${report.missingSamples.length} ${dropped ? 'sample file(s) are missing: samples are only found when the project is opened with File → Open.' : `sample file(s) were not found next to the project. Use FL Studio's "Export project data files" (or zip the project with its samples) to bring them along.`}`);
       notes.push('\nPlugin settings, automation clips and mixer effect settings are not imported. Save to keep it as an OpenStudio project.');
       if (!window.studioAPI.testRun) messageDialog('Imported FL Studio project', notes.join('\n'));
       return report;
     },
 
     async saveProject(forceDialog) {
-      const path = await window.studioAPI.saveProject({
+      const { session } = store;
+      const saved = store.snapshot();
+      const path = await tryFile('The project was not saved', () => window.studioAPI.saveProject({
         suggestedName: `${store.project.name}.osp`,
         text: store.serialize(),
         forceDialog,
         knownPath: store.filePath,
-      });
+      }));
       if (!path) return;
+      const base = baseName(path).replace(/\.osp$/i, '');
+      // another project may have been opened, or this one edited, while the dialog was up
+      if (store.session !== session) return;
+      const changed = store.snapshot() !== saved;
       store.filePath = path;
-      const base = path.split(/[\\/]/).pop().replace(/\.osp$/i, '');
       store.project.name = base;
+      if (changed) { app.toolbar?.refreshProject?.(); return; }
       store.dirty = false;
       store.emit('project-saved');
       store.emit('patterns'); // refresh toolbar title
@@ -230,8 +258,11 @@ export function createActions(app) {
       return items;
     },
 
+    /** Let the user choose audio files: [{ name, data }], empty when cancelled or unreadable. */
+    async pickSamples() { return await tryFile('Could not read the sample', () => window.studioAPI.openSamples()) ?? []; },
+
     async addSamplerFromFile() {
-      const files = await window.studioAPI.openSamples();
+      const files = await a.pickSamples();
       for (const f of files) {
         const sampleId = store.addSample(f.name, f.data);
         store.addChannel({ name: f.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId });
@@ -240,7 +271,7 @@ export function createActions(app) {
 
     /** Add audio files to the sample library (drag them onto the playlist from the browser). */
     async importSamples() {
-      const files = await window.studioAPI.openSamples();
+      const files = await a.pickSamples();
       for (const f of files) {
         const id = store.addSample(f.name, f.data);
         await app.engine.ensureSample(id);
@@ -298,8 +329,9 @@ export function createActions(app) {
       shortcutsDialog('Keyboard shortcuts', groups);
     },
 
-    showAbout() {
-      messageDialog('About OpenStudio', 'OpenStudio 0.4\nAn open-source digital audio workstation inspired by the classic pattern-based workflow.\n\nBuilt with Electron and the Web Audio API.');
+    async showAbout() {
+      const info = await window.studioAPI.updates.info().catch(() => null);
+      messageDialog('About OpenStudio', `OpenStudio ${info?.version ?? ''}\nAn open-source digital audio workstation inspired by the classic pattern-based workflow.\n\nBuilt with Tauri and the Web Audio API.`);
     },
 
     showAgents() { app.prefs?.open('agents'); },
@@ -475,10 +507,16 @@ export function createActions(app) {
     async exportMidi() {
       const song = store.project.mode === 'song';
       const bytes = buildMidi(store, { song });
-      await window.studioAPI.writeFile({ suggestedName: `${store.project.name}.mid`, data: bytes.buffer, filters: [{ name: 'MIDI file', extensions: ['mid'] }] });
+      await tryFile('Export failed', () => window.studioAPI.writeFile({ suggestedName: `${store.project.name}.mid`, data: bytes, filters: [{ name: 'MIDI file', extensions: ['mid'] }] }));
     },
 
-    loadDemo() { loadDemo(store, transport); },
+    loadDemo() {
+      loadDemo(store, transport);
+      store.filePath = null; // Save must not write the demo over the project that was open
+      app.autosave?.discard();
+    },
+
+    async openDemo() { if (await confirmDiscard()) a.loadDemo(); },
 
     /** Mixer tracks worth a stem: anything a channel, a playlist track or a send feeds, or that has effects. */
     stemTracks() {
@@ -519,22 +557,19 @@ export function createActions(app) {
         app.toolbar?.setBusy?.(null);
       }
       const safe = (s) => s.replace(/[\\/:*?"<>|]/g, '_');
-      const files = [await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - Master.wav`, data: encodeWav(res.master) })];
-      for (const [i, buf] of res.stems) {
-        files.push(await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - ${String(i).padStart(2, '0')} ${safe(proj.mixer[i].name)}.wav`, data: encodeWav(buf) }));
-      }
-      return files;
+      return await tryFile('Export failed', async () => {
+        const files = [await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - Master.wav`, data: encodeWav(res.master) })];
+        for (const [i, buf] of res.stems) {
+          files.push(await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - ${String(i).padStart(2, '0')} ${safe(proj.mixer[i].name)}.wav`, data: encodeWav(buf) }));
+        }
+        return files;
+      }) ?? null;
     },
 
     /** Files dropped anywhere a window did not take them: projects open, MIDI imports, audio becomes samplers. */
     async dropFiles(files) {
       for (const file of files) {
-        if (/\.(osp|flp|json)$/i.test(file.name)) {
-          const path = window.studioAPI.pathForFile?.(file);
-          if (path) await a.openProject(null, path);
-          else if (/\.flp$/i.test(file.name)) await a.importFlpData(await file.arrayBuffer(), file.name);
-          return;
-        }
+        if (/\.(osp|flp|json)$/i.test(file.name)) { await a.openDroppedProject(file); return; }
       }
       for (const file of files) {
         if (/\.(mid|midi|rmi)$/i.test(file.name)) await a.importMidiFile(file);
@@ -585,14 +620,14 @@ export function createActions(app) {
         flac: [{ name: 'FLAC audio (lossless)', extensions: ['flac'] }],
         mp3: [{ name: 'MP3 audio', extensions: ['mp3'] }],
       }[format] ?? [{ name: 'WAV audio', extensions: ['wav'] }];
-      await window.studioAPI.writeFile({ suggestedName: `${proj.name}.${format}`, data, filters });
+      await tryFile('Export failed', () => window.studioAPI.writeFile({ suggestedName: `${proj.name}.${format}`, data, filters }));
     },
 
   };
   return a;
 }
 
-/** Open the native file picker from the renderer (no main-process round trip needed). */
+/** Open the native file picker from the page (no round trip to the native side needed). */
 function pickFile(accept) {
   return new Promise((resolve) => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept });

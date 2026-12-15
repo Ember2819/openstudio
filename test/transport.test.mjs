@@ -183,3 +183,35 @@ test('song mode with a part-way resume keeps audio clips part-way in', () => {
   scheduleStep(store, engine, 8, 0, 0.1, { from: 8.25, first: true });
   assert.deepEqual(engine.calls.find((c) => c[0] === 'audio')?.slice(1), [0, 0.025, 0.775]);
 });
+
+test('clips that start between two steps play from their first note', () => {
+  // regression: audio clips off the grid never started and pattern clips lost what came before the next step
+  const store = songStore([[0, 60], [0.5, 62], [1, 64]]);
+  store.project.mode = 'song';
+  store.samples.set('s1', { buffer: { fake: true } });
+  store.addClip({ pat: store.currentPattern.id, track: 0, start: 2.5, len: 16 });
+  store.addClip({ type: 'audio', sampleId: 's1', track: 1, start: 2.25, len: 4 });
+  const engine = makeEngine();
+  for (let step = 0; step < 6; step++) scheduleStep(store, engine, step, step * 0.1, 0.1, { first: step === 0 });
+  assert.deepEqual(noteCalls(engine.calls).map((c) => [c[1], c[2]]), [[0.25, 60], [0.3, 62], [0.35, 64]]);
+  assert.deepEqual(engine.calls.filter((c) => c[0] === 'audio'), [['audio', 0.225, 0, 0.4]]);
+});
+
+test('a clip that ends between two steps stops there', () => {
+  const store = songStore([[2, 60], [2.75, 62]]);
+  store.project.mode = 'song';
+  store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 2.5 });
+  const engine = makeEngine();
+  for (let step = 0; step < 4; step++) scheduleStep(store, engine, step, step * 0.1, 0.1);
+  assert.deepEqual(noteCalls(engine.calls).map((c) => c[2]), [60]);
+});
+
+test('a clip with an off-grid offset wraps inside a step without losing or repeating notes', () => {
+  const store = songStore([[0, 60], [15.75, 62]]);
+  for (const n of Object.values(store.currentPattern.notes).flat()) n.l = 0.25; // keeps the pattern one bar long
+  store.project.mode = 'song';
+  store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 16, offset: 15.5 });
+  const engine = makeEngine();
+  for (let step = 0; step < 16; step++) scheduleStep(store, engine, step, step * 0.1, 0.1);
+  assert.deepEqual(noteCalls(engine.calls).map((c) => [c[1], c[2]]), [[0.05, 60], [0.025, 62]]);
+});

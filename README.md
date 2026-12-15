@@ -1,7 +1,7 @@
 # OpenStudio
 
 An open-source, pattern-based digital audio workstation for the desktop — a familiar step-sequencer /
-piano-roll / playlist / mixer workflow built with **Electron** and the **Web Audio API**, with no build step.
+piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio API**. The interface is plain ES modules, with no bundler.
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -90,7 +90,21 @@ sends and stereo meters.
 
 ## Getting started
 
-Requirements: [Node.js](https://nodejs.org) 22 or newer.
+Requirements: [Node.js](https://nodejs.org) 22 or newer, [Rust](https://rustup.rs) 1.88 or newer, and on Linux the
+development packages of WebKitGTK 4.1 and ALSA:
+
+```bash
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libasound2-dev gstreamer1.0-plugins-good
+# Fedora
+sudo dnf install gcc webkit2gtk4.1-devel alsa-lib-devel gstreamer1-plugins-good
+# Arch
+sudo pacman -S --needed base-devel webkit2gtk-4.1 alsa-lib gst-plugins-good
+```
+
+macOS needs the Xcode command line tools (`xcode-select --install`); Windows needs the
+[C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and the WebView2 runtime (part of
+Windows 11 and of up-to-date Windows 10).
 
 ```bash
 git clone <this repository>
@@ -98,11 +112,9 @@ cd openstudio
 npm start
 ```
 
-That's it. `npm start` automatically installs anything missing before launching (via the `prestart` hook in `scripts/ensure.mjs`), including dependency repair and the ~31 MB checksum-verified GeneralUser GS instrument bank, so you never need to run `npm run assets` by hand. On a machine with no Node.js/npm at all, run `./start.sh` instead — it installs Node.js/npm first (apt, dnf, pacman, zypper, or Homebrew) and then starts the app.
+That's it. Before launching, `npm start` installs the npm dependencies and the ~31 MB checksum-verified GeneralUser GS instrument bank if they are missing, and names any system library you still need (the `prestart` hook in `scripts/ensure.mjs`). The first start compiles the native side, which takes some minutes; after that only what changed is compiled. On a machine without Node.js or Rust, run `./start.sh` instead: it installs those and the libraries first (apt, dnf, pacman or Homebrew), then starts the app.
 
 Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and <kbd>F1</kbd> for shortcuts.
-
-If Electron's binary is broken by a skipped postinstall step or a corrupted download cache, delete the stale copy with `rm -rf node_modules/electron && npm install` — or just rely on `npm start`, which repairs it for you.
 
 ### Handy keys
 
@@ -155,12 +167,13 @@ More setup options, the tool list and the security model are in [docs/AGENTS.md]
 ```bash
 npm run lint        # ESLint
 npm test            # unit tests (node:test) — store, automation, MIDI writer, SoundFont parser
+npm run test:native # Rust unit tests (files, updater, MCP server)
 npm run test:e2e    # launches the real app headlessly and smoke-tests playback, mixing, export
 npm run test:e2e:mcp # drives the real app through its MCP server with the official client
 ```
 
-The app is plain ES modules loaded straight by Electron — edit a file and restart. A headless screenshot /
-scripting harness is built into `main.js` (see [CONTRIBUTING](CONTRIBUTING.md#debugging-and-screenshots)).
+The app is plain ES modules loaded straight by the system's webview — edit a file and restart. A headless screenshot /
+scripting harness is built into debug builds (see [CONTRIBUTING](CONTRIBUTING.md#debugging-and-screenshots)).
 For a tour of the code read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Limitations

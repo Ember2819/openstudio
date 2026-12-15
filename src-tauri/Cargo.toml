@@ -1,0 +1,63 @@
+[package]
+name = "openstudio"
+version = "1.0.2"
+description = "OpenStudio — an open-source, pattern-based digital audio workstation"
+authors = ["Olen Thompson and OpenStudio contributors"]
+license = "MIT"
+repository = "https://github.com/Ember2819/openstudio"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.22"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+midir = "0.11"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json"] }
+serde = { version = "1", features = ["derive"] }
+# results keep the key order the tools wrote them in, and numbers survive the round trip exactly
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "sync", "time"] }
+tokio-util = "0.7"
+url = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3", features = ["v2_40"] }
+cairo-rs = { version = "0.22", features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSBitmapImageRep", "NSImageRep"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSString"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0 # the interesting code is JavaScript; this keeps debug builds small and quick to link
+
+# unpacks the embedded instrument bank at every start: seconds without optimization
+[profile.dev.package.brotli-decompressor]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

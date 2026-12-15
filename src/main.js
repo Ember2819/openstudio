@@ -1,3 +1,4 @@
+import './native.js'; // first: defines window.studioAPI
 import { Emitter } from './util.js';
 import { Store } from './state.js';
 import { Engine, loadSoundfont } from './audio/engine.js';
@@ -147,7 +148,7 @@ const syncTitle = () => window.studioAPI?.setTitle(`${app.store.dirty ? '*' : ''
 app.store.on('project', syncTitle);
 syncTitle();
 
-// MCP: lets AI agents drive the project through the server in the main process (src/agent)
+// MCP: lets AI agents drive the project through the native MCP server (src/agent)
 installAgent(app);
 
 window.openstudio = app; // handy for debugging from devtools

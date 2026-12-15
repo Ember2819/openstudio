@@ -1,4 +1,4 @@
-// Runs inside the renderer (see scripts/e2e.mjs). Renders every synthesized voice and every preset offline and
+// Runs inside the app (see scripts/e2e.mjs). Renders every synthesized voice and every preset offline and
 // checks the result is audible, finite, not wildly hot — and that the pitched engines are in tune.
 (async () => {
   const log = [];

@@ -13,6 +13,6 @@ Rough priorities, not promises. Pick something and open an issue before starting
 - Collaboration / cloud project sharing.
 
 ## Done recently
-Packaged installers (electron-builder, `release.yml`), loop takes, per-note Mod X / Y and slide notes, sampler zones,
+Packaged installers (Tauri, `release.yml`), loop takes, per-note Mod X / Y and slide notes, sampler zones,
 pitch shifter / correction and vocoder, mixer groups, MP3 export, theming, a keyboard-shortcut editor and an
 accessibility pass — see the [changelog](../CHANGELOG.md).

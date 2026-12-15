@@ -1,7 +1,6 @@
 import { COLOR, arr, bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
 import { clipInfo } from '../describe.js';
-import { STEPS_PER_BAR } from '../../state.js';
 import { markers, addMarker, removeMarker, splitByChannel } from '../../playlistops.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -87,7 +86,7 @@ export const tools = [
         .map((t, i) => ({ track: i, name: t.name, mute: t.mute, mixer: t.mixer, color: t.color }))
         .filter((t) => store.project.playlist.clips.some((c) => c.track === t.track) || t.mute || t.mixer || t.color || t.name !== `Track ${t.track + 1}`);
       const end = store.playlistEndStep();
-      return { endStep: end, endBar: end / STEPS_PER_BAR, tracks, clips };
+      return { endStep: end, endBar: end / store.barSteps, tracks, clips };
     },
   },
   {

@@ -159,7 +159,7 @@ export function createSettings(app) {
     const canvas = h('canvas', { class: 'cs-wave', 'data-hint': 'Drag the start / end (and loop) markers. With slices: click a slice to hear it, drag a line to move it, double-click to add one, right-click a line to remove it.' });
     const load = h('button', { class: 'btn' }, icon('open'), s ? s.name : 'Load sample…');
     load.addEventListener('click', async () => {
-      const files = await window.studioAPI.openSamples();
+      const files = await actions.pickSamples();
       if (!files.length) return;
       store.checkpoint();
       ch.sampleId = store.addSample(files[0].name, files[0].data);
@@ -229,7 +229,7 @@ export function createSettings(app) {
 
   /** Load samples as zones: roots come from the file names (checked by ear) and the key ranges meet halfway. */
   async function addZones(ch) {
-    const files = await window.studioAPI.openSamples();
+    const files = await actions.pickSamples();
     if (!files.length) return;
     const zones = ch.zones?.map((z) => ({ ...z })) ?? [];
     if (!zones.length && ch.sampleId != null) {

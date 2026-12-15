@@ -2,26 +2,20 @@
 // End-to-end test of the MCP server: launches the real app (headless via xvfb when there is no display),
 // connects with the official MCP client over HTTP and drives a small production through the tools.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { buildDebugApp, launcher, root } from './app.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const electron = join(root, 'node_modules', '.bin', 'electron');
-if (!existsSync(join(root, 'assets/soundfonts/GeneralUser-GS.sf2'))) {
-  console.error('Missing instrument bank — run `npm run assets` first.');
-  process.exit(2);
-}
+const app = buildDebugApp();
 
 const work = mkdtempSync(join(tmpdir(), 'openstudio-mcp-'));
-const args = ['.', '--no-sandbox', '--disable-gpu', `--user-data-dir=${join(work, 'profile')}`, '--mcp-port=0'];
-const headless = !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-const child = headless
-  ? spawn('xvfb-run', ['-a', '-s', '-screen 0 1600x900x24', electron, ...args], { cwd: root })
-  : spawn(electron, args, { cwd: root });
+const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`, '--mcp-port=0']);
+// a process group of its own: xvfb-run does not pass signals on to the app
+const child = spawn(cmd, args, { cwd: root, detached: process.platform !== 'win32' });
+const stop = (signal) => { try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal); } catch { /* gone */ } };
 
 let log = '';
 const url = await new Promise((resolve, reject) => {
@@ -44,7 +38,8 @@ let failed = true;
 try {
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   const run = async (name, a = {}) => {
-    const res = await client.callTool({ name, arguments: a });
+    // the app allows 5 minutes: a machine without a fast CPU takes a while to render a song
+    const res = await client.callTool({ name, arguments: a }, undefined, { timeout: 300000 });
     const text = res.content.find((c) => c.type === 'text')?.text;
     return { res, error: res.isError ? text : null, value: res.isError || !text ? null : JSON.parse(text) };
   };
@@ -159,9 +154,10 @@ try {
   console.error(err.stack || err);
 } finally {
   await client.close().catch(() => {});
-  child.kill('SIGTERM');
-  setTimeout(() => child.kill('SIGKILL'), 3000).unref();
-  rmSync(work, { recursive: true, force: true });
+  stop('SIGTERM');
+  await new Promise((res) => { child.once('exit', res); setTimeout(res, 3000); });
+  stop('SIGKILL');
+  rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 console.log(failed ? '\nMCP E2E FAILED' : '\nMCP E2E passed');
 process.exit(failed ? 1 : 0);

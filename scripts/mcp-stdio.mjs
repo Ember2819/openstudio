@@ -4,19 +4,17 @@
 //
 //   node scripts/mcp-stdio.mjs [--url http://127.0.0.1:6736/mcp] [--launch]
 //
-// --launch starts OpenStudio first if it is not running (waits up to 60 s for it).
+// --launch starts OpenStudio first if it is not running (waits up to 60 s for it): the app OPENSTUDIO_APP points at, or
+// the one built in this checkout.
 // The URL can also be set with OPENSTUDIO_MCP_URL. Diagnostics go to stderr; stdout carries protocol only.
 import { createInterface } from 'node:readline';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { builtApp, root } from './app.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
 const urlArg = args.indexOf('--url');
 const url = (urlArg >= 0 ? args[urlArg + 1] : null) || process.env.OPENSTUDIO_MCP_URL || 'http://127.0.0.1:6736/mcp';
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const log = (...m) => console.error('[openstudio-mcp]', ...m);
 const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
@@ -40,17 +38,22 @@ async function launchApp() {
   if (!launching) {
     launching = (async () => {
       log('OpenStudio is not running — starting it');
-      const electron = createRequire(import.meta.url)(join(root, 'node_modules', 'electron'));
-      spawn(electron, ['.'], { cwd: root, detached: true, stdio: 'ignore' }).unref();
-      for (let i = 0; i < 120; i++) {
+      const app = process.env.OPENSTUDIO_APP || builtApp('release') || builtApp('debug');
+      if (!app) throw new Error('OpenStudio has not been built here. Run `npm run build:debug`, or point OPENSTUDIO_APP at the app you downloaded');
+      const child = spawn(app, [], { cwd: root, detached: true, stdio: 'ignore' });
+      let failed = null;
+      child.on('error', (err) => { failed = err; });
+      child.unref();
+      for (let i = 0; i < 120 && !failed; i++) {
         await sleep(500);
         try {
           const res = await post(JSON.stringify({ jsonrpc: '2.0', id: 'probe', method: 'ping' }));
           if (res.ok) return;
         } catch { /* not up yet */ }
       }
-      throw new Error('OpenStudio did not start within 60 s');
+      throw failed ?? new Error('OpenStudio did not start within 60 s');
     })();
+    launching.catch(() => { launching = null; }); // the next request may try again
   }
   return launching;
 }
@@ -72,7 +75,7 @@ async function forward(line) {
     }
   } catch (err) {
     if (err?.name === 'TimeoutError') return fail(`OpenStudio at ${url} did not answer within ${FORWARD_TIMEOUT_MS / 60000} minutes.`);
-    return fail(`Cannot reach OpenStudio at ${url} (${err.cause?.code || err.message}). Start the app (npm start) or add --launch to this command.`);
+    return fail(`Cannot reach OpenStudio at ${url} (${err.cause?.code || err.message}). Start the app or add --launch to this command.`);
   }
   if (res.status === 202) return undefined;
   const text = await res.text();

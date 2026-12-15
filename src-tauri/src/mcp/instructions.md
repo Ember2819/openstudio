@@ -1,7 +1,4 @@
-'use strict';
-// Sent to MCP clients on `initialize`; most agents put this straight into their context.
-
-module.exports = `OpenStudio is a pattern-based digital audio workstation (channel rack, piano roll, playlist, mixer). These tools drive the app that is running on the user's machine: everything a person can do with the mouse and keyboard can be done here, and the user sees your changes live in the window.
+OpenStudio is a pattern-based digital audio workstation (channel rack, piano roll, playlist, mixer). These tools drive the app that is running on the user's machine: everything a person can do with the mouse and keyboard can be done here, and the user sees your changes live in the window.
 
 MAKING MUSIC — work like a producer. You cannot hear, so the producer tools write music that is in key and in time, and measure what you cannot judge by ear:
   1. songwriting_guide (topic "workflow") for the method; music_theory to look up keys, chords, progressions, styles and song forms.
@@ -25,4 +22,4 @@ Working well:
 - Every mutating call is one undo step for the user (undo / redo tools mirror Ctrl+Z / Ctrl+Y). Do not discard the user's unsaved work: new_project, open_project, setup_song and build_song refuse unless you save first or pass force / clear.
 - Prefer compose / set_notes / add_notes with many notes at once over many single calls.
 - Check the result: analyze_song for the writing, render_audio for the sound, screenshot for the UI.
-- Use transport to play and stop; playback goes to the user's speakers.`;
+- Use transport to play and stop; playback goes to the user's speakers.

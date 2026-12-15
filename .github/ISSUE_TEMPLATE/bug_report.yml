@@ -31,4 +31,4 @@ body:
     id: logs
     attributes:
       label: Console output / project file
-      description: Open DevTools with Ctrl+Shift+I and paste errors. Attach a minimal `.osp` project if relevant.
+      description: Start the app from a terminal and paste what it prints. In a debug build (`npm start`), Ctrl+Shift+I opens the web inspector. Attach a minimal `.osp` project if relevant.

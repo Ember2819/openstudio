@@ -134,12 +134,12 @@ project files and export audio anywhere you can write. Use `--no-mcp` if that is
 ## How it works
 
 ```
- agent ── HTTP /mcp ──▶ mcp/server.js ──▶ mcp/bridge.js ──IPC──▶ src/agent (renderer) ──▶ Store / Transport / Engine
-        (JSON-RPC)      (protocol)        (main process)          (tool definitions)        (the app itself)
+ agent ── HTTP /mcp ──▶ mcp/server.rs ──▶ mcp/bridge.rs ──IPC──▶ src/agent (the page) ──▶ Store / Transport / Engine
+        (JSON-RPC)      (protocol)        (native side)           (tool definitions)        (the app itself)
 ```
 
-- `mcp/server.js` — dependency-free, stateless Streamable HTTP implementation of MCP (initialize, ping, tools).
-- `mcp/bridge.js` — wires the server to the window: the renderer registers its tools, the main process forwards
+- `src-tauri/src/mcp/server.rs` — stateless Streamable HTTP implementation of MCP (initialize, ping, tools).
+- `src-tauri/src/mcp/bridge.rs` — wires the server to the window: the page registers its tools, the native side forwards
   calls, adds `screenshot`, and provides path-based file access in place of the human file dialogs.
 - `src/agent/` — the tools. One file per area in `src/agent/tools/`; `schema.js` validates arguments;
   `analysis.js` powers `render_audio`.
