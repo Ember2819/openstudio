@@ -8,7 +8,7 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 
 ![OpenStudio](docs/screenshot.png)
 
-> **Stable and current: [v1.0.2](https://github.com/Ember2819/openstudio/releases/tag/v1.0.2)** — ready-made
+> **Stable and current: [v2.0.0](https://github.com/Ember2819/openstudio/releases/tag/v2.0.0)** — ready-made
 > packages for Windows, macOS and Linux (`.exe`, `.dmg`, `.AppImage`, `.deb` and `.rpm`) on the
 > [releases page](https://github.com/Ember2819/openstudio/releases). See [what's new](CHANGELOG.md).
 

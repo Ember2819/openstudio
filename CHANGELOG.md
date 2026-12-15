@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 
 ## [Unreleased]
 
+## [2.0.0]
+
 ### Changed
 - **OpenStudio now runs on [Tauri](https://tauri.app) instead of Electron.** The app uses the webview of the system
   (WebView2 on Windows, WebKit on macOS and Linux) instead of shipping a browser of its own. Windows, files, the updater
