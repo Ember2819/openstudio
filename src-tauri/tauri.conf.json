@@ -24,8 +24,18 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "linux": {
       "appimage": { "bundleMediaFramework": true },
-      "deb": { "section": "sound", "depends": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"] },
-      "rpm": { "depends": ["gstreamer1-plugins-base", "gstreamer1-plugins-good"] }
+      "deb": {
+        "section": "sound",
+        "depends": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
+        "provides": ["openstudio"],
+        "conflicts": ["openstudio"],
+        "replaces": ["openstudio"]
+      },
+      "rpm": {
+        "depends": ["gstreamer1-plugins-base", "gstreamer1-plugins-good"],
+        "provides": ["openstudio"],
+        "obsoletes": ["openstudio"]
+      }
     },
     "macOS": { "signingIdentity": "-" }
   }
