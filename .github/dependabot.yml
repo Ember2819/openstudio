@@ -14,3 +14,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # src/snapshot.rs hands COM objects to webview2-com, so both must use the same `windows` version (webview2-com 0.39
+      # uses 0.62). Bump it by hand together with webview2-com, and raise this limit then.
+      - dependency-name: windows
+        versions: ['>=0.63']
