@@ -1,6 +1,6 @@
 [package]
 name = "openstudio"
-version = "1.0.2"
+version = "2.0.0"
 description = "OpenStudio — an open-source, pattern-based digital audio workstation"
 authors = ["Olen Thompson and OpenStudio contributors"]
 license = "MIT"

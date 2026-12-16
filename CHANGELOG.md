@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 
 ## [Unreleased]
 
+## [2.0.0]
+
 ### Changed
 - **OpenStudio now runs on [Tauri](https://tauri.app) instead of Electron.** The app uses the webview of the system
   (WebView2 on Windows, WebKit on macOS and Linux) instead of shipping a browser of its own. Windows, files, the updater
@@ -12,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
   - Sample folders and recent files are taken over from the previous version. The theme, window layout, shortcuts and an
     unsaved autosave are not, as the old browser profile can't be read: save your work before updating.
   - The packages keep their names, so the in-app updater of earlier versions finds them.
+  - The `.deb` and `.rpm` packages are now called `open-studio` and replace an installed `openstudio` 1.x package.
   - Building from source needs [Rust](https://rustup.rs) and, on Linux, WebKitGTK 4.1 (see the README).
   - MIDI input is opened by the native side, so it works the same in every webview, and devices can be plugged in at any time.
 
