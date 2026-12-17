@@ -1,6 +1,6 @@
 // Standard MIDI File (type 1) writer.
 import { validTimeSig } from './state.js';
-import { TempoMap } from './tempo.js';
+import { bpmAt, tempoClips } from './tempo.js';
 
 const PPQ = 96;
 const TICKS_PER_STEP = PPQ / 4;
@@ -53,19 +53,21 @@ export function buildMidi(store, { song }) {
 
   const tempoEvent = (bpm) => { const us = Math.round(60000000 / bpm); return [0xff, 0x51, 0x03, (us >> 16) & 255, (us >> 8) & 255, us & 255]; };
   const [num, den] = validTimeSig(proj.timeSig) ? proj.timeSig : [4, 4];
+  // Song scope is independent of the editor's current pattern/song switch.
+  const clips = song ? tempoClips(store) : [];
+  const initialBpm = bpmAt(store, 0, clips, 'song');
   const conductor = [
     0, ...metaText(0x03, proj.name),
-    0, ...tempoEvent(proj.bpm),
+    0, ...tempoEvent(initialBpm),
     0, 0xff, 0x58, 0x04, num, Math.log2(den), 24, 8,
   ];
   // tempo automation becomes tempo changes (one per step where the tempo moves)
-  const map = new TempoMap(store);
-  if (song && map.varies) {
-    let last = proj.bpm;
+  if (clips.length) {
+    let last = initialBpm;
     let lastTick = 0;
     const end = store.playlistEndStep();
-    for (let step = 0; step < end; step++) {
-      const bpm = Math.round(map.bpm(step) * 1000) / 1000;
+    for (let step = 1; step < end; step++) {
+      const bpm = Math.round(bpmAt(store, step, clips, 'song') * 1000) / 1000;
       if (Math.abs(bpm - last) < 0.001) continue;
       const tick = step * TICKS_PER_STEP;
       conductor.push(...vlq(tick - lastTick), ...tempoEvent(bpm));
@@ -91,22 +93,46 @@ export function buildMidi(store, { song }) {
     }
 
     const events = [];
+    const byKey = new Map(); // exported key -> events of that key, for the same-key fix below
     for (const n of notes) {
       const key = Math.max(0, Math.min(127, isDrum && ch.fixedKey != null ? ch.fixedKey + (n.p - 60) : n.p));
       const vel = Math.max(1, Math.min(127, Math.round(n.v * 127)));
-      events.push({ t: Math.round(n.s * TICKS_PER_STEP), order: 1, data: [0x90 | midiCh, key, vel] });
-      events.push({ t: Math.max(Math.round((n.s + n.l) * TICKS_PER_STEP), Math.round(n.s * TICKS_PER_STEP) + 1), order: 0, data: [0x80 | midiCh, key, 0] });
+      const on = Math.round(n.s * TICKS_PER_STEP);
+      const off = Math.max(Math.round((n.s + n.l) * TICKS_PER_STEP), on + 1);
+      const e = { on, off, key, vel };
+      events.push(e);
+      let list = byKey.get(key);
+      if (!list) byKey.set(key, (list = []));
+      list.push(e);
     }
-    events.sort((a, b) => a.t - b.t || a.order - b.order);
+    // Most players match a note-off with the oldest still-held note of its key, so overlapping same-key notes would
+    // pair the wrong offs with the wrong ons and shift the durations between them (also on reimport). Truncate each
+    // note where the next same-key note starts so the stream stays unambiguous.
+    for (const list of byKey.values()) {
+      list.sort((a, b) => a.on - b.on || a.off - b.off);
+      for (let i = 1; i < list.length; i++) {
+        if (list[i - 1].off > list[i].on) list[i - 1].off = Math.max(list[i].on, list[i - 1].on + 1);
+      }
+    }
+    const stream = [];
+    for (const e of events) {
+      stream.push({ t: e.on, order: 1, data: [0x90 | midiCh, e.key, e.vel] });
+      stream.push({ t: e.off, order: 0, data: [0x80 | midiCh, e.key, 0] });
+    }
+    stream.sort((a, b) => a.t - b.t || a.order - b.order);
 
     const body = [0, ...metaText(0x03, ch.name)];
     if (ch.type === 'sf' && !isDrum) body.push(0, 0xc0 | midiCh, ch.program & 127);
     let last = 0;
-    for (const e of events) { body.push(...vlq(e.t - last), ...e.data); last = e.t; }
+    for (const e of stream) { body.push(...vlq(e.t - last), ...e.data); last = e.t; }
     body.push(0, 0xff, 0x2f, 0x00);
     tracks.push(chunk('MTrk', body));
   }
 
   const header = chunk('MThd', [...u16(1), ...u16(tracks.length), ...u16(PPQ)]);
-  return new Uint8Array([...header, ...tracks.flat()]);
+  const file = new Uint8Array(header.length + tracks.reduce((bytes, track) => bytes + track.length, 0));
+  file.set(header);
+  let offset = header.length;
+  for (const track of tracks) { file.set(track, offset); offset += track.length; }
+  return file;
 }

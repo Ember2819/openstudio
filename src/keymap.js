@@ -25,6 +25,7 @@ export const COMMANDS = [
   ['piano', 'Piano roll', 'Windows', ['F7']],
   ['mixer', 'Mixer', 'Windows', ['F9']],
   ['browser', 'Browser', 'Windows', ['Alt+F8']],
+  ['browser-search', 'Search the browser', 'Windows', ['Ctrl+F']],
   ['channel-settings', 'Channel settings', 'Windows', ['F10']],
   ['rename-channel', 'Rename the selected channel', 'Windows', ['F2']],
   ['preferences', 'Settings (themes, keys …)', 'Windows', ['Ctrl+,']],

@@ -30,30 +30,24 @@ export function busiestWindow(store, bars = 4) {
 
 /**
  * Render steps [from, to) with only `only` audible (or everything) and return its levels, optionally with the
- * spectral balance. The project's solo flags are restored afterwards.
+ * spectral balance. The live project keeps its own solo state throughout.
  */
 export async function measure(app, { from, to, only = null, sampleRate = 22050, withSpectrum = false, unlimited = false }) {
-  const proj = app.store.project;
-  const keep = proj.channels.map((c) => c.solo);
-  try {
-    if (only) proj.channels.forEach((c) => { c.solo = c.id === only.id; });
-    const buf = await renderSteps(app.store, to, { from, tail: 1, sampleRate, configure: unlimited ? (engine) => engine.bypassLimiter() : undefined });
-    const out = levelsOf(buf);
-    if (withSpectrum && out.peakDb > -80) {
-      const L = buf.getChannelData(0), R = buf.getChannelData(1);
-      const mono = new Float32Array(L.length);
-      for (let i = 0; i < mono.length; i++) mono[i] = (L[i] + R[i]) / 2;
-      const sp = spectrum(mono, sampleRate, { maxFrames: 60 });
-      if (sp) {
-        const [band] = Object.entries(sp.energyShare).sort((x, y) => y[1] - x[1])[0];
-        out.centroidHz = sp.centroidHz;
-        out.dominantBand = band;
-      }
+  const store = app.store.renderCopy({ solo: only?.id });
+  const buf = await renderSteps(store, to, { from, tail: 1, sampleRate, configure: unlimited ? (engine) => engine.bypassLimiter() : undefined });
+  const out = levelsOf(buf);
+  if (withSpectrum && out.peakDb > -80) {
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    const mono = new Float32Array(L.length);
+    for (let i = 0; i < mono.length; i++) mono[i] = (L[i] + R[i]) / 2;
+    const sp = spectrum(mono, sampleRate, { maxFrames: 60 });
+    if (sp) {
+      const [band] = Object.entries(sp.energyShare).sort((x, y) => y[1] - x[1])[0];
+      out.centroidHz = sp.centroidHz;
+      out.dominantBand = band;
     }
-    return out;
-  } finally {
-    proj.channels.forEach((c, i) => { c.solo = keep[i]; });
   }
+  return out;
 }
 
 export { BANDS };

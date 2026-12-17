@@ -5,6 +5,28 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 
 ## [Unreleased]
 
+## [2.1.0]
+
+### Added
+- Draw velocity, pan, fine pitch and modulation across a channel with **Graph** in the Channel rack.
+- Group Playlist clips with **Ctrl+G** and ungroup them with **Ctrl+Shift+G**. Duplicated groups move independently.
+- In the Piano roll, glue touching or overlapping notes of the same pitch with **Ctrl+G**, or flip a phrase vertically.
+- Star sounds in the Browser. Press **Ctrl+F** to search, **↓** to select a result, **Space** to preview and **Enter** to add it.
+- Drag effects from the Browser into mixer slots. Drag or press **Alt+↑/↓** to reorder effects with their automation and MIDI links.
+
+### Changed
+- The Studio theme and a compact transport accompany a new default layout that fits the Channel rack above the Playlist.
+  Existing themes and layouts are preserved. Choose **Settings → Theme → Studio** and **View → Reset window layout** to try both.
+- Long patterns draw only nearby steps. The mixer builds strips when opened and skips redraws for unchanged meters.
+- Adding notes, scheduling large arrangements and rendering long MIDI imports take less work.
+
+### Fixed
+- Playback resumes at the exact pause position. Fractional loops wrap on time, and audio clips no longer pile up across passes.
+- All 125 mixer inserts are available for routing and sends. Bus meters now show levels for tracks fed by sends.
+- MIDI import and export preserve tempo changes more accurately. Rendering a stem leaves the live project's solo settings alone.
+- Autosave handles edits and project changes during a write and tries to save pending changes when the app is hidden or closed.
+- Clicking a knob or fader without moving it preserves redo history. Wheel and drag edits undo in a single step.
+
 ## [2.0.0]
 
 ### Changed

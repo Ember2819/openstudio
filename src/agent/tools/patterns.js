@@ -1,7 +1,7 @@
 import { COLOR, PITCH, arr, bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, round, MAX_PITCH } from '../helpers.js';
 import { patternInfo } from '../describe.js';
-import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange } from '../../notetools.js';
+import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
 import { SCALES } from '../music/theory.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -50,6 +50,8 @@ const PARTS = arr(obj({ channel: ref('Channel'), notes: arr(NOTE, 'Notes') }, ['
 /** The piano-roll tools that replace notes (src/notetools.js). */
 function replaceOp(a, sel) {
   switch (a.op) {
+    case 'glue': return glue(sel);
+    case 'flip_vertical': return flipVertical(sel);
     case 'arpeggiate': return arpeggiate(sel, { ...a.arp, seed: 1 });
     case 'strum': return strum(sel, a.strum ?? {});
     case 'chop': return chop(sel, a.grid ?? 1);
@@ -223,11 +225,11 @@ export const tools = [
   {
     name: 'transform_notes',
     title: 'Transform notes',
-    description: 'Piano-roll style bulk edit of a channel\'s notes (optionally only those matching `filter`). op: "transpose" (semitones), "shift" (steps, may be negative), "quantize" (snap starts and lengths to `grid` steps; startsOnly keeps lengths), "legato" (each note lasts until the next start), "velocity" (set / scale / add), "humanize" (random timing and velocity jitter), "duplicate" (copy the notes right after themselves, or `steps` later), "reverse" (mirror in time), "mute" / "unmute"; and the piano-roll tools: "arpeggiate" (chords → runs; arp options), "strum" (spread chord notes; strum options), "chop" (cut into `grid`-step pieces), "flam" (grace note before each note), "snap_to_scale" (move off-scale pitches to the nearest note of `scale`), "articulate" (length = `ratio` of the gap to the next note), "limit" (fold into pitchMin..pitchMax of `range` by octaves), "velocity_ramp" (fade velocities from `velocity.from` to `velocity.to`).',
+    description: 'Piano-roll style bulk edit of a channel\'s notes (optionally only those matching `filter`). op: "transpose" (semitones), "shift" (steps, may be negative), "quantize" (snap starts and lengths to `grid` steps; startsOnly keeps lengths), "legato" (each note lasts until the next start), "glue" (join touching or overlapping notes of one pitch), "flip_vertical" (mirror pitches), "velocity" (set / scale / add), "humanize" (random timing and velocity jitter), "duplicate" (copy the notes right after themselves, or `steps` later), "reverse" (mirror in time), "mute" / "unmute"; and the piano-roll tools: "arpeggiate" (chords → runs; arp options), "strum" (spread chord notes; strum options), "chop" (cut into `grid`-step pieces), "flam" (grace note before each note), "snap_to_scale" (move off-scale pitches to the nearest note of `scale`), "articulate" (length = `ratio` of the gap to the next note), "limit" (fold into pitchMin..pitchMax of `range` by octaves), "velocity_ramp" (fade velocities from `velocity.from` to `velocity.to`).',
     inputSchema: obj({
       pattern: ref('Pattern'),
       channel: ref('Channel'),
-      op: choice(['transpose', 'shift', 'quantize', 'legato', 'velocity', 'humanize', 'duplicate', 'reverse', 'mute', 'unmute',
+      op: choice(['transpose', 'shift', 'quantize', 'legato', 'glue', 'flip_vertical', 'velocity', 'humanize', 'duplicate', 'reverse', 'mute', 'unmute',
         'arpeggiate', 'strum', 'chop', 'flam', 'snap_to_scale', 'articulate', 'limit', 'velocity_ramp'], 'The operation'),
       filter: FILTER,
       semitones: int('transpose: amount (12 = an octave)'),
@@ -284,14 +286,9 @@ export const tools = [
             }
             break;
           }
-          case 'legato': {
-            const starts = [...new Set(sel.map((n) => n.s))].sort((x, y) => x - y);
-            for (const n of sel) {
-              const next = starts.find((s) => s > n.s + 1e-6);
-              if (next != null) n.l = next - n.s;
-            }
+          case 'legato':
+            quickLegato(sel);
             break;
-          }
           case 'velocity': {
             const v = a.velocity ?? fail('velocity needs { set | scale | add }');
             if (Object.keys(v).length !== 1) fail('velocity takes exactly one of set, scale, add');
@@ -323,7 +320,7 @@ export const tools = [
           case 'mute': case 'unmute':
             for (const n of sel) { if (a.op === 'mute') n.m = true; else delete n.m; }
             break;
-          case 'arpeggiate': case 'strum': case 'chop': case 'flam': case 'snap_to_scale': case 'articulate': case 'limit': case 'velocity_ramp': {
+          case 'glue': case 'flip_vertical': case 'arpeggiate': case 'strum': case 'chop': case 'flam': case 'snap_to_scale': case 'articulate': case 'limit': case 'velocity_ramp': {
             const made = replaceOp(a, sel);
             const drop = new Set(sel);
             const kept = list.filter((n) => !drop.has(n));

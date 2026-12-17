@@ -38,3 +38,11 @@ test('logarithmic parameters round-trip', () => {
   assert.ok(v > 200 && v < 20000);
   assert.ok(Math.abs(valueToNorm(s, t, v) - 0.5) < 1e-9);
 });
+
+test('a hold jumps exactly on its keyframe without ramping up to the jump', () => {
+  const points = [{ x: 0, y: 0.2, curve: 'hold' }, { x: 2, y: 0.8 }, { x: 2, y: 0.9 }, { x: 3, y: 1 }];
+  assert.equal(curveAt(points, 1.99), 0.2);
+  assert.equal(curveAt(points, 2, true), 0.2);
+  assert.equal(curveAt(points, 2), 0.9);
+  assert.equal(curveAt(points, 2.5), 0.95);
+});

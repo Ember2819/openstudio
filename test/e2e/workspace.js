@@ -1,0 +1,135 @@
+// Exercise the editor windows and shortcuts inside the desktop WebView.
+(async () => {
+  const a = window.openstudio;
+  const s = a.store;
+  const log = [];
+  const ok = (name, cond) => log.push(`${cond ? 'ok' : 'FAIL'} ${name}`);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const query = (selector) => document.querySelector(selector);
+  const count = (selector) => document.querySelectorAll(selector).length;
+  const key = (el, key, ctrlKey = false, shiftKey = false) => el.dispatchEvent(new KeyboardEvent('keydown', {
+    key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ctrlKey, shiftKey, bubbles: true, cancelable: true,
+  }));
+  const rack = a.wm.get('rack');
+  const playlist = a.wm.get('playlist');
+  ok('rack and playlist start stacked', rack.visible && playlist.visible && rack.y + rack.h <= playlist.y);
+  ok('no hidden mixer strips built on launch', !count('.mx-strip'));
+  const search = query('.br-search');
+  key(document.body, 'f', true);
+  ok('Ctrl+F focuses the browser search field', document.activeElement === search);
+  for (let i = 0; i < 50 && !a.actions.catalog(); i++) await wait(100);
+  search.value = 'grand piano';
+  search.dispatchEvent(new Event('input'));
+  key(search, 'ArrowDown');
+  const instrument = query('.br-row.selected');
+  ok('browser keyboard navigation selects a matching preset', instrument?.textContent.includes('Grand Piano'));
+  if (instrument) {
+    const star = instrument.querySelector('.br-star');
+    star?.click();
+    const channels = s.project.channels.length;
+    instrument.click();
+    ok('preview retains the same browser row for double click', instrument.isConnected);
+    instrument.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    ok('double click adds a single instrument', s.project.channels.length === channels + 1);
+    s.undo();
+    query('.br-tab:last-child').click();
+    ok('starred tab keeps just the saved instrument', count('.br-row') === 1 && !!query('.br-star[aria-pressed="true"]'));
+    query('.br-star')?.click();
+    query('.br-tab').click();
+  }
+  key(search, 'Escape');
+  s.resetToDefault();
+  const tempo = query('.tempo-box');
+  key(tempo, 'ArrowUp');
+  key(tempo, 'ArrowUp');
+  ok('a tempo adjustment is one undo step', s.project.bpm === 132 && s.undoStack.length === 1);
+  s.undo();
+  ok('undo restores tempo', s.project.bpm === 130);
+  a.transport.setBpm(60);
+  a.toolbar.update();
+  ok('stopped duration responds to BPM changes', query('.scrub-time.dim')?.textContent === '0:04');
+  tempo.focus();
+  key(tempo, 'Enter');
+  const input = query('.modal input');
+  if (input) {
+    input.value = '200';
+    key(input, 'Tab');
+    ok('Tab reaches the tempo dialog cancel button', document.activeElement.textContent === 'Cancel');
+    key(document.activeElement, 'Escape');
+    ok('cancel preserves tempo and restores focus', document.activeElement === tempo && s.project.bpm === 60);
+  } else ok('keyboard opens tempo dialog', false);
+
+  a.actions.loadDemo();
+  const { measure } = await import('./src/agent/stems.js');
+  const snapshot = s.snapshot();
+  const pending = measure(a, { from: 0, to: 4, only: s.project.channels[0] });
+  ok('measuring a solo stem leaves the live project unchanged', snapshot === s.snapshot());
+  const result = await pending;
+  ok('measured stem contains audio', result.rms > 0);
+  const [drums, bass] = s.project.patterns;
+  s.selectPattern(bass.id);
+  ok('pattern selection updates step pads', count('.cr-pad.on') === 6);
+  s.selectPattern(drums.id);
+  query('.cr-graph-toggle').click();
+  ok('graph follows the selected kick', count('.cr-bar:not(.empty)') === 4);
+  s.selectChannel(s.project.channels[2].id);
+  ok('graph shows off-grid hat hits', count('.cr-bar:not(.empty)') === 8);
+  drums.bars = 256;
+  s.emit('notes');
+  const scroll = query('.cr-scroll');
+  const full = scroll.scrollWidth;
+  scroll.scrollLeft = full;
+  for (let i = 0; i < 30 && !query('.cr-pad[data-step="4095"]'); i++) await wait(40);
+  const lastPad = query('.cr-pad[data-step="4095"]')?.getBoundingClientRect();
+  const lastBar = query('.cr-bar[data-step="4095"]')?.getBoundingClientRect();
+  ok('long rack limits rendered columns', count('.cr-row:first-child .cr-pad') < 512);
+  ok('scroll to last step preserves width and graph alignment', lastPad && lastBar && Math.abs(full - scroll.scrollWidth) < 2 &&
+    Math.abs(lastPad.x - lastBar.x) < 1 && lastPad.right <= scroll.getBoundingClientRect().right + 1);
+  query('.cr-graph-toggle').click();
+
+  a.actions.loadDemo();
+  const pl = playlist.body.querySelector('.pr-root');
+  key(pl, 'a', true);
+  key(pl, 'g', true);
+  key(pl, 'b', true);
+  const clips = s.project.playlist.clips;
+  ok('grouped clips duplicate independently', clips.length === 8 && clips[0].group && clips[4].group &&
+    clips[0].group !== clips[4].group && clips[4].group === clips[7].group);
+  key(pl, 'g', true, true);
+  ok('ungroup only affects the copies', clips[0].group && !clips[4].group);
+  s.undo();
+  ok('undo restores the copied group', !!s.project.playlist.clips[4].group);
+  s.resetToDefault();
+  const piano = a.wm.get('piano');
+  piano.show();
+  const pr = piano.body.querySelector('.pr-root');
+  const notes = () => s.currentPattern.notes[s.selectedChannel.id];
+  for (let i = 0; i < 3; i++) s.addNote(s.currentPattern, s.selectedChannel.id, { s: i, l: 1, p: 60 });
+  s.emit('notes');
+  key(pr, 'g', true);
+  ok('piano roll Ctrl+G joins touching notes', notes().length === 1 && notes()[0].l === 3);
+  key(pr, 'd', true);
+  key(pr, 'b', true);
+  ok('duplicate with no selection copies the phrase', notes().length === 2 && notes()[1].s === 3);
+  piano.hide();
+  s.project.selected.mixer = 125;
+  s.emit('mixerSelection');
+  a.wm.get('mixer').show();
+  ok('the final insert can be selected on first open', !!query('.mx-strip.selected[data-track="125"]'));
+  const strip = query('.mx-strip.selected[data-track="125"]')?.getBoundingClientRect();
+  const pane = query('.mx-scroll').getBoundingClientRect();
+  ok('selecting an offscreen insert reveals it', strip && strip.left >= pane.left - 1 && strip.right <= pane.right + 1);
+  const fx = s.project.mixer[125].fx;
+  const dataTransfer = new DataTransfer();
+  dataTransfer.setData('text/openstudio-effect', 'delay');
+  query('.mx-slot').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  ok('dropping an effect fills the chosen slot', fx[0]?.type === 'delay');
+  const target = { kind: 'fx', track: 125, slot: 0, key: 'mix' };
+  s.addAutomation({ name: 'Delay mix', target, value: 0.4 });
+  s.project.controllerLinks.push({ cc: 1, channel: -1, target });
+  query('.mx-slot-edit').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }));
+  ok('slot shortcut moves effect and both control links', fx[1]?.type === 'delay' && !fx[0] && target.slot === 1);
+  s.undo();
+  ok('undo restores effect and links', s.project.mixer[125].fx[0]?.type === 'delay' && s.project.controllerLinks.at(-1).target.slot === 0);
+  return log.join('\n');
+})()

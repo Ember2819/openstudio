@@ -4,6 +4,7 @@ import { Store } from './state.js';
 import { Engine, loadSoundfont } from './audio/engine.js';
 import { Transport } from './audio/transport.js';
 import { WindowManager } from './ui/windows.js';
+import { installWorkspace } from './ui/workspace.js';
 import { createToolbar } from './ui/toolbar.js';
 import { createChannelRack } from './ui/channelrack.js';
 import { createPianoRoll } from './ui/pianoroll.js';
@@ -48,11 +49,11 @@ function splashDone() {
   splash.classList.add('gone');
   // first-run dialogs (autosave recovery, the welcome tour) wait for the splash to fade
   // so they are never hidden behind it
-  setTimeout(() => {
+  setTimeout(async () => {
     splash.remove();
-    app.autosave?.offerRecovery();
-    welcome?.maybeShow();
-  }, 500);
+    await app.autosave?.offerRecovery();
+    if (!app.store.dirty) welcome.maybeShow();
+  }, 160);
 }
 splashSay('Building the interface…');
 
@@ -109,6 +110,7 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   app.actions.dropFiles([...e.dataTransfer.files]);
 });
+installWorkspace(app);
 app.tiler = new Tiler(app);
 const prefs = createPreferences(app);
 app.prefs = prefs;

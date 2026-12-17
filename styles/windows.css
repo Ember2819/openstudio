@@ -1,7 +1,7 @@
 .win {
   position: absolute; display: flex; flex-direction: column;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .38);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .24);
   overflow: hidden; outline: none;
 }
 .win.hidden { display: none; }
@@ -11,7 +11,7 @@
 
 /* ================================================================ floating mode */
 /* windows glide between their spots (dragging and resizing stay glued to the pointer) */
-#desktop:not(.tiling) .win:not(.dragging):not(.resizing) {
+#desktop:not(.tiling) .win:not(.dragging):not(.resizing):not(.auto-place) {
   transition:
     left var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1),
     top var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1),
@@ -21,17 +21,17 @@
 .win.dragging, .win.resizing { transition: none !important; }
 /* a soft pop when a window opens */
 @keyframes win-in {
-  from { opacity: 0; transform: scale(.97) translateY(8px); }
+  from { opacity: 0; transform: translateY(2px); }
 }
 .win.pop { animation: win-in var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1); }
 
 .win-title {
-  height: 26px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px;
-  background: var(--title-bg); border-bottom: 1px solid var(--line);
-  color: var(--text-dim); font-size: 12px; font-weight: 500; cursor: grab;
+  height: 28px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px;
+  background: var(--surface-2); border-bottom: 1px solid var(--line);
+  color: var(--text-2); font-size: 12px; font-weight: 600; cursor: grab;
 }
 .win.active .win-title { background: var(--title-bg-active); color: var(--text-bright); }
-.win-title-ico { color: var(--text-dim); display: inline-flex; }
+.win-title-ico { color: var(--text-2); display: inline-flex; }
 .win.active .win-title-ico { color: var(--accent); }
 .win-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .win-title-extra { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
@@ -59,7 +59,7 @@
 /* ================================================================ tiling mode */
 /* windows animate between tiles; layout changes from focus or keyboard glide instead of jumping */
 #desktop.tile-anim .win { transition: left var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1), top var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1), width var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1), height var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1); }
-#desktop.tiling .win { border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); }
+#desktop.tiling .win { border-radius: 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .25); }
 #desktop.tiling .win-title { cursor: default; }
 #desktop.tiling .win-resize, #desktop.tiling .win-btn:first-child { display: none; }
 /* focus ring, like niri's */

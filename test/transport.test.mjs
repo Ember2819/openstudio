@@ -215,3 +215,138 @@ test('a clip with an off-grid offset wraps inside a step without losing or repea
   for (let step = 0; step < 16; step++) scheduleStep(store, engine, step, step * 0.1, 0.1);
   assert.deepEqual(noteCalls(engine.calls).map((c) => [c[1], c[2]]), [[0.05, 60], [0.025, 62]]);
 });
+
+test('song mode resumes part-way into a step too (no replayed notes, no playhead rewind)', () => {
+  // regression: the song-mode wrap check dropped the part-way resume, so Play re-played the step from its start
+  const store = songStore([[8.1, 60], [8.75, 62]]);
+  store.project.mode = 'song';
+  store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 16 });
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  const jumps = [];
+  t.on('jump', (j) => jumps.push(j.step));
+  t.resumeStep = 8.4;
+  withPlaying(t, () => {
+    t.play();
+    assert.ok(!noteAt(engine.calls, 60), 'the note behind the resume point is not replayed');
+    assert.ok(Math.abs(noteAt(engine.calls, 62)[1] - (0.05 + (8.75 - 8.4) * t.stepDur)) < 1e-5);
+    assert.equal(t.queue[0].step, 8.4);
+    assert.deepEqual(jumps, [8.4], 'loop recording places the take at the exact position');
+  });
+});
+
+/** drive the scheduler by hand: `n` ticks of one step each */
+function run(t, engine, n) {
+  for (let i = 0; i < n; i++) { engine.ctx.currentTime += t.stepDur; t._tick(); }
+}
+
+test('a loop that does not start or end on a step wraps at its exact points', () => {
+  // loop between markers on a fine grid: 4.5 .. 10.5
+  const store = songStore([[4.25, 50], [4.5, 51], [10.25, 52], [10.5, 53], [10.75, 54]]);
+  store.project.mode = 'song';
+  store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 16 });
+  store.project.loop = { start: 4.5, end: 10.5 };
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  t.setLoop(true);
+  t.seek(9);
+  withPlaying(t, () => {
+    t.play();
+    run(t, engine, 6);
+    const sd = t.stepDur;
+    const played = noteCalls(engine.calls).map((c) => c[2]);
+    assert.ok(played.includes(52), 'inside the loop');
+    assert.ok(!played.includes(53) && !played.includes(54), 'nothing at or past the loop end');
+    assert.ok(!played.includes(50), 'nothing before the loop start');
+    // the pass ends 1.5 steps after the start (9 → 10.5) and the loop start sounds right then
+    assert.ok(Math.abs(noteAt(engine.calls, 51)[1] - (0.05 + 1.5 * sd)) < 1e-5);
+    const wrap = t.queue.find((e) => e.step === 4.5);
+    assert.ok(wrap && Math.abs(wrap.time - (0.05 + 1.5 * sd)) < 1e-9, 'the playhead continues from the exact loop start');
+    assert.ok(t.queue.every((e, i) => i === 0 || e.time > t.queue[i - 1].time));
+  });
+});
+
+test('a loop region without length does not trap playback', () => {
+  const store = songStore([[0, 60]]);
+  store.project.mode = 'song';
+  store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 32 });
+  store.project.loop = { start: 8, end: 8 }; // two markers on the same step
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  t.setLoop(true);
+  t.seek(4);
+  withPlaying(t, () => {
+    t.play();
+    run(t, engine, 10);
+    assert.ok(t.position() > 12, `plays on through the song (at ${t.position()})`);
+  });
+});
+
+test('a loop wrap stops audio clips that run past the loop end', () => {
+  // regression: each pass started the clip again while the previous pass kept playing, stacking copies
+  const store = new Store();
+  store.project.mode = 'song';
+  store.samples.set('s1', { buffer: { fake: true } });
+  store.addClip({ type: 'audio', sampleId: 's1', track: 0, start: 0, len: 64 });
+  store.project.loop = { start: 16, end: 24 };
+  const engine = makeEngine();
+  const cuts = [];
+  engine.cutAudio = (time) => cuts.push(Math.round(time * 1e6) / 1e6);
+  const t = new Transport(store, engine);
+  t.setLoop(true);
+  t.seek(16);
+  withPlaying(t, () => {
+    t.play();
+    run(t, engine, 20);
+    const starts = engine.calls.filter((c) => c[0] === 'audio').map((c) => c[1]);
+    assert.ok(starts.length >= 2, 'each pass starts the clip at the loop start');
+    // every pass after the first begins exactly where the one before it was cut
+    assert.deepEqual(cuts, starts.slice(1));
+  });
+});
+
+test('Engine.cutAudio fades out the audio segments still playing and leaves notes alone', async () => {
+  const { Engine } = await import('../src/audio/engine.js');
+  const log = [];
+  const param = (name) => ({ cancelScheduledValues: (t) => log.push([name, 'cancel', t]), setTargetAtTime: (v, t) => log.push([name, 'target', v, t]) });
+  const voice = (name, end, audio) => ({ audio, end, out: { gain: param(name) }, nodes: [{ stop: (t) => log.push([name, 'stop', t]) }] });
+  const playing = voice('playing', 10, true);
+  const done = voice('done', 1, true);
+  const note = voice('note', 10, false);
+  Engine.prototype.cutAudio.call({ voices: new Set([playing, done, note]) }, 2, 0.005);
+  assert.deepEqual(log, [['playing', 'cancel', 2], ['playing', 'target', 0, 2], ['playing', 'stop', 2.01]]);
+  assert.equal(playing.end, 2.01);
+});
+
+test('long patterns: every note fires exactly once, and in-place edits are heard on the next tick', () => {
+  // the scheduler indexes notes by step; an index must never miss, repeat or outlive a note
+  const spec = [];
+  for (let i = 0; i < 600; i++) spec.push([(i * 37) % 512 + [0, 0.25, 1 / 3, 0.9][i % 4], 30 + (i % 60)]);
+  const store = songStore(spec);
+  const pat = store.currentPattern;
+  pat.bars = 32;
+  const notes = pat.notes[store.project.channels[0].id];
+  for (const n of notes) n.l = 0.25;
+  const engine = makeEngine();
+  const lengths = new Map();
+  for (let step = 0; step < 512; step++) scheduleStep(store, engine, step, step * 0.1, 0.1, { lengths });
+  const fired = noteCalls(engine.calls).map((c) => `${c[1].toFixed(5)}:${c[2]}`).sort();
+  assert.deepEqual(fired, notes.map((n) => `${(n.s * 0.1).toFixed(5)}:${n.p}`).sort());
+
+  // a piano-roll drag moves notes in place without an event: the next tick (a new cache) must hear it
+  engine.calls.length = 0;
+  notes[0].s = 100.5;
+  notes.push({ p: 99, s: 100.75, l: 0.25, v: 0.8 });
+  scheduleStep(store, engine, 100, 0, 0.1, { lengths: new Map() });
+  const at100 = noteCalls(engine.calls).map((c) => c[2]);
+  assert.ok(at100.includes(notes[0].p) && at100.includes(99), `moved and added notes play (${at100})`);
+});
+
+test('near-boundary notes trigger only once across adjoining windows', () => {
+  const spec = Array.from({ length: 15 }, (_, k) => [k + 1 - 1e-6, 60 + k]);
+  const store = songStore(spec);
+  const engine = makeEngine();
+  const lengths = new Map();
+  for (let step = 0; step < 16; step++) scheduleStep(store, engine, step, step, 1, { lengths });
+  assert.deepEqual(noteCalls(engine.calls).map((c) => c[2]), spec.map(([, p]) => p));
+});

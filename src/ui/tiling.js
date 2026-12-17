@@ -8,7 +8,7 @@ import { Emitter, clamp } from '../util.js';
 import { isMenuOpen } from './menu.js';
 
 const KEY = 'openstudio.tiling.v1';
-const TITLE_H = 26;
+const TITLE_H = 28;
 
 // ------------------------------------------------------------------ window profiles
 /** min: smallest usable size. ideal(W, H): size it wants given the desktop. fill: takes any spare room. */
@@ -215,6 +215,7 @@ export class Tiler extends Emitter {
     this.desk.classList.remove('tiling', 'tile-anim');
     for (const w of this.wm.windows.values()) { w.el.classList.remove('tile-fullscreen'); w._apply(); }
     this.minimap.replaceChildren();
+    this.wm.emit('desktop-resize');
     this.save();
     this.emit('mode');
   }

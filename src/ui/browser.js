@@ -4,6 +4,7 @@ import { ENGINE_PRESETS, ENGINES, DRUM_KIT, defaultParams } from '../audio/instr
 import { EFFECT_DEFS, EFFECT_GROUPS, defaultEffectParams } from '../audio/effects.js';
 import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
+import { filterBrowser } from './browserfilter.js';
 
 const channelIcon = (c) => ({ drum: 'drum', sampler: 'sampler', organ: 'keys', pluck: 'wave', sfx: 'wave', sf: c.bank === 128 ? 'drum' : 'piano' }[c.type] || 'synth');
 
@@ -12,13 +13,35 @@ export function createBrowser(app) {
   const root = document.getElementById('browser');
   const splitter = document.getElementById('browser-splitter');
 
-  const search = h('input', { type: 'text', placeholder: 'Search…', class: 'br-search' });
-  const header = h('div', { class: 'br-header' }, h('span', { class: 'br-title' }, 'Browser'), search);
-  const tree = h('div', { class: 'br-tree' });
-  root.append(header, tree);
-
-  const open = new Set(['Current project', 'Instruments', 'Drum kits', 'Sample folders']);
+  const search = h('input', { type: 'search', placeholder: 'Search sounds and effects', 'aria-label': 'Search browser', class: 'br-search' });
+  const tree = h('div', { class: 'br-tree', role: 'tree', 'aria-label': 'Browser', tabIndex: 0 });
+  const open = new Set(['Current project', 'Instruments', 'Sample folders']);
+  const collapsed = new Set(); // folders closed while searching
+  const starKey = 'openstudio.browser.stars';
+  let stars = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(starKey));
+    if (Array.isArray(saved)) stars = new Set(saved.filter((s) => typeof s === 'string'));
+  } catch { /* storage unavailable */ }
   let selectedPath = null;
+  let tab = 'All';
+  const tabs = ['All', 'Project', 'Starred'].map((name) => h('button', {
+    class: 'br-tab', 'aria-pressed': String(name === tab),
+    onClick: () => {
+      tab = name;
+      tabs.forEach((btn) => btn.setAttribute('aria-pressed', String(btn.textContent === name)));
+      collapsed.clear();
+      tree.scrollTop = 0;
+      render();
+    },
+  }, name === 'Starred' ? icon('star') : null, name));
+  const collapse = h('button', { class: 'win-btn', 'data-hint': 'Collapse folders', onClick: () => {
+    open.clear();
+    if (search.value.trim()) for (const row of tree.querySelectorAll('.folder')) collapsed.add(row.dataset.path);
+    render();
+  } }, icon('minimize'));
+  const header = h('div', { class: 'br-header' }, icon('browser'), h('span', { class: 'br-title' }, 'Browser'), collapse);
+  root.append(header, h('div', { class: 'br-query' }, icon('zoom'), search), h('div', { class: 'br-tabs' }, tabs), tree);
 
   const spec = (type, extra) => ({ type, params: defaultParams(type), ...extra });
   /** Audition low sounds low, so a bass preset is judged where it will be played. */
@@ -30,7 +53,7 @@ export function createBrowser(app) {
     const sfSpec = (extra) => ({ type: 'sf', params: defaultParams('sf'), ...extra });
     return [
       {
-        label: 'Instruments', icon: 'folder',
+        label: 'Instruments', icon: 'piano',
         children: cat.families.map((f) => ({
           label: f.name, icon: 'folder',
           children: f.presets.map((p) => ({
@@ -41,7 +64,7 @@ export function createBrowser(app) {
         })),
       },
       {
-        label: 'Drum kits', icon: 'folder',
+        label: 'Drum kits', icon: 'drum',
         children: cat.kits.map((k) => ({
           label: k.name, icon: 'folder',
           children: [
@@ -76,8 +99,9 @@ export function createBrowser(app) {
     if (lib.data.size > 24) lib.data.delete(lib.data.keys().next().value);
     return data;
   }
-  let previewSrc = null;
+  let previewSrc = null, previewRequest = 0;
   async function previewFile(file) {
+    const request = ++previewRequest;
     try {
       engine.ensure();
       let buf = lib.decoded.get(file);
@@ -86,6 +110,7 @@ export function createBrowser(app) {
         lib.decoded.set(file, buf);
         if (lib.decoded.size > 24) lib.decoded.delete(lib.decoded.keys().next().value);
       }
+      if (request !== previewRequest) return; // another sound was selected during decoding
       try { previewSrc?.stop(); } catch { /* already finished */ }
       const src = engine.ctx.createBufferSource();
       src.buffer = buf;
@@ -106,6 +131,13 @@ export function createBrowser(app) {
       messageDialog('Could not load the sample', err.message);
     }
   }
+  function fileNode(path) {
+    return {
+      label: baseName(path), icon: 'wave', dragFile: path, favorite: `file:${path}`,
+      hint: 'Click to preview · double-click to add a sampler channel · drag to the playlist or channel rack',
+      onClick: () => previewFile(path), onDbl: () => addFileAsChannel(path),
+    };
+  }
   function dirNodes(dir) {
     const e = lib.dirs.get(dir);
     if (!e || e === 'loading') return [{ label: 'Loading…', icon: 'wave' }];
@@ -113,7 +145,7 @@ export function createBrowser(app) {
     if (!e.length) return [{ label: '(no audio files)', icon: 'wave' }];
     return e.map((x) => (x.dir
       ? { label: x.name, icon: 'folder', lazy: x.path, children: dirNodes(x.path) }
-      : { label: x.name, icon: 'wave', dragFile: x.path, hint: 'Click to preview · double-click to add a sampler channel · drag to the playlist or channel rack', onClick: () => previewFile(x.path), onDbl: () => addFileAsChannel(x.path) }));
+      : fileNode(x.path)));
   }
   function libraryNode() {
     const add = { label: 'Add a folder…', icon: 'plus', onClick: async () => { lib.folders = await libApi.add(); render(); } };
@@ -132,8 +164,9 @@ export function createBrowser(app) {
     };
   }
 
-  function nodes() {
+  function projectNodes() {
     const proj = store.project;
+    const routed = new Set(proj.channels.map((c) => c.mixer));
     return [
       {
         label: 'Current project', icon: 'file',
@@ -156,12 +189,32 @@ export function createBrowser(app) {
           },
           {
             label: 'Mixer', icon: 'mixer',
-            children: proj.mixer.slice(0, 126).map((m, i) => ({ m, i })).filter(({ m, i }) => i === 0 || proj.channels.some((c) => c.mixer === i))
+            children: proj.mixer.slice(0, 126).map((m, i) => ({ m, i })).filter(({ m, i }) => i === 0 || routed.has(i))
               .map(({ m, i }) => ({ label: m.name, icon: 'mixer', onClick: () => { proj.selected.mixer = i; store.emit('mixerSelection'); }, onDbl: () => wm.get('mixer').show() })),
           },
         ],
       },
-      ...(libApi ? [libraryNode()] : []),
+      {
+        label: 'Samples', icon: 'wave',
+        children: [
+          { label: 'Import sample…', icon: 'plus', onClick: () => actions.importSamples() },
+          ...[...store.samples.entries()].map(([id, s]) => ({
+            label: s.name, icon: 'wave', dragSample: id,
+            onClick: () => engine.previewSpec({ type: 'sampler', sampleId: id, params: defaultParams('sampler') }),
+            onDbl: () => store.addChannel({ name: s.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id }),
+          })),
+        ],
+      },
+    ];
+  }
+
+  // Presets are immutable. Index them once per bank instead of rebuilding thousands of
+  // callbacks on a channel selection, folder toggle, or keystroke.
+  let sounds = null;
+  const byFavorite = new Map();
+  function soundNodes() {
+    if (sounds) return sounds;
+    sounds = [
       ...soundfontNodes(),
       ...Object.entries(ENGINE_PRESETS).map(([type, cats]) => ({
         label: type === 'synth' ? 'Synth presets' : `${ENGINES[type].label} presets`, icon: 'folder',
@@ -175,7 +228,7 @@ export function createBrowser(app) {
         })),
       })),
       {
-        label: 'Drum voices', icon: 'folder',
+        label: 'Drum voices', icon: 'drum',
         children: DRUM_KIT.map((d) => ({
           label: d.name, icon: 'drum',
           onClick: () => engine.previewSpec({ type: 'drum', voice: d.voice, params: defaultParams('drum') }, 60),
@@ -183,7 +236,7 @@ export function createBrowser(app) {
         })),
       },
       {
-        label: 'Generators', icon: 'folder',
+        label: 'Generators', icon: 'synth',
         children: [
           ...Object.entries(ENGINES).map(([type, info]) => ({
             label: info.label, icon: info.icon, hint: info.blurb,
@@ -193,35 +246,52 @@ export function createBrowser(app) {
         ],
       },
       {
-        label: 'Effects', icon: 'folder',
+        label: 'Effects', icon: 'fx',
         children: Object.entries(EFFECT_GROUPS).map(([label, types]) => ({
           label, icon: 'folder',
           children: types.map((type) => ({
             label: EFFECT_DEFS[type].name, icon: 'fx',
-            hint: 'Double-click to add to the selected mixer track',
+            dragEffect: type, hint: 'Double-click to add to the selected track or drag to an empty mixer slot',
             onDbl: () => addEffect(type),
           })),
         })),
       },
-      {
-        label: 'Samples', icon: 'folder',
-        children: [
-          { label: 'Import sample…', icon: 'plus', onClick: () => actions.importSamples() },
-          ...[...store.samples.entries()].map(([id, s]) => ({
-            label: s.name, icon: 'wave', dragSample: id,
-            onClick: () => engine.previewSpec({ type: 'sampler', sampleId: id, params: defaultParams('sampler') }),
-            onDbl: () => store.addChannel({ name: s.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id }),
-          })),
-        ],
-      },
     ];
+    const index = (nodes, parent) => {
+      for (const node of nodes) {
+        const path = parent ? `${parent}/${node.label}` : node.label;
+        if (node.children) index(node.children, path);
+        else if (node.onDbl) {
+          node.favorite = `sound:${path}`;
+          byFavorite.set(node.favorite, node);
+        }
+      }
+    };
+    index(sounds, '');
+    return sounds;
+  }
+
+  function nodes() {
+    if (tab === 'Project') { const [current, samples] = projectNodes(); return [...current.children, samples]; }
+    if (tab === 'Starred') {
+      soundNodes();
+      const list = [];
+      for (const key of stars) {
+        const file = key.slice(5);
+        if (key.startsWith('file:') && lib.folders.some((dir) => file.startsWith(dir + '/') || file.startsWith(dir + '\\'))) list.push(fileNode(file));
+        else if (byFavorite.has(key)) list.push(byFavorite.get(key));
+      }
+      return list;
+    }
+    const [current, samples] = projectNodes();
+    return [current, ...(libApi ? [libraryNode()] : []), samples, ...soundNodes()];
   }
 
   function addEffect(type) {
     const track = store.project.selected.mixer;
     const slots = store.project.mixer[track].fx;
     const free = slots.findIndex((s) => !s);
-    if (free < 0) return;
+    if (free < 0) { messageDialog('No free effect slots', 'Choose another mixer track or remove an effect to make room.'); return; }
     store.checkpoint();
     slots[free] = { type, params: defaultEffectParams(type), on: true };
     engine.syncFx(track);
@@ -230,59 +300,126 @@ export function createBrowser(app) {
     store.emit('mixer');
   }
 
-  const matches = (node, q) => node.label.toLowerCase().includes(q) || node.children?.some((c) => matches(c, q));
+  function selectRow(row) {
+    tree.querySelector('.selected')?.classList.remove('selected');
+    row.classList.add('selected');
+    selectedPath = row.dataset.path;
+    tree.setAttribute('aria-activedescendant', row.id);
+  }
+
+  function favoriteButton(node) {
+    const key = node.favorite;
+    const button = h('button', { class: 'br-star', tabIndex: -1, 'aria-label': `Star ${node.label}`, 'aria-pressed': String(stars.has(key)) }, icon('star'));
+    button.addEventListener('dblclick', (e) => e.stopPropagation());
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (stars.has(key)) stars.delete(key); else stars.add(key);
+      try { localStorage.setItem(starKey, JSON.stringify([...stars])); } catch { /* session only */ }
+      button.setAttribute('aria-pressed', String(stars.has(key)));
+      if (tab === 'Starred') render();
+    });
+    return button;
+  }
 
   function render() {
     const q = search.value.trim().toLowerCase();
-    tree.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    let count = 0;
+    tree.removeAttribute('aria-activedescendant');
     const walk = (list, depth, parentPath) => {
       for (const node of list) {
-        if (q && !matches(node, q)) continue;
-        const path = parentPath ? `${parentPath}/${node.label}` : node.label;
-        const isOpen = q ? true : open.has(path);
+        const path = node.favorite || node.lazy || (parentPath ? `${parentPath}/${node.label}` : node.label);
+        const isOpen = q ? !collapsed.has(path) : open.has(path);
+        const folder = !!node.children;
         const row = h('div', {
-          class: `br-row${node.children ? ' folder' : ''}${selectedPath === path ? ' selected' : ''}`,
-          style: { paddingLeft: `${6 + depth * 14}px` },
-          'data-hint': node.hint || (node.children ? '' : node.onDbl ? 'Click to preview · double-click to add' : ''),
-          draggable: node.dragPattern != null || node.dragSample != null || node.dragFile != null,
+          id: `br-row-${++count}`, role: 'treeitem', 'aria-level': depth + 1,
+          'aria-expanded': folder ? String(isOpen) : null,
+          dataset: { path }, class: `br-row${folder ? ' folder' : ''}${selectedPath === path ? ' selected' : ''}`,
+          style: { paddingLeft: `${8 + depth * 14}px` },
+          'data-hint': node.hint || (folder ? '' : node.onDbl ? 'Click to preview · double-click to add' : ''),
+          draggable: node.dragPattern != null || node.dragSample != null || node.dragFile != null || node.dragEffect != null,
         },
-        node.children ? h('span', { class: `br-caret${isOpen ? ' open' : ''}` }, icon('chevronRight')) : h('span', { class: 'br-caret-pad' }),
+        folder ? h('span', { class: `br-caret${isOpen ? ' open' : ''}` }, icon('chevronRight')) : h('span', { class: 'br-caret-pad' }),
         h('span', { class: 'br-ico', style: node.color ? { color: node.color } : null }, icon(node.icon)),
-        h('span', { class: 'br-label' }, node.label));
-        row.addEventListener('click', () => {
-          if (node.children) {
-            if (open.has(path)) open.delete(path); else open.add(path);
-          } else {
-            selectedPath = path;
+        h('span', { class: 'br-label' }, node.label), node.favorite ? favoriteButton(node) : null);
+        if (selectedPath === path) tree.setAttribute('aria-activedescendant', row.id);
+        row.addEventListener('click', (e) => {
+          selectRow(row);
+          if (folder) {
+            const set = q ? collapsed : open;
+            if (set.has(path)) set.delete(path); else set.add(path);
+            render();
+          } else if (e.detail <= 1) {
+            // Keep the original target mounted for the second click of a double-click.
+            previewRequest++;
+            if (previewSrc) { previewSrc.stop(); previewSrc = null; }
             node.onClick?.();
           }
-          render();
         });
         if (node.onDbl) row.addEventListener('dblclick', node.onDbl);
         if (node.onContext) row.addEventListener('contextmenu', (e) => { e.preventDefault(); node.onContext(e); });
-        if (node.dragFile != null) {
-          row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/openstudio-file', node.dragFile); e.dataTransfer.effectAllowed = 'copy'; });
-        }
-        // a sample folder loads its contents the first time it is opened
         if (node.lazy && isOpen && !lib.dirs.has(node.lazy)) loadDir(node.lazy);
-        if (node.dragSample != null) {
-          row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/openstudio-sample', String(node.dragSample)); e.dataTransfer.effectAllowed = 'copy'; });
-        }
-        if (node.dragPattern != null) {
-          row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/openstudio-pattern', String(node.dragPattern)); e.dataTransfer.effectAllowed = 'copy'; });
-        }
-        tree.append(row);
-        if (node.children && isOpen) walk(node.children, depth + 1, path);
+        const drag = node.dragFile != null ? ['file', node.dragFile] : node.dragSample != null ? ['sample', node.dragSample] : node.dragPattern != null ? ['pattern', node.dragPattern] : node.dragEffect ? ['effect', node.dragEffect] : null;
+        if (drag) row.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData(`text/openstudio-${drag[0]}`, String(drag[1]));
+          e.dataTransfer.effectAllowed = 'copy';
+        });
+        fragment.append(row);
+        if (folder && isOpen) walk(node.children, depth + 1, path);
       }
     };
-    walk(nodes(), 0, '');
+    walk(filterBrowser(nodes(), q), 0, '');
+    if (!count) fragment.append(h('p', { class: 'br-empty' }, q ? 'No matches' : 'Star a sound, sample or effect to find it here.'));
+    tree.replaceChildren(fragment);
   }
 
-  search.addEventListener('input', render);
-  search.addEventListener('keydown', (e) => e.stopPropagation());
-  for (const evt of ['project', 'channels', 'patterns', 'selection']) store.on(evt, render);
-  store.on('sampleReady', render);
-  store.on('soundfontReady', render);
+  function focusSearch() {
+    if (!app.browserVisible()) actions.toggleBrowser();
+    search.focus();
+    search.select();
+  }
+  search.addEventListener('input', () => { collapsed.clear(); tree.scrollTop = 0; render(); });
+  search.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (search.value) { search.value = ''; collapsed.clear(); render(); }
+      else search.blur();
+    } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
+      e.preventDefault();
+      tree.focus();
+      const first = tree.querySelector('.br-row:not(.folder)') || tree.querySelector('.br-row');
+      if (first) { selectRow(first); first.scrollIntoView({ block: 'nearest' }); }
+    }
+  });
+  tree.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const row = tree.querySelector('.selected');
+    const first = tree.querySelector('.br-row');
+    const folder = row?.classList.contains('folder');
+    const expanded = row?.getAttribute('aria-expanded') === 'true';
+    let next;
+    if (e.key === 'ArrowDown') next = row?.nextElementSibling || (!row ? first : null);
+    else if (e.key === 'ArrowUp') next = row?.previousElementSibling || (!row ? first : null);
+    else if (e.key === 'ArrowRight' && folder) { if (!expanded) row.click(); else next = row.nextElementSibling; }
+    else if (e.key === 'ArrowLeft' && row) {
+      if (expanded) row.click();
+      else {
+        next = row.previousElementSibling;
+        while (next && Number(next.ariaLevel) >= Number(row.ariaLevel)) next = next.previousElementSibling;
+      }
+    } else if (e.key === 'Enter' && row) {
+      row.click();
+      if (!folder) row.dispatchEvent(new MouseEvent('dblclick'));
+    } else if (e.key === ' ' && row && !folder) row.click();
+    else if (e.key === '*' && row) row.querySelector('.br-star')?.click();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (next) { selectRow(next); next.scrollIntoView({ block: 'nearest' }); }
+  });
+  for (const evt of ['project', 'channels', 'patterns', 'sampleReady']) store.on(evt, render);
+  store.on('soundfontReady', () => { sounds = null; byFavorite.clear(); render(); });
   render();
 
   // splitter
@@ -295,7 +432,7 @@ export function createBrowser(app) {
     if (!drag) return;
     root.style.width = `${clamp(drag.w + e.clientX - drag.x, 170, 460)}px`;
   });
-  splitter.addEventListener('pointerup', () => { drag = null; });
+  splitter.addEventListener('lostpointercapture', () => { drag = null; });
 
-  return { render, readFile };
+  return { render, readFile, focusSearch };
 }

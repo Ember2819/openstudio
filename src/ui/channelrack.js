@@ -2,10 +2,15 @@ import { h, COLORS, clamp } from '../util.js';
 import { icon } from './icons.js';
 import { createKnob } from './knob.js';
 import { showMenu, showMenuBelow } from './menu.js';
-import { barSteps, beatSteps } from '../state.js';
+import { barSteps, beatSteps, MIXER_TRACKS } from '../state.js';
 import { overlayScrollbars } from './scrollbars.js';
+import { rackOffset, rackRange, PAD_WIDTH, PAD_GAP, BEAT_GAP } from './rackgrid.js';
+import { installStepGraph } from './stepgraph.js';
+import { mixerRouteItems as routeMenuItems } from './routemenu.js';
 
 const TYPE_ICON = { drum: 'drum', synth: 'synth', fm: 'synth', organ: 'keys', pluck: 'wave', sfx: 'wave', sampler: 'sampler', sf: 'piano' };
+
+const channelIcon = (ch) => ch.type === 'sf' && ch.bank === 128 ? 'drum' : TYPE_ICON[ch.type] || 'synth';
 
 export function createChannelRack(app) {
   const { store, wm, transport, engine, actions } = app;
@@ -29,7 +34,10 @@ export function createChannelRack(app) {
       label: `${bars * BAR()} steps (${bars} bar${bars > 1 ? 's' : ''})`,
       checked: pat.bars === bars,
       disabled: bars < min,
-      action: () => { store.checkpoint(); pat.bars = bars; store.emit('notes'); store.emit('patterns'); },
+      action: () => {
+        if (pat.bars === bars) return; // re-picking the current length shouldn't pollute the undo history
+        store.checkpoint(); pat.bars = bars; store.emit('notes'); store.emit('patterns');
+      },
     })));
   });
   const swingKnob = createKnob({
@@ -40,18 +48,26 @@ export function createChannelRack(app) {
   for (const evt of ['project', 'settings']) store.on(evt, () => swingKnob.setValue(store.project.swing));
   win.titleExtra.append(h('span', { class: 'tb-flex' }), h('span', { class: 'cr-steps-lbl' }, 'Swing'), swingKnob, h('span', { class: 'cr-steps-lbl' }, 'Steps'), stepsBtn);
 
-  const header = h('div', { class: 'cr-header' }, h('div', { class: 'cr-left cr-left-head' }), h('div', { class: 'cr-leds' }));
+  const ledsEl = h('div', { class: 'cr-leds' });
+  const header = h('div', { class: 'cr-header' }, h('div', { class: 'cr-left cr-left-head' }, ['Pan', 'Vol', 'FX', 'Channel'].map((text) => h('span', {}, text))), ledsEl);
   const rowsEl = h('div', { class: 'cr-rows' });
-  const addBtn = h('button', { class: 'cr-add', 'data-hint': 'Add one more channel' }, icon('plus'));
+  const addBtn = h('button', { class: 'cr-add', 'data-hint': 'Add channel' }, icon('plus'), 'Add channel');
   addBtn.addEventListener('click', () => showMenuBelow(addBtn, actions.channelMenuItems()));
   const footer = h('div', { class: 'cr-footer' }, addBtn);
   const scroll = h('div', { class: 'cr-scroll' }, header, rowsEl, footer);
   win.body.append(scroll);
   overlayScrollbars(scroll, { host: win.body });
   win.body.classList.add('cr-body');
+  scroll.style.setProperty('--pad-width', `${PAD_WIDTH}px`);
+  scroll.style.setProperty('--pad-gap', `${PAD_GAP}px`);
+  scroll.style.setProperty('--beat-gap', `${BEAT_GAP}px`);
+  let viewport = { first: 0, end: 0, group: 4, count: 0 };
+  const graph = installStepGraph(store, win, scroll, footer, () => viewport);
 
   // ------------------------------------------------------------- row build
   const rowMap = new Map();
+  let lastSel = null; // currently marked row, so selection changes touch one row pair
+  let lastLed = -1; // playhead step currently lit in the header
 
   function channelMenu(ch) {
     return [
@@ -59,7 +75,7 @@ export function createChannelRack(app) {
       { label: 'Channel settings…', shortcut: 'F10', action: () => actions.openChannelSettings(ch.id) },
       { separator: true },
       { label: 'Rename…', shortcut: 'F2', action: () => actions.renameChannel(ch.id) },
-      { label: 'Color', submenu: COLORS.map((c) => ({ label: ' ', swatch: c, checked: ch.color === c, action: () => { store.checkpoint(); ch.color = c; store.emit('channels'); store.emit('notes'); } })) },
+      { label: 'Color', submenu: COLORS.map((c) => ({ label: ' ', swatch: c, checked: ch.color === c, action: () => { store.checkpoint(); ch.color = c; store.emit('channels'); } })) },
       { label: 'Route to mixer', submenu: () => mixerRouteItems(ch) },
       { label: 'Route to free mixer track', shortcut: 'Ctrl+L', action: () => routeToFree(ch) },
       { separator: true },
@@ -82,11 +98,15 @@ export function createChannelRack(app) {
   }
 
   function mixerRouteItems(ch) {
-    const items = [{ label: 'Master', checked: ch.mixer === 0, action: () => route(ch, 0) }];
-    for (let i = 1; i <= 24; i++) items.push({ label: store.project.mixer[i].name, checked: ch.mixer === i, action: () => route(ch, i) });
-    return items;
+    // Master plus every insert, tiled into submenus so any track is directly reachable
+    return routeMenuItems(store.project.mixer.map((m) => m.name), ch.mixer, (i) => route(ch, i));
   }
-  function route(ch, i) { store.checkpoint(); ch.mixer = i; store.emit('channels'); store.emit('mixer'); }
+  function route(ch, i) {
+    if (ch.mixer === i) return; // re-picking the current track shouldn't pollute the undo history
+    store.checkpoint();
+    ch.mixer = i;
+    store.emit('channels'); store.emit('mixer');
+  }
 
   function routeToFree(ch) {
     const i = store.freeMixerTrack();
@@ -182,6 +202,8 @@ export function createChannelRack(app) {
 
   function buildRow(ch) {
     const led = h('button', { class: `led cr-led${ch.mute ? '' : ' on'}`, 'data-hint': 'Channel enabled — click to mute, right-click to solo' });
+    led.classList.toggle('solo', !!ch.solo);
+    led.setAttribute('aria-pressed', String(!ch.mute));
     led.addEventListener('click', () => { store.checkpoint(); ch.mute = !ch.mute; store.emit('channels'); });
     led.addEventListener('contextmenu', (e) => { e.preventDefault(); store.checkpoint(); ch.solo = !ch.solo; store.emit('channels'); });
 
@@ -202,11 +224,23 @@ export function createChannelRack(app) {
 
     const mix = h('button', { class: 'cr-mix', 'data-hint': 'Mixer track — click to route, scroll to change' }, ch.mixer === 0 ? '—' : String(ch.mixer));
     mix.addEventListener('click', () => showMenuBelow(mix, mixerRouteItems(ch)));
-    mix.addEventListener('wheel', (e) => { e.preventDefault(); route(ch, clamp(ch.mixer - Math.sign(e.deltaY), 0, 125)); }, { passive: false });
+    // one undo entry per wheel gesture, like the knobs
+    let lastWheelRoute = -Infinity;
+    mix.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const next = clamp(ch.mixer - Math.sign(e.deltaY), 0, MIXER_TRACKS - 1);
+      if (next === ch.mixer) return;
+      const now = performance.now();
+      if (now - lastWheelRoute > 600) store.checkpoint();
+      lastWheelRoute = now;
+      ch.mixer = next;
+      store.emit('channels'); store.emit('mixer');
+    }, { passive: false });
 
+    const nameIco = h('span', { class: 'cr-name-ico', style: { color: ch.color } }, icon(channelIcon(ch)));
+    const nameTxt = h('span', { class: 'cr-name-txt' }, ch.name);
     const name = h('button', { class: 'cr-name', 'data-hint': 'Click to select · double-click for settings · right-click for options' },
-      h('span', { class: 'cr-name-ico', style: { color: ch.color } }, icon(TYPE_ICON[ch.type])),
-      h('span', { class: 'cr-name-txt' }, ch.name));
+      nameIco, nameTxt);
     name.addEventListener('click', () => { store.selectChannel(ch.id); engine.preview(ch, ch.rootPitch ?? 60); });
     name.addEventListener('dblclick', () => actions.openChannelSettings(ch.id));
     name.addEventListener('contextmenu', (e) => { e.preventDefault(); store.selectChannel(ch.id); showMenu(channelMenu(ch), e.clientX, e.clientY); });
@@ -215,7 +249,25 @@ export function createChannelRack(app) {
     const pads = h('div', { class: 'cr-pads' });
     const row = h('div', { class: 'cr-row', dataset: { ch: ch.id } }, left, pads);
     row.style.setProperty('--ch-color', ch.color);
-    return { row, pads, name, led, pan, vol };
+    return { row, pads, name, nameTxt, nameIco, led, pan, vol, mix, ch, iconType: channelIcon(ch) };
+  }
+
+  /** Update the existing rows in place for changes that keep the channel list itself unchanged. */
+  function refreshRows() {
+    for (const ch of store.project.channels) {
+      const r = rowMap.get(ch.id);
+      if (!r) { rebuild(); return; } // safety net: never let the rows desync from the channels
+      r.led.classList.toggle('on', !ch.mute);
+      r.led.classList.toggle('solo', !!ch.solo);
+      r.led.setAttribute('aria-pressed', String(!ch.mute));
+      const mixTxt = ch.mixer === 0 ? '—' : String(ch.mixer);
+      if (r.mix.textContent !== mixTxt) r.mix.textContent = mixTxt;
+      if (r.nameTxt.textContent !== ch.name) r.nameTxt.textContent = ch.name;
+      if (r.iconType !== channelIcon(ch)) { r.iconType = channelIcon(ch); r.nameIco.replaceChildren(icon(channelIcon(ch))); }
+      if (r.row.style.getPropertyValue('--ch-color') !== ch.color) { r.nameIco.style.color = ch.color; r.row.style.setProperty('--ch-color', ch.color); }
+      if (r.vol.value !== ch.vol) r.vol.setValue(ch.vol);
+      if (r.pan.value !== ch.pan) r.pan.setValue(ch.pan);
+    }
   }
 
   function rebuild() {
@@ -224,9 +276,11 @@ export function createChannelRack(app) {
     for (const ch of store.project.channels) {
       const r = buildRow(ch);
       r.padKey = null;
+      r.padStates = null;
       rowMap.set(ch.id, r);
       rowsEl.append(r.row);
     }
+    lastSel = null;
     refreshPads();
     refreshSelection();
   }
@@ -239,82 +293,152 @@ export function createChannelRack(app) {
     return store.project.timeSig[0] % 3 === 0 ? beat * 3 : beat * 2;
   }
 
-  function ensurePadCount(n) {
-    const g = padGroup();
-    const key = `${n}:${g}`;
-    for (const r of rowMap.values()) {
-      if (r.padKey === key) continue;
-      r.pads.replaceChildren();
-      const frag = document.createDocumentFragment();
-      for (let i = 0; i < n; i++) {
-        frag.append(h('div', { class: `cr-pad g${Math.floor(i / g) % 2}${i % g === 0 && i ? ' gap' : ''}`, dataset: { step: i } }));
+  function renderPads() {
+    const { first, end, group, count } = viewport;
+    const key = `${first}:${end}:${group}`;
+    if (ledsEl.dataset.key !== key) {
+      ledsEl.dataset.key = key;
+      const leds = document.createDocumentFragment();
+      for (let i = first; i < end; i++) {
+        const label = count < 1000 || i % group === 0 ? i + 1 : '·';
+        leds.append(h('div', { class: `cr-pled${i % group === 0 && i ? ' gap' : ''}`, dataset: { label } }));
       }
-      r.pads.append(frag);
-      r.padKey = key;
+      ledsEl.replaceChildren(leds);
+      lastLed = -1;
     }
-    const leds = header.querySelector('.cr-leds');
-    if (leds.dataset.key !== key) {
-      leds.dataset.key = key;
-      leds.replaceChildren();
-      for (let i = 0; i < n; i++) leds.append(h('div', { class: `cr-pled${i % g === 0 && i ? ' gap' : ''}` }));
+    if (scroll.dataset.range !== `${key}:${count}`) {
+      scroll.dataset.range = `${key}:${count}`;
+      scroll.classList.toggle('windowed', first !== 0 || end !== count);
+      scroll.style.setProperty('--steps-width', `${rackOffset(count, group) - PAD_GAP + 12}px`);
+      scroll.style.setProperty('--pads-before', `${rackOffset(first, group)}px`);
+      scroll.style.setProperty('--pads-after', `${rackOffset(count, group) - rackOffset(end, group)}px`);
+    }
+    for (const row of rowMap.values()) {
+      if (row.padKey !== key) {
+        const pads = document.createDocumentFragment();
+        for (let i = first; i < end; i++) {
+          const cls = `cr-pad g${Math.floor(i / group) % 2}${i % group === 0 && i ? ' gap' : ''}`;
+          pads.append(h('div', { class: cls, dataset: { step: i } }));
+        }
+        row.pads.replaceChildren(pads);
+        row.padKey = key;
+        row.padStates = new Uint8Array(end - first);
+      }
+      for (let i = first; i < end; i++) {
+        const on = row.hits.has(i) ? 1 : 0;
+        const local = i - first;
+        if (row.padStates[local] === on) continue;
+        row.padStates[local] = on;
+        row.pads.children[local].classList.toggle('on', on === 1);
+      }
     }
   }
 
+  function resizeGrid() {
+    const { count, group, first, end } = viewport;
+    if (count <= 128) return;
+    const range = rackRange(count, group, scroll.scrollLeft, scroll.clientWidth);
+    if (first === range.first && end === range.end) return;
+    viewport = { count, group, ...range };
+    renderPads();
+    graph.refresh();
+  }
+  scroll.addEventListener('scroll', resizeGrid);
+  new ResizeObserver(resizeGrid).observe(scroll);
+
+  let shownPattern = null;
   function refreshPads() {
     const pat = store.currentPattern;
-    const n = store.patternSteps(pat);
-    ensurePadCount(n);
-    stepsLabel.textContent = String(n);
-    for (const [id, r] of rowMap) {
-      const lit = new Set();
-      for (const note of pat.notes[id] || []) lit.add(Math.floor(note.s + 1e-6));
-      const pads = r.pads.children;
-      for (let i = 0; i < pads.length; i++) pads[i].classList.toggle('on', lit.has(i));
+    shownPattern = pat;
+    const count = store.patternSteps(pat), group = padGroup();
+    if (count !== viewport.count || group !== viewport.group) {
+      const range = count <= 128 ? { first: 0, end: count } : rackRange(count, group, scroll.scrollLeft, scroll.clientWidth);
+      viewport = { count, group, ...range };
+      stepsLabel.textContent = String(count);
     }
+    for (const [id, row] of rowMap) {
+      row.hits ??= new Set();
+      row.hits.clear();
+      for (const note of pat.notes[id] || []) row.hits.add(Math.floor(note.s + 1e-6));
+    }
+    renderPads();
+    graph.refresh();
   }
 
   function refreshSelection() {
     const sel = store.project.selected.channel;
-    for (const [id, r] of rowMap) r.row.classList.toggle('selected', id === sel);
+    if (sel === lastSel) return;
+    if (lastSel != null) rowMap.get(lastSel)?.row.classList.remove('selected');
+    rowMap.get(sel)?.row.classList.add('selected');
+    lastSel = sel;
   }
 
   // paint behaviour
   let paint = null;
+  const stopPaint = () => { paint = null; };
   rowsEl.addEventListener('pointerdown', (e) => {
     const pad = e.target.closest('.cr-pad');
     if (!pad) return;
+    if (e.button !== 0 && e.button !== 2) return; // left paints, right erases, anything else does nothing
     e.preventDefault();
     const chId = Number(pad.closest('.cr-row').dataset.ch);
     const ch = store.channel(chId);
     const step = Number(pad.dataset.step);
     const pat = store.currentPattern;
-    const isOn = pad.classList.contains('on');
+    // read the notes, not the pad's class: the class can be stale, and only a real
+    // change should cost an undo entry
+    const hasNote = (pat.notes[chId] || []).some((n) => n.s >= step - 1e-6 && n.s < step + 1 - 1e-6);
+    paint = { chId, step, id: e.pointerId, on: e.button === 2 ? false : !hasNote, changed: false };
     store.selectChannel(chId);
+    if (paint.on === hasNote) return; // e.g. erasing an empty step: nothing to do, no undo entry
     store.checkpoint();
-    paint = { chId, on: e.button === 2 ? false : !isOn };
+    paint.changed = true;
     store.toggleStep(pat, chId, step, paint.on);
     if (paint.on) engine.preview(ch, ch.rootPitch ?? 60, 0.8, 0.25);
-    window.addEventListener('pointerup', () => { paint = null; }, { once: true });
   });
-  rowsEl.addEventListener('pointerover', (e) => {
-    if (!paint) return;
-    const pad = e.target.closest('.cr-pad');
+  // paint by pointer position instead of pointerover: fast drags can skip pads otherwise
+  window.addEventListener('pointermove', (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    if (e.buttons === 0) { stopPaint(); return; } // the pointerup happened outside the window
+    const pad = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.cr-pad');
     if (!pad || Number(pad.closest('.cr-row').dataset.ch) !== paint.chId) return;
     const step = Number(pad.dataset.step);
-    if (pad.classList.contains('on') !== paint.on) store.toggleStep(store.currentPattern, paint.chId, step, paint.on);
+    const hits = rowMap.get(paint.chId)?.hits;
+    if (!hits) return;
+    for (let i = Math.min(step, paint.step); i <= Math.max(step, paint.step); i++) {
+      if (hits.has(i) === paint.on) continue;
+      if (!paint.changed) store.checkpoint();
+      paint.changed = true;
+      store.toggleStep(store.currentPattern, paint.chId, i, paint.on);
+    }
+    paint.step = step;
   });
+  // the gesture always ends: pointerup, cancelled drags, or losing the window mid-drag
+  window.addEventListener('pointerup', stopPaint);
+  window.addEventListener('pointercancel', stopPaint);
+  window.addEventListener('blur', stopPaint);
   rowsEl.addEventListener('contextmenu', (e) => { if (e.target.closest('.cr-pad')) e.preventDefault(); });
 
   // ------------------------------------------------------------- bindings
-  store.on('project', rebuild);
+  store.on('project', () => { stopPaint(); rebuild(); });
   // volume / pan changed elsewhere (a MIDI controller, an agent, automation editing)
   store.on('channelMix', () => {
     for (const ch of store.project.channels) {
       const r = rowMap.get(ch.id);
-      if (r) { r.vol.setValue(ch.vol); r.pan.setValue(ch.pan); }
+      if (r) {
+        if (r.vol.value !== ch.vol) r.vol.setValue(ch.vol);
+        if (r.pan.value !== ch.pan) r.pan.setValue(ch.pan);
+      }
     }
   });
   store.on('channels', () => {
+    // Row handlers close over the channel object. A replacement with the same id must rebind them.
+    const channels = store.project.channels;
+    if (channels.length === rowMap.size && channels.every((ch, i) =>
+      rowMap.get(ch.id)?.ch === ch && rowsEl.children[i] === rowMap.get(ch.id).row)) {
+      refreshRows();
+      return;
+    }
     // rebuild preserving scroll
     const top = scroll.scrollTop;
     rebuild();
@@ -322,21 +446,22 @@ export function createChannelRack(app) {
   });
   store.on('notes', refreshPads);
   store.on('patterns', refreshPads);
-  store.on('selection', () => { refreshPads(); refreshSelection(); });
-  win.on('focus', () => {});
+  store.on('selection', () => {
+    if (shownPattern !== store.currentPattern) { stopPaint(); refreshPads(); }
+    refreshSelection();
+  });
   rebuild();
 
-  let lastLed = -1;
   function update() {
     if (!win.visible) return;
-    const leds = header.querySelector('.cr-leds').children;
     let cur = -1;
     if (transport.playing && transport.effectiveMode === 'pattern') cur = Math.floor(transport.patternPosition());
-    if (cur !== lastLed) {
-      if (lastLed >= 0 && leds[lastLed]) leds[lastLed].classList.remove('on');
-      if (cur >= 0 && leds[cur]) leds[cur].classList.add('on');
-      lastLed = cur;
-    }
+    if (cur >= 0) cur = cur >= viewport.first && cur < viewport.end ? cur - viewport.first : -1;
+    if (cur === lastLed) return; // nothing to move
+    const leds = ledsEl.children;
+    if (lastLed >= 0 && leds[lastLed]) leds[lastLed].classList.remove('on');
+    if (cur >= 0 && leds[cur]) leds[cur].classList.add('on');
+    lastLed = cur;
   }
 
   return { win, update };

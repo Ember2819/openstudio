@@ -138,21 +138,24 @@ export function formatTarget(store, t, v) {
   }
 }
 
-/** Value of an automation curve at `x` steps from the start of the clip. */
-export function curveAt(points, x) {
+/**
+ * Evaluate sorted automation points. At a keyframe the new value wins, including
+ * stacked points. A scheduled ramp ending at a jump needs the value just before it.
+ */
+export function curveAt(points, x, before = false) {
   if (!points.length) return 0;
-  if (x <= points[0].x) return points[0].y;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i];
-    if (x <= b.x) {
-      const span = b.x - a.x;
-      if (span <= 0) return b.y;
-      const t = (x - a.x) / span;
-      const k = a.curve === 'hold' ? 0 : a.curve === 'smooth' ? t * t * (3 - 2 * t) : t;
-      return a.y + (b.y - a.y) * k;
-    }
+  let lo = 0, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (before ? points[mid].x < x : points[mid].x <= x) lo = mid + 1;
+    else hi = mid;
   }
-  return points[points.length - 1].y;
+  if (lo === 0) return points[0].y;
+  const a = points[lo - 1], b = points[lo];
+  if (!b || a.curve === 'hold') return a.y;
+  const t = (x - a.x) / (b.x - a.x);
+  const k = a.curve === 'smooth' ? t * t * (3 - 2 * t) : t;
+  return a.y + (b.y - a.y) * k;
 }
 
 /** Apply `value` (real units) to the target. Audio params are ramped to value1 at time1 when given. */

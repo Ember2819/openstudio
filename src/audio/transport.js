@@ -7,42 +7,134 @@ const LOOKAHEAD = 0.12; // seconds scheduled ahead
 const TICK_MS = 25;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
+// ------------------------------------------------------------------ note index
+// Every scheduled step used to visit every note of every pattern that is playing, which made a long pattern (an
+// imported MIDI song is one pattern per track, hundreds of bars long) cost O(all its notes) on every step. Patterns
+// are indexed instead: notes are bucketed by whole step so a step only looks at the notes that can start in it.
+// Notes are edited in place (a piano-roll drag moves `s` without an event), so an index is only trusted after its
+// snapshot of every note (same object, same start and length, in the same order) still matches — one cheap pass per
+// cache generation (`opts.lengths`: a scheduling tick live, a whole offline render), which also replaces the
+// pattern-length pass that ran there before.
+const BUCKETS = 1 << 20; // notes past this many steps (or before 0) are kept in a list that is always checked
+const indexes = new WeakMap(); // pattern -> { gen, bars, bar, len, lists: { [channel id]: list } }
+
+function indexList(arr) {
+  const n = arr.length;
+  const list = { arr, refs: arr.slice(), s: new Array(n), l: new Array(n), buckets: [], odd: [] };
+  for (let i = 0; i < n; i++) {
+    const note = arr[i];
+    list.s[i] = note.s;
+    list.l[i] = note.l;
+    const k = Math.floor(note.s);
+    if (k >= 0 && k < BUCKETS) (list.buckets[k] ??= []).push(i); else list.odd.push(i);
+  }
+  return list;
+}
+
+function indexValid(ix, pat, bar) {
+  if (ix.bars !== pat.bars || ix.bar !== bar) return false;
+  let keys = 0;
+  for (const key in pat.notes) {
+    const list = ix.lists[key];
+    const arr = pat.notes[key];
+    if (!list || list.arr !== arr) return false;
+    keys++;
+    if (!Array.isArray(arr)) continue;
+    const { refs, s, l } = list;
+    if (arr.length !== refs.length) return false;
+    for (let i = 0; i < arr.length; i++) {
+      const n = arr[i];
+      if (n !== refs[i] || n.s !== s[i] || n.l !== l[i]) return false;
+    }
+  }
+  return keys === ix.keys;
+}
+
+/** The note index of a pattern, rebuilt when its notes changed; checked once per cache generation `gen`. */
+function noteIndex(store, pat, gen) {
+  let ix = indexes.get(pat);
+  if (ix && gen && ix.gen === gen) return ix;
+  const bar = barSteps(store.project);
+  if (!ix || !indexValid(ix, pat, bar)) {
+    ix = { bars: pat.bars, bar, len: store.patternSteps(pat), lists: Object.create(null), keys: 0 };
+    for (const key in pat.notes) {
+      const arr = pat.notes[key];
+      ix.lists[key] = Array.isArray(arr) ? indexList(arr) : { arr, refs: [], buckets: [], odd: [] };
+      ix.keys++;
+    }
+    indexes.set(pat, ix);
+  }
+  ix.gen = gen;
+  return ix;
+}
+
 /**
  * Fire everything that starts on `step`: notes, audio clips, automation. Shared by live playback and
- * offline export. opts: { metronome, first, lengths, from } — `first` is true on the first step after a
+ * offline export. opts: { metronome, first, lengths, from, to } — `first` is true on the first step after a
  * start/seek/loop jump, so audio clips that are already running get started part-way in. `from` is a
  * fractional song position when playback resumes part-way into `step`: notes behind it are skipped and the
- * rest keep their exact timing, so Play continues where Pause left off instead of re-playing the step.
- * `lengths` is an optional Map the caller may keep for a short while (a scheduling tick, a render batch):
- * pattern lengths are expensive (every note is visited) and otherwise recomputed for every clip on every step.
+ * rest keep their exact timing, so Play continues where Pause left off instead of re-playing the step. `to` is
+ * a fractional song position inside `step` where playback leaves it (a loop end that is not on a step): nothing
+ * from there on is played. `lengths` is an optional Map the caller may keep for a short while (a scheduling tick, a
+ * render batch) while the project does not change: pattern lengths and note indexes are reused for as long as it
+ * is kept instead of being checked again on every step.
  */
 export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   const proj = store.project;
   const over = opts.from != null ? clamp01(opts.from - step) : 0; // how much of `step` is already behind us
+  const stepEnd = opts.to != null ? Math.min(step + 1, opts.to) : step + 1;
   if (opts.metronome && step % beatSteps(proj) === 0 && over < 1e-6) engine.click(time, step % barSteps(proj) === 0);
   if (engine.stepped?.size) engine.stepEffects(step, time, sd);
 
   const anySolo = proj.channels.some((c) => c.solo);
   const swing = proj.swing || 0;
+  const gen = opts.lengths;
   const lengthOf = (pat) => {
     let len = opts.lengths?.get(pat.id);
-    if (len === undefined) { len = store.patternSteps(pat); opts.lengths?.set(pat.id, len); }
+    if (len === undefined) { len = noteIndex(store, pat, gen).len; opts.lengths?.set(pat.id, len); }
     return len;
   };
+  const hits = [];
   // play the notes of a pattern between `lo` and `hi` (song steps, at most one apart); `local` is where `lo` is in it
   const emit = (pat, local, lo, hi) => {
     const len = lengthOf(pat);
+    const ix = noteIndex(store, pat, gen);
+    const span = hi - lo;
     const when = time + (lo - step - over) * sd;
+    // buckets that can hold a note starting in [local, local + span) (the test below has 1e-6 of slack), and the
+    // start of the pattern when the window runs past its end (notes that wrap around into it)
+    const k0 = Math.floor(local - 1e-6 - 1e-9);
+    const k1 = Math.floor(local + span - 1e-6 + 1e-9);
+    const w1 = Math.min(k0 - 1, Math.floor(local + span - len - 1e-6 + 1e-9));
     for (const ch of proj.channels) {
       if (ch.mute || (anySolo && !ch.solo)) continue;
-      const notes = pat.notes[ch.id];
-      if (!notes) continue;
+      const list = ix.lists[ch.id];
+      if (!list?.arr) continue;
+      const notes = list.refs;
+      hits.length = 0;
+      let sources = 0;
+      // Compare absolute endpoints. Subtracting local from the note first can round
+      // a boundary hit into both adjacent steps, triggering the voice twice.
+      const scan = (b) => {
+        if (!b) return;
+        const before = hits.length;
+        for (let i = 0; i < b.length; i++) {
+          const n = notes[b[i]];
+          if (n.m) continue;
+          // a pattern that does not sit on the grid can wrap around within the step
+          if ((n.s >= local - 1e-6 ? n.s : n.s + len) < local + span - 1e-6) hits.push(b[i]);
+        }
+        if (hits.length > before) sources++;
+      };
+      for (let k = Math.max(0, k0); k <= k1; k++) scan(list.buckets[k]);
+      for (let k = 0; k <= w1; k++) scan(list.buckets[k]);
+      scan(list.odd);
+      if (!hits.length) continue;
+      if (sources > 1) hits.sort((x, y) => x - y); // the notes' own order, as before
       let slides = null;
-      for (const n of notes) {
-        if (n.m) continue;
-        // a pattern that does not sit on the grid can wrap around within the step
+      for (let h = 0; h < hits.length; h++) {
+        const n = notes[hits[h]];
         const into = (n.s >= local - 1e-6 ? n.s : n.s + len) - local;
-        if (into >= hi - lo - 1e-6) continue;
         const at = when + into * sd + (Math.floor(n.s + 1e-6) % 2 === 1 ? swing * sd * 0.5 : 0);
         // slide notes bend what is sounding, so they go after the notes that start with them
         if (n.sl) (slides ??= []).push([n, at]);
@@ -56,14 +148,14 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   const songFallback = proj.mode === 'song' && !opts.only && !proj.playlist.clips.some((c) => !c.mute && (c.type || 'pattern') !== 'auto' && !proj.playlist.tracks[c.track]?.mute);
   if (proj.mode === 'pattern' || songFallback) {
     const pat = store.currentPattern;
-    if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, step + 1);
+    if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, stepEnd);
     return;
   }
 
   for (const clip of proj.playlist.clips) {
     // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
     const lo = Math.max(step + over, clip.start);
-    const hi = Math.min(step + 1, clip.start + clip.len);
+    const hi = Math.min(stepEnd, clip.start + clip.len);
     if (clip.mute || hi - lo < 1e-6) continue;
     const when = time + (lo - step - over) * sd;
     // opts.only: render just these clips (automation keeps applying)
@@ -97,7 +189,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       if (!auto || auto.target?.kind === 'tempo' || !targetValid(store, auto.target)) continue; // tempo: see tempo.js
       const local = lo - clip.start + (clip.offset || 0);
       const v0 = normToValue(store, auto.target, curveAt(auto.points, local));
-      const v1 = normToValue(store, auto.target, curveAt(auto.points, local + hi - lo));
+      const v1 = normToValue(store, auto.target, curveAt(auto.points, local + (hi - lo), true));
       applyTarget(store, engine, auto.target, v0, when, v1, when + (hi - lo) * sd);
     }
   }
@@ -194,9 +286,14 @@ export class Transport extends Emitter {
    * instead of re-playing it from the start (which made the playhead jump back on every Play / Seek).
    */
   _arm(step) {
+    this._point(step);
+    this.queue = [];
+  }
+
+  /** Continue scheduling at `step` (fractional allowed) — a jump, but the playhead history is kept. */
+  _point(step) {
     this.nextStep = Math.floor(step + 1e-6);
     this.from = step - this.nextStep > 1e-6 ? step : null;
-    this.queue = [];
     this.jumped = true;
   }
 
@@ -230,10 +327,19 @@ export class Transport extends Emitter {
 
   /** Song length in steps: the loop end while the loop is on, else the last bar that has clips. 0 when empty. */
   get _songEnd() {
-    const loop = this.store.project.loop;
-    if (this.mode === 'song' && this.loopEnabled && loop) return loop.end;
+    return this._activeLoop()?.end ?? this._playlistEnd();
+  }
+
+  /** The last bar that has clips, in steps (0 when the playlist is empty). */
+  _playlistEnd() {
     const bar = this.store.barSteps;
     return Math.ceil(this.store.playlistEndStep() / bar) * bar;
+  }
+
+  /** The loop region playback wraps in, or null: song mode, loop on, and a region that has a length. */
+  _activeLoop() {
+    const loop = this.store.project.loop;
+    return this.mode === 'song' && this.loopEnabled && loop && loop.end - loop.start > 1e-3 ? loop : null;
   }
 
   stop() {
@@ -290,29 +396,42 @@ export class Transport extends Emitter {
   _tick() {
     const horizon = this.ctx.currentTime + LOOKAHEAD;
     this._lengths = new Map(); // valid for this tick only: the user may edit patterns between ticks
+    let songEnd = null; // the playlist end, looked up once per tick
     while (this.nextTime < horizon) {
+      // where playback leaves this step early: a loop end that is not on a step
+      let to = null;
       // the song position wraps like a song even when nothing is placed (the fallback keeps playing the
       // edited pattern through the loop region / pattern length, so loop recording still splits passes)
       if (this.mode === 'song') {
-        const loop = this.store.project.loop;
-        if (this.loopEnabled && loop) {
-          if (this.nextStep >= loop.end) { this.nextStep = loop.start; this.jumped = true; }
+        const loop = this._activeLoop();
+        const pos = this.from ?? this.nextStep;
+        let wrap = null;
+        if (loop) {
+          if (pos >= loop.end - 1e-6) wrap = loop.start;
         } else {
           // like FL Studio, the song wraps to the start once it runs past the last bar that has clips.
           // Never the fallback's pattern length: a seek at or past a short pattern would snap the song
           // back to 0 the moment Play starts.
-          const end = this._songEnd;
-          if (end > 0 && this.nextStep >= end) { this.nextStep = 0; this.jumped = true; }
+          songEnd ??= this._playlistEnd();
+          if (songEnd > 0 && pos >= songEnd - 1e-6) wrap = 0;
         }
-        // where the song continues somewhere else (loop recording splits takes there)
-        if (this.jumped) { this.from = null; this.emit('jump', { time: this.nextTime, step: this.nextStep }); }
+        if (wrap != null) {
+          // audio clips were started for their whole length: the pass that is ending must not keep playing
+          // under the next one (each loop pass stacked another copy of a clip that spans the loop end)
+          this.engine.cutAudio?.(this.nextTime);
+          this._point(wrap);
+        }
+        // where the song continues somewhere else (loop recording splits takes there); a resume part-way
+        // into a step reports, and keeps, its exact position
+        if (this.jumped) this.emit('jump', { time: this.nextTime, step: this.from ?? this.nextStep });
+        if (loop && loop.end < this.nextStep + 1) to = loop.end;
       }
       const dur = this.tempo.stepDur(this.nextStep);
-      this._scheduleStep(this.nextStep, this.nextTime, dur);
+      this._scheduleStep(this.nextStep, this.nextTime, dur, to);
       // resuming part-way into a step: the queue reports the exact position and only the rest of the step remains
-      const over = this.from != null ? clamp01(this.from - this.nextStep) : 0;
-      this.queue.push({ time: this.nextTime, step: this.from ?? this.nextStep, dur });
-      this.nextTime += (1 - over) * dur;
+      const start = this.from ?? this.nextStep;
+      this.queue.push({ time: this.nextTime, step: start, dur });
+      this.nextTime += ((to ?? this.nextStep + 1) - start) * dur;
       this.jumped = false;
       this.from = null;
       this.nextStep++;
@@ -321,8 +440,8 @@ export class Transport extends Emitter {
     while (this.queue.length > 2 && this.queue[1].time < cutoff) this.queue.shift();
   }
 
-  _scheduleStep(step, time, dur) {
-    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, lengths: this._lengths, from: this.from });
+  _scheduleStep(step, time, dur, to = null) {
+    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, lengths: this._lengths, from: this.from, to });
   }
 
   // -------------------------------------------------------------- recording

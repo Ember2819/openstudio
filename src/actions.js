@@ -1,4 +1,5 @@
 import { promptDialog, confirmDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
+import { TempoMap } from './tempo.js';
 import { renderSteps, renderStems } from './audio/render.js';
 import { encodeWav } from './audio/wav.js';
 import { encodeFlac } from './audio/flac.js';
@@ -27,9 +28,10 @@ const SHORTCUTS = [
     ['Del', 'Delete selected notes'],
     ['Ctrl+A / Ctrl+D', 'Select all / deselect'],
     ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy / cut / paste'],
-    ['Ctrl+B', 'Duplicate selection'],
+    ['Ctrl+B', 'Duplicate the selection or the whole phrase'],
     ['Ctrl+Q', 'Quick quantize'],
     ['Ctrl+L', 'Quick legato'],
+    ['Ctrl+G', 'Glue same-pitch notes'],
     ['↑ / ↓', 'Transpose a semitone'],
     ['Ctrl+↑ / Ctrl+↓', 'Transpose an octave'],
     ['Alt+R', 'Randomize velocity'],
@@ -41,6 +43,7 @@ const SHORTCUTS = [
   ]],
   ['Playlist', [
     ['Ctrl+B', 'Duplicate selected clips'],
+    ['Ctrl+G / Ctrl+Shift+G', 'Group / ungroup selected clips'],
     ['Ctrl+D', 'Deselect clips'],
     ['Shift+Drag / Right-drag', 'Set the loop region (on the ruler)'],
     ['Right-click', 'Ruler menu: markers, loops (on the ruler)'],
@@ -51,6 +54,16 @@ const SHORTCUTS = [
   ['Channel rack', [
     ['Alt+↑ / Alt+↓', 'Move the selected channel'],
     ['Ctrl+L', 'Route to a free mixer track'],
+  ]],
+  ['Browser', [
+    ['↑ / ↓', 'Move through results'],
+    ['Space', 'Preview a sound'],
+    ['Enter', 'Open or add the selected item'],
+    ['*', 'Star or unstar the selected sound or effect'],
+  ]],
+  ['Mixer effect slots', [
+    ['Alt+↑ / Alt+↓', 'Swap with the previous or next slot'],
+    ['Drag', 'Swap two slots or add a browser effect to an empty slot'],
   ]],
   ['Mouse', [
     ['Ctrl+Wheel', 'Zoom piano roll / playlist'],
@@ -419,12 +432,11 @@ export function createActions(app) {
       const start = Math.min(...sel.map((c) => c.start));
       const end = Math.max(...sel.map((c) => c.start + c.len));
       const tail = 2;
-      const mode = proj.mode;
+      const renderStore = store.renderCopy({ mode: 'song' });
       transport.stop();
       app.toolbar?.setBusy?.('Rendering to audio…');
       let buf;
       try {
-        proj.mode = 'song';
         // pre-master: the new clip goes through the master's effects, fader and limiter when it plays
         const preMaster = (e) => {
           const m = e.tracks[0];
@@ -436,18 +448,18 @@ export function createActions(app) {
           m.fader.gain.value = 1;
           e.bypassLimiter(true);
         };
-        buf = await renderSteps(store, end, { from: start, tail, only: new Set(sel.map((c) => c.id)), configure: preMaster });
+        buf = await renderSteps(renderStore, end, { from: start, tail, only: new Set(sel.map((c) => c.id)), configure: preMaster });
       } finally {
-        proj.mode = mode;
         app.toolbar?.setBusy?.(null);
       }
+      if (store.project !== proj || sel.some((c) => !proj.playlist.clips.includes(c))) return null;
       const pat = sel.length === 1 && sel[0].type === 'pattern' ? store.pattern(sel[0].pat) : null;
       const name = `${pat ? pat.name : 'Clips'} (audio).wav`;
       store.checkpoint();
       const id = store.addSample(name, encodeWav(buf, { float: true }));
       store.samples.get(id).buffer = buf;
       for (const c of sel) c.mute = true;
-      const tempo = transport.tempo;
+      const tempo = new TempoMap(renderStore);
       const len = Math.round((tempo.stepAt(tempo.timeAt(start) + buf.duration) - start) * 1000) / 1000;
       const track = firstFreeTrack(start, len);
       const clip = store.addClip({ type: 'audio', sampleId: id, track, start, len, offset: 0 });
@@ -486,7 +498,7 @@ export function createActions(app) {
       store.checkpoint();
       let pat;
       try {
-        pat = importMidi(store, midi, { name: file.name.replace(/\.(mid|midi|rmi)$/i, ''), setTempo: wasEmpty });
+        pat = importMidi(store, midi, { name: file.name.replace(/\.(mid|midi|rmi)$/i, ''), setTempo: wasEmpty, start: place?.start, track: place?.track });
       } catch (err) {
         store.undo();
         messageDialog('Could not import MIDI file', err.message);
@@ -548,7 +560,7 @@ export function createActions(app) {
       dlg.done.then(() => abort.abort());
       let res;
       try {
-        res = await renderStems(store, steps, tracks, { signal: abort.signal, onProgress: (f) => dlg.set(f, `Rendering ${tracks.length} stems… ${Math.round(f * 100)}%`) });
+        res = await renderStems(store.renderCopy(), steps, tracks, { signal: abort.signal, onProgress: (f) => dlg.set(f, `Rendering ${tracks.length} stems… ${Math.round(f * 100)}%`) });
       } catch (err) {
         if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
         return null;
@@ -596,7 +608,7 @@ export function createActions(app) {
       dlg.done.then(() => abort.abort());
       let rendered;
       try {
-        rendered = await renderSteps(store, steps, {
+        rendered = await renderSteps(store.renderCopy(), steps, {
           signal: abort.signal,
           onProgress: (f) => dlg.set(f, `Rendering… ${Math.round(f * 100)}%`),
         });
@@ -679,6 +691,7 @@ function loadDemo(store, transport) {
   clip(bassP, 1, 2, 6);
   clip(chordsP, 2, 4, 4);
   clip(leadP, 3, 6, 2);
+  [drums, bassP, chordsP, leadP].forEach((pat, i) => { p.playlist.tracks[i].color = pat.color; });
   p.playlist.tracks[0].name = 'Drums';
   p.playlist.tracks[1].name = 'Bass';
   p.playlist.tracks[2].name = 'Chords';

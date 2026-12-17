@@ -4,13 +4,30 @@ let modalCount = 0;
 function modal(title, body, buttons, cls = '') {
   return new Promise((resolve) => {
     const shade = h('div', { class: 'modal-shade' });
-    const close = (val) => { shade.remove(); window.removeEventListener('keydown', onKey, true); resolve(val); };
+    const previousFocus = document.activeElement;
+    const topmost = () => {
+      const dialogs = document.querySelectorAll('#overlay-root > .modal-shade');
+      return dialogs[dialogs.length - 1] === shade;
+    };
+    const close = (val) => {
+      if (!shade.isConnected) return;
+      const restore = topmost();
+      shade.remove();
+      window.removeEventListener('keydown', onKey, true);
+      if (restore && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+      resolve(val);
+    };
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.stopPropagation(); close(null); }
-      // Enter confirms (the prompt input handles its own Enter)
-      else if (e.key === 'Enter' && e.target.tagName !== 'INPUT') { e.preventDefault(); e.stopPropagation(); box.querySelector('.btn.primary')?.click(); }
-      // keep shortcuts (Space = play, typing keyboard…) from reaching the app behind the dialog
-      else if (e.target.tagName !== 'INPUT') e.stopPropagation();
+      if (!topmost()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); close(null);
+      } else if (e.key === 'Tab') {
+        const controls = [...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+        const index = controls.indexOf(document.activeElement);
+        e.preventDefault(); e.stopPropagation();
+        if (controls.length) controls[index < 0 ? 0 : (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
+      }
     };
     const btnEls = buttons.map((b) =>
       h('button', { class: `btn${b.primary ? ' primary' : ''}`, onClick: () => close(b.value()) }, b.label));
@@ -19,6 +36,8 @@ function modal(title, body, buttons, cls = '') {
       h('div', { class: 'modal-title', id: titleId }, title),
       h('div', { class: 'modal-body' }, body),
       h('div', { class: 'modal-buttons' }, btnEls));
+    // Let the focused control handle Enter and Space, keeping app shortcuts behind the dialog.
+    shade.addEventListener('keydown', (e) => e.stopPropagation());
     shade.append(box);
     shade.addEventListener('pointerdown', (e) => { if (e.target === shade) close(null); });
     document.getElementById('overlay-root').append(shade);
@@ -26,7 +45,7 @@ function modal(title, body, buttons, cls = '') {
     box.querySelector('input')?.focus();
     box.querySelector('input')?.select();
     // keyboard users land on the dialog: its field, else its main button
-    if (!box.contains(document.activeElement)) (box.querySelector('select, .btn.primary, .btn'))?.focus();
+    if (!box.contains(document.activeElement)) (box.querySelector('select') || box.querySelector('.btn.primary') || box.querySelector('.btn'))?.focus();
     modal.last = { box, close };
   });
 }
@@ -38,7 +57,7 @@ export function promptDialog(title, value = '', label = '') {
     { label: 'OK', primary: true, value: () => input.value },
   ]);
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') modal.last.box.querySelector('.btn.primary').click();
+    if (e.key === 'Enter') input.closest('.modal').querySelector('.btn.primary').click();
     e.stopPropagation();
   });
   return p;
@@ -55,7 +74,7 @@ export function formDialog(title, fields, okLabel = 'Apply', note = '') {
       ? h('select', {}, f.options.map(([v, label]) => h('option', { value: String(v), selected: v === f.value }, label)))
       : h('input', { type: 'number', value: String(f.value), min: f.min, max: f.max, step: f.step ?? 'any' });
     el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); modal.last.box.querySelector('.btn.primary').click(); }
+      if (e.key === 'Enter' && !f.options) { e.preventDefault(); el.closest('.modal').querySelector('.btn.primary').click(); }
       e.stopPropagation();
     });
     inputs.set(f.key, el);

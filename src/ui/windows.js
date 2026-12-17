@@ -2,7 +2,7 @@ import { h, Emitter, clamp, debounce } from '../util.js';
 import { icon } from './icons.js';
 
 const STORAGE_KEY = 'openstudio.layout.v1';
-const TITLE_H = 24;
+const TITLE_H = 30;
 
 export class WindowManager extends Emitter {
   constructor(desktop) {
@@ -26,14 +26,15 @@ export class WindowManager extends Emitter {
 
   _persist() {
     const out = {};
-    for (const [id, w] of this.windows) out[id] = { x: w.x, y: w.y, w: w.w, h: w.h, visible: w.visible, max: w.maximized };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
+    for (const [id, w] of this.windows) out[id] = { x: w.x, y: w.y, w: w.w, h: w.h, visible: w.visible, max: w.maximized, autoPlace: w.autoPlace };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(out)); } catch { /* storage unavailable */ }
   }
 
   resetLayout() {
-    localStorage.removeItem(STORAGE_KEY);
+    try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ }
     this.saved = {};
     for (const w of this.windows.values()) w.applyDefault();
+    this.emit('layout-reset');
     this.persist();
   }
 
@@ -80,7 +81,7 @@ class AppWindow extends Emitter {
 
     this.el.addEventListener('pointerdown', () => this.focus(), true);
     this.titleEl.addEventListener('pointerdown', (e) => this._startDrag(e));
-    this.titleEl.addEventListener('dblclick', () => this.toggleMaximize());
+    this.titleEl.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .knob')) this.toggleMaximize(); });
 
     new ResizeObserver(() => this.emit('resize')).observe(this.body);
     this.applyDefault(true);
@@ -93,6 +94,8 @@ class AppWindow extends Emitter {
     const dh = this.mgr.desktop.clientHeight;
     const saved = this.mgr.saved[this.id];
     const def = typeof this.defaultRect === 'function' ? this.defaultRect(dw, dh) : this.defaultRect || { x: 40, y: 40, w: 500, h: 360 };
+    // Older saved layouts are user placements too.
+    this.autoPlace = !initial || !saved || saved.autoPlace === true;
     const r = initial && saved ? saved : def;
     this.maximized = false;
     this.collapsed = false;
@@ -152,9 +155,7 @@ class AppWindow extends Emitter {
     if (this.visible) { this.focus(); return; }
     this.visible = true;
     this.el.classList.remove('hidden', 'pop');
-    void this.el.offsetWidth; // restart the pop animation on every open
     this.el.classList.add('pop');
-    this.el.addEventListener('animationend', () => this.el.classList.remove('pop'), { once: true });
     this.focus();
     this.mgr.emit('visibility', this);
     this.emit('show');
@@ -183,6 +184,7 @@ class AppWindow extends Emitter {
     this.collapsed = !this.collapsed;
     this.el.classList.toggle('collapsed', this.collapsed);
     this._apply();
+    this.emit('collapse');
   }
 
   toggleMaximize() {
@@ -194,6 +196,7 @@ class AppWindow extends Emitter {
     } else {
       this.collapsed = false;
       this.el.classList.remove('collapsed');
+      this.emit('collapse');
       this.maximized = true;
       this.el.classList.add('maximized');
     }
@@ -202,13 +205,14 @@ class AppWindow extends Emitter {
   }
 
   _startDrag(e) {
-    if (e.button !== 0 || e.target.closest('.win-btn') || this.maximized || this.mgr.tiling) return;
+    if (e.button !== 0 || e.target.closest('button, .knob') || this.maximized || this.mgr.tiling) return;
     const sx = e.clientX, sy = e.clientY, ox = this.x, oy = this.y;
     this.titleEl.setPointerCapture(e.pointerId);
     this.el.classList.add('dragging');
     const move = (ev) => {
       const dw = this.mgr.desktop.clientWidth;
       const dh = this.mgr.desktop.clientHeight;
+      if (ev.clientX !== sx || ev.clientY !== sy) this.autoPlace = false;
       this.x = clamp(ox + ev.clientX - sx, 60 - this.w, dw - 60);
       this.y = clamp(oy + ev.clientY - sy, 0, Math.max(0, dh - TITLE_H));
       this._apply();
@@ -238,6 +242,7 @@ class AppWindow extends Emitter {
     const dh = this.mgr.desktop.clientHeight;
     const move = (ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      if (dx || dy) this.autoPlace = false;
       let { x, y, w, h: hh } = o;
       if (dir.includes('e')) w = clamp(o.w + dx, this.minW, dw * 2);
       if (dir.includes('s')) hh = clamp(o.h + dy, this.minH, dh * 2);

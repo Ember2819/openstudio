@@ -21,9 +21,9 @@ export function tempoClips(store) {
 }
 
 /** Tempo (BPM) at a step, given the sorted tempo clips. */
-export function bpmAt(store, step, clips) {
+export function bpmAt(store, step, clips, mode = store.project.mode) {
   const proj = store.project;
-  if (proj.mode !== 'song' || !clips.length) return proj.bpm;
+  if (mode !== 'song' || !clips.length) return proj.bpm;
   let hit = null;
   for (const c of clips) {
     if (c.clip.start > step + 1e-9) break;

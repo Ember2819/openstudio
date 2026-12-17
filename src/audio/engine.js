@@ -107,18 +107,21 @@ export class Engine {
       pan: c.createStereoPanner(),
       fader: c.createGain(),
       gate: c.createGain(),
-      split: c.createChannelSplitter(2),
-      aL: c.createAnalyser(),
-      aR: c.createAnalyser(),
       fxNodes: [],
       peak: [0, 0],
     };
-    t.aL.fftSize = t.aR.fftSize = 512;
-    t.aL.smoothingTimeConstant = t.aR.smoothingTimeConstant = 0;
     t.pan.connect(t.fader).connect(t.gate);
-    t.gate.connect(t.split);
-    t.split.connect(t.aL, 0);
-    t.split.connect(t.aR, 1);
+    // Exports measure the finished buffer. Only live strips need the meter taps.
+    if (!this.offline) {
+      t.split = c.createChannelSplitter(2);
+      t.aL = c.createAnalyser();
+      t.aR = c.createAnalyser();
+      t.aL.fftSize = t.aR.fftSize = 512;
+      t.aL.smoothingTimeConstant = t.aR.smoothingTimeConstant = 0;
+      t.gate.connect(t.split);
+      t.split.connect(t.aL, 0);
+      t.split.connect(t.aR, 1);
+    }
     t.input.connect(t.pan);
     return t;
   }
@@ -156,7 +159,7 @@ export class Engine {
   bypassLimiter(on = true) {
     const t = this.tracks[0];
     t.gate.disconnect();
-    t.gate.connect(t.split);
+    if (t.split) t.gate.connect(t.split);
     if (on) t.gate.connect(this.ctx.destination);
     else t.gate.connect(this.limiter);
   }
@@ -424,9 +427,28 @@ export class Engine {
     }
     src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).input);
     src.start(t, offset, length * rate);
-    const v = { nodes: [src], out: g, end: t + length + 0.02, release() {} };
+    const v = { nodes: [src], out: g, end: t + length + 0.02, audio: true, release() {} };
     this.voices.add(v);
     return v;
+  }
+
+  /**
+   * Stop every audio-clip segment that is still playing at `when` (with a short fade), e.g. where a loop wraps:
+   * segments are started for the rest of their clip, so without this the pass that ends keeps playing under the next
+   * one. Notes are left to ring out as before.
+   */
+  cutAudio(when, fade = 0.005) {
+    for (const v of this.voices) {
+      if (!v.audio || v.end <= when) continue;
+      try {
+        const g = v.out.gain;
+        // hold a clip fade that is part-way through instead of jumping back to where it started
+        if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(when); else g.cancelScheduledValues(when);
+        g.setTargetAtTime(0, when, fade / 3);
+        for (const n of v.nodes) n.stop(when + fade * 2);
+      } catch { /* already stopped */ }
+      v.end = when + fade * 2;
+    }
   }
 
   /**
@@ -652,7 +674,7 @@ export class Engine {
   /** Returns [peakL, peakR] (linear 0..1+) for a mixer track. */
   readLevels(i) {
     const t = this.tracks[i];
-    if (!t) return SILENT;
+    if (!t?.aL) return SILENT;
     const buf = this.meterBuf;
     const peak = (an) => {
       an.getFloatTimeDomainData(buf);

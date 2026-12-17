@@ -11,7 +11,7 @@ import { kitKeyNames, isKitChannel } from '../audio/catalog.js';
 import { formDialog, messageDialog } from './dialog.js';
 import { hint } from './knob.js';
 import { parseMidi } from '../midiimport.js';
-import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange } from '../notetools.js';
+import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical, clampVelocity } from '../notetools.js';
 
 const KEYS_W = 84;
 const RULER_H = 22;
@@ -106,11 +106,13 @@ export function createPianoRoll(app) {
       { label: 'Quick quantize', shortcut: 'Ctrl+Q', action: () => quantize() },
       { label: 'Quantize start times only', action: () => quantize(true) },
       { label: 'Quick legato', shortcut: 'Ctrl+L', action: () => legato() },
+      { label: 'Glue same-pitch notes', shortcut: 'Ctrl+G', action: () => transform((list) => glue(list)) },
       { separator: true },
       { label: 'Duplicate', shortcut: 'Ctrl+B', action: () => duplicate() },
       { label: 'Transpose octave up', shortcut: 'Ctrl+↑', action: () => transpose(12) },
       { label: 'Transpose octave down', shortcut: 'Ctrl+↓', action: () => transpose(-12) },
-      { label: 'Flip horizontally', action: () => flip() },
+      { label: 'Flip horizontally', action: () => transform((list) => flipHorizontal(list)) },
+      { label: 'Flip vertically', action: () => transform((list) => flipVertical(list)) },
       { separator: true },
       { label: 'Arpeggiate…', shortcut: 'Alt+A', action: () => arpDialog() },
       { label: 'Strum…', shortcut: 'Alt+S', action: () => strumDialog() },
@@ -126,7 +128,7 @@ export function createPianoRoll(app) {
       { separator: true },
       { label: 'Randomize velocity', shortcut: 'Alt+R', action: () => randomize() },
       { label: 'Humanize timing', action: () => humanize() },
-      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = Math.max(...list.map((n) => n.v)); for (const n of list) n.v = clamp(n.v / max, 0.02, 1); }) },
+      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = Math.max(...list.map((n) => n.v)); if (!(max > 0)) return; for (const n of list) n.v = clamp(n.v / max, 0.02, 1); }) },
       { label: 'Fade in (velocity)', action: () => transform((list) => velocityRamp(list, 0.15, Math.max(...list.map((n) => n.v)))) },
       { label: 'Fade out (velocity)', action: () => transform((list) => velocityRamp(list, Math.max(...list.map((n) => n.v)), 0.15)) },
       { label: 'Toggle slide', action: () => edit((list) => { const on = !list.every((n) => n.sl); for (const n of list) { if (on) n.sl = true; else delete n.sl; } }) },
@@ -555,6 +557,9 @@ export function createPianoRoll(app) {
   }
 
   let drag = null;
+  // Checkpoints are taken lazily — right before a tool's first real change — so clicks that change nothing
+  // (erase on empty space, mute without a hit, grabbing a note without moving it) leave no undo step behind.
+  const ensureCheckpoint = () => { if (!drag.cp) { store.checkpoint(); drag.cp = true; } };
   scroller.addEventListener('contextmenu', (e) => e.preventDefault());
   scroller.addEventListener('pointerdown', (e) => {
     if (onScrollbar(e)) return;
@@ -572,16 +577,14 @@ export function createPianoRoll(app) {
     scroller.setPointerCapture(e.pointerId);
 
     if (tool === 'erase' || tool === 'delete') {
-      store.checkpoint();
-      drag = { type: 'erase' };
+      drag = { type: 'erase', cp: false };
       eraseAt(w);
       return;
     }
 
     if (tool === 'mute') {
-      store.checkpoint();
-      drag = { type: 'mute', done: new Set() };
-      if (hit) { hit.m = !hit.m; drag.done.add(hit); emitNotes(); invalidate(); }
+      drag = { type: 'mute', done: new Set(), cp: false };
+      if (hit) { ensureCheckpoint(); hit.m = !hit.m; drag.done.add(hit); emitNotes(); invalidate(); }
       return;
     }
     if (tool === 'slice') {
@@ -599,12 +602,11 @@ export function createPianoRoll(app) {
     if (hit) {
       if (!S.selection.has(hit)) { if (!e.shiftKey) S.selection.clear(); S.selection.add(hit); }
       else if (e.shiftKey) { S.selection.delete(hit); invalidate(); return; }
-      store.checkpoint();
       const sel = [...S.selection];
       if (onRightEdge(hit, w.x)) {
-        drag = { type: 'resize', anchor: step, orig: sel.map((n) => ({ n, l: n.l })), primary: hit };
+        drag = { type: 'resize', anchor: step, orig: sel.map((n) => ({ n, l: n.l })), primary: hit, cp: false };
       } else {
-        drag = { type: 'move', anchor: step, anchorPitch: pitch, orig: sel.map((n) => ({ n, s: n.s, p: n.p })), primary: hit, lastPitch: pitch, moved: false };
+        drag = { type: 'move', anchor: step, anchorPitch: pitch, orig: sel.map((n) => ({ n, s: n.s, p: n.p })), primary: hit, lastPitch: pitch, cp: false };
         playPreview(ch, hit.p, hit.v);
       }
       invalidate();
@@ -627,7 +629,7 @@ export function createPianoRoll(app) {
     const pitches = (S.chord ? CHORDS[S.chord] : [0]).map((i) => pitch + i).filter((p) => p < PITCHES);
     const made = pitches.map((p) => store.addNote(pat(), ch.id, { p, s: start, l: len, v: 0.78, sl: S.slide }));
     made.forEach((n) => S.selection.add(n));
-    drag = { type: 'resize', anchor: step, orig: made.map((n) => ({ n, l: n.l })), primary: made[0], created: true };
+    drag = { type: 'resize', anchor: step, orig: made.map((n) => ({ n, l: n.l })), primary: made[0], created: true, cp: true };
     for (const p of pitches) playPreview(ch, p, 0.78, true);
     updateSpacer();
     emitNotes();
@@ -652,13 +654,16 @@ export function createPianoRoll(app) {
       const minP = Math.min(...drag.orig.map((o) => o.p));
       const maxP = Math.max(...drag.orig.map((o) => o.p));
       const dpc = clamp(dp, -minP, PITCHES - 1 - maxP);
+      if (ds !== 0 || dpc !== 0) ensureCheckpoint();
       for (const o of drag.orig) { o.n.s = o.s + ds; o.n.p = o.p + dpc; }
       if (drag.primary.p !== drag.lastPitch) { drag.lastPitch = drag.primary.p; playPreview(chan(), drag.primary.p, drag.primary.v); }
       store.normalizePattern(pat());
       updateSpacer();
     } else if (drag.type === 'resize') {
       const delta = step - drag.anchor;
-      for (const o of drag.orig) o.n.l = Math.max(sz || MIN_LEN, snapRound(o.l + delta, sz || 0.0625));
+      const len = drag.orig.map((o) => Math.max(sz || MIN_LEN, snapRound(o.l + delta, sz || 0.0625)));
+      if (len.some((l, i) => l !== drag.orig[i].l)) ensureCheckpoint();
+      drag.orig.forEach((o, i) => { o.n.l = len[i]; });
       S.lastLen = drag.primary.l;
       store.normalizePattern(pat());
       updateSpacer();
@@ -672,7 +677,7 @@ export function createPianoRoll(app) {
       eraseAt(w);
     } else if (drag.type === 'mute') {
       const hit = noteAt(w.x, w.y);
-      if (hit && !drag.done.has(hit)) { hit.m = !hit.m; drag.done.add(hit); }
+      if (hit && !drag.done.has(hit)) { ensureCheckpoint(); hit.m = !hit.m; drag.done.add(hit); }
     }
     emitNotes();
     invalidate();
@@ -680,7 +685,7 @@ export function createPianoRoll(app) {
 
   const endDrag = () => {
     if (!drag) return;
-    if (drag.type === 'move' || drag.type === 'resize') { store.dirty = true; }
+    if ((drag.type === 'move' || drag.type === 'resize') && drag.cp) { store.dirty = true; } // cp: something actually changed
     drag = null;
     S.band = null;
     invalidate();
@@ -692,6 +697,7 @@ export function createPianoRoll(app) {
   function eraseAt(w) {
     const hit = noteAt(w.x, w.y);
     if (!hit) return;
+    ensureCheckpoint();
     const list = notes();
     list.splice(list.indexOf(hit), 1);
     S.selection.delete(hit);
@@ -783,7 +789,11 @@ export function createPianoRoll(app) {
     const targets = best && S.selection.has(best) && S.selection.size > 1 ? [...S.selection] : best ? [best] : [];
     const n = best || velDrag?.note;
     if (!n) return;
-    velDrag = { note: n };
+    velDrag.note = n;
+    if (lane.get(n) === v) return;
+    // one undo step per drag: checkpoint just before the first value actually changes (clicks on empty
+    // lane space change nothing and must leave no undo step)
+    if (!velDrag.cp) { store.checkpoint(); velDrag.cp = true; }
     if (targets.length > 1) { const delta = v - lane.get(n); for (const t of targets) lane.set(t, clamp(lane.get(t) + delta, lane.min, lane.max)); }
     else lane.set(n, v);
     hint.set(`${lane.label}: ${lane.fmt(lane.get(n))}`);
@@ -794,8 +804,7 @@ export function createPianoRoll(app) {
     if (e.button !== 0) return;
     root.focus({ preventScroll: true });
     cVel.setPointerCapture(e.pointerId);
-    store.checkpoint();
-    velDrag = {};
+    velDrag = { cp: false };
     setVelFromPointer(e);
   });
   cVel.addEventListener('pointermove', (e) => { if (velDrag) setVelFromPointer(e); });
@@ -803,12 +812,29 @@ export function createPianoRoll(app) {
   cVel.addEventListener('pointercancel', () => { velDrag = null; hint.clear(); });
 
   // ------------------------------------------------------------ note tools
-  /** Run `fn(list)` on the selected notes (or all notes) as one undo step. */
+  /** Velocities must stay in 0.02..1: files can carry 0 or garbage velocities, and NaN would even break JSON saves. */
+  const fixVelocities = (list) => { for (const n of list) n.v = clampVelocity(n.v); };
+  // Note records are flat. Compare values directly, stopping at the first difference.
+  const sameNotes = (a, b) => a.length === b.length && a.every((note, i) => {
+    const other = b[i];
+    for (const key in note) if (note[key] !== other[key]) return false;
+    for (const key in other) if (!(key in note)) return false;
+    return true;
+  });
+  /** Run `fn(list)` on the selected notes (or all notes) as one undo step. Edits that change nothing leave no undo step. */
   function edit(fn) {
     const target = S.selection.size ? [...S.selection] : notes();
     if (!target.length || !chan()) return;
+    const probe = target.map((n) => ({ ...n }));
+    fn(probe);
+    fixVelocities(probe);
+    if (sameNotes(probe, target)) return;
     store.checkpoint();
-    fn(target);
+    // Apply the exact result we compared (including random edits), preserving selection references.
+    target.forEach((n, i) => {
+      for (const key in n) if (!(key in probe[i])) delete n[key];
+      Object.assign(n, probe[i]);
+    });
     store.normalizePattern(pat());
     updateSpacer(); emitNotes(); invalidate();
   }
@@ -824,7 +850,9 @@ export function createPianoRoll(app) {
     const target = S.selection.size ? [...S.selection] : notes();
     if (!target.length || !chan()) return;
     const made = fn(target);
-    if (!made) return;
+    if (!made || !made.length) return;
+    fixVelocities(made);
+    if (sameNotes(made, target)) return;
     store.checkpoint();
     removeNotes(target);
     const list = notes();
@@ -881,26 +909,16 @@ export function createPianoRoll(app) {
     for (const n of list) { n.s = Math.max(0, snapRound(n.s, q)); if (!startsOnly) n.l = Math.max(q, snapRound(n.l, q)); }
   });
   // each note lasts until the next note start (chords share the same next start)
-  const legato = () => edit((list) => {
-    const starts = [...new Set(list.map((n) => n.s))].sort((a, b) => a - b);
-    for (const n of list) {
-      const next = starts.find((s0) => s0 > n.s + 1e-6);
-      if (next != null) n.l = next - n.s;
-    }
-  });
+  const legato = () => edit(quickLegato);
   const transpose = (semis) => edit((list) => {
     const lo = Math.min(...list.map((n) => n.p)), hi = Math.max(...list.map((n) => n.p));
     const d = clamp(semis, -lo, PITCHES - 1 - hi);
     for (const n of list) n.p += d;
   });
-  const flip = () => edit((list) => {
-    const lo = Math.min(...list.map((n) => n.s)), hi = Math.max(...list.map((n) => n.s + n.l));
-    for (const n of list) n.s = lo + hi - (n.s + n.l);
-  });
   const randomize = () => edit((list) => { for (const n of list) n.v = clamp(n.v + (Math.random() * 2 - 1) * 0.15, 0.05, 1); });
   const humanize = () => edit((list) => { for (const n of list) n.s = Math.max(0, n.s + (Math.random() * 2 - 1) * 0.06); });
   function duplicate() {
-    const sel = [...S.selection];
+    const sel = S.selection.size ? [...S.selection] : [...notes()];
     if (!sel.length || !chan()) return;
     store.checkpoint();
     const min = Math.min(...sel.map((n) => n.s));
@@ -908,7 +926,7 @@ export function createPianoRoll(app) {
     const q = snap() || 1;
     const span = Math.max(q, Math.ceil((max - min) / q - 1e-6) * q);
     S.selection.clear();
-    for (const n of sel) S.selection.add(store.addNote(pat(), chan().id, { ...n, s: n.s + span }));
+    for (const n of sel) S.selection.add(store.addNote(pat(), chan().id, { ...n, s: n.s + span, v: clampVelocity(n.v) }));
     updateSpacer(); emitNotes(); invalidate();
   }
 
@@ -976,7 +994,7 @@ export function createPianoRoll(app) {
       const at = transport.playing ? transport.patternPosition() : scroller.scrollLeft / S.px;
       const start = snapFloor(at, snap() || 1);
       S.selection.clear();
-      for (const c of S.clipboard) S.selection.add(store.addNote(pat(), chan().id, { ...c, s: c.s + start }));
+      for (const c of S.clipboard) S.selection.add(store.addNote(pat(), chan().id, { ...c, s: c.s + start, v: clampVelocity(c.v) }));
       updateSpacer(); emitNotes(); invalidate();
     } else if (ctrl && key === 'b') {
       handled();
@@ -987,6 +1005,9 @@ export function createPianoRoll(app) {
     } else if (ctrl && key === 'l') {
       handled();
       legato();
+    } else if (ctrl && key === 'g') {
+      handled();
+      transform((list) => glue(list));
     } else if (e.altKey && key === 'r') {
       handled();
       randomize();
@@ -1005,13 +1026,15 @@ export function createPianoRoll(app) {
       handled();
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
       if (vertical) { transpose((e.key === 'ArrowUp' ? 1 : -1) * (ctrl || e.shiftKey ? 12 : 1)); return; }
-      store.checkpoint();
       const sz = snap() || 0.25;
       const minS = Math.min(...sel.map((n) => n.s));
       const d = e.key === 'ArrowLeft' ? -Math.min(sz, minS) : sz;
-      for (const n of sel) n.s += d;
-      store.normalizePattern(pat());
-      updateSpacer(); emitNotes(); invalidate();
+      if (d) { // at the pattern start, ArrowLeft has nothing to do — no undo step for it
+        store.checkpoint();
+        for (const n of sel) n.s += d;
+        store.normalizePattern(pat());
+        updateSpacer(); emitNotes(); invalidate();
+      }
     }
   });
 

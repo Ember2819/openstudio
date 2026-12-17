@@ -8,7 +8,7 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 
 ![OpenStudio](docs/screenshot.png)
 
-> **Stable and current: [v2.0.0](https://github.com/Ember2819/openstudio/releases/tag/v2.0.0)** — ready-made
+> **Stable and current: [v2.1.0](https://github.com/Ember2819/openstudio/releases/tag/v2.1.0)** — ready-made
 > packages for Windows, macOS and Linux (`.exe`, `.dmg`, `.AppImage`, `.deb` and `.rpm`) on the
 > [releases page](https://github.com/Ember2819/openstudio/releases). See [what's new](CHANGELOG.md).
 
@@ -31,20 +31,26 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 **Workflow**
 - **Opens FL Studio projects (.flp)** — patterns, notes, playlist, channels and mixer, with built-in stand-ins for FL
   plugins and samples found beside the project.
-- **Channel rack** step sequencer — pads are real piano-roll notes — with swing, mute/solo, mixer routing and
-  drag-and-drop of samples.
+- **Channel rack** with swing, mute/solo and routing to all 125 mixer inserts. Click **Graph** to draw velocity,
+  pan, fine pitch or modulation across the selected channel. Right-drag to reset values. Pads and graph edits
+  update the same notes you see in the piano roll.
 - **Piano roll** with draw / select / delete / mute / slice tools, scale highlighting, chord stamps, ghost notes,
-  velocity / pan / mod X / mod Y / fine-pitch lanes, slide notes, quantize, legato, arpeggiate, strum, chop, flam, articulate, scale snap and limit.
+  velocity / pan / mod X / mod Y / fine-pitch lanes, slide notes, quantize, legato,
+  glue (**Ctrl+G**), horizontal and vertical flips, arpeggiate, strum, chop, flam, articulate, scale snap and limit.
 - **Playlist** with pattern, audio and automation clips, time markers, loop region, split by channel, audio-clip fades,
-  gain, reverse and tempo-following (stretch or resample), and drag-and-drop of patterns, samples and audio files.
+  gain, reverse and tempo-following (stretch or resample). Group selected clips with **Ctrl+G** and ungroup with
+  **Ctrl+Shift+G**. Duplicate a group with **Ctrl+B** to move the copy independently.
 - **Mixer** with 125 inserts, routing (to the master, to buses, or both — feedback-protected), sidechain, 10 effect
   slots per track, stereo meters with peak hold and **mixer groups** (group 1–8 tracks whose faders, mutes and solos
-  move together; hold Alt to adjust one track alone).
+  move together when adjusted). Hold Alt to adjust one track. Drag effects from the Browser into empty slots.
+  Drag between slots or use **Alt+↑/↓** on a populated slot to swap effects with their automation and MIDI links.
 - **Automation** of any knob, fader, effect parameter or the **tempo**; **time signatures**; **MIDI controller links**
   (right-click → Link to controller).
 - **Recording** of notes from the computer or a MIDI keyboard, and of **audio** from any input into the playlist,
   with loop takes and input monitoring.
-- **Browser** with your own sample folders (preview, drag in), every instrument, preset, drum voice and effect.
+- **Browser** with All, Project and Starred views. Use **Ctrl+F** to search sounds, effects, project items and
+  loaded sample folders. Press **↓** to focus a result, **Space** to preview a sound, **Enter** to add it or
+  <kbd>*</kbd> to star it. Favorites persist across sessions.
 - **Accessibility & remappable shortcuts** — knobs, faders and menus are focusable sliders that screen readers announce
   with their value, every dialog is reachable from the keyboard, the system's "reduce motion" setting turns animations
   off, and **Settings → Keys** lets you add, remove or reset the keys of any command (with clash detection).
@@ -54,16 +60,18 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   by a music critic, mix from measured stems, then render. You watch it happen live and can undo any of it.
 
 **Desktop**
-- **Theming** — 12 preset themes (including light ones), 10 accent palettes and custom colours in a Settings drawer
+- **Theming** — 13 preset themes (including the new Studio default and three light themes), 10 accent palettes and custom colours in a Settings drawer
   (gear button, <kbd>Ctrl</kbd>+<kbd>,</kbd>); 8 preset wallpapers, gradients, solid colours or your own image (with fit,
   dim and blur), plus **Theme from wallpaper**, which builds a matching theme from an image's colours.
 - **Tiling or floating layout** — niri-style tiling (**Alt+T**): windows tile in columns on a sideways-scrolling strip,
   the window you're working in grows to fit and the others make room; every binding, the gaps, centre-focus and each
-  window's preferred shape are configurable in **Settings → Windows & keys**. Floating stays the default.
+  window's preferred shape are configurable in **Settings → Windows & keys**. The default workspace fits the rack
+  above the Playlist until you move or resize either window. Existing layouts are preserved. Use **View → Reset window
+  layout** to try the new arrangement.
 - **In-app updates** — **Help → Check for updates…** finds the newest GitHub release and installs it in one click, with
   SHA-256 verification; Linux AppImages ship a statically-linked runtime so they run without `libfuse2`.
-- Export audio with a progress bar you can cancel; a first-launch welcome; hover menus that close themselves; and a
-  transport with back-to-start, PLAYING / PAUSED / STOPPED indicators and a song-position slider.
+- **Transport** with keyboard tempo entry, playback status, a draggable song-position slider and stereo meters.
+  Double-click the tempo to type a value or press **Shift+↑/↓** on it for tenths of a BPM.
 
 ## Screenshots
 

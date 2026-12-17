@@ -36,6 +36,7 @@ export function patternInfo(store, pat) {
 
 export function clipInfo(c) {
   const out = { id: c.id, type: c.type, track: c.track, start: c.start, length: c.len, offset: c.offset || 0, mute: !!c.mute };
+  if (c.group != null) out.group = c.group;
   if (c.type === 'pattern') out.pattern = c.pat;
   else if (c.type === 'audio') {
     out.sample = c.sampleId;

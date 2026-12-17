@@ -32,6 +32,7 @@ export function installShortcuts(app) {
     piano: () => wm.get('piano').toggle(),
     mixer: () => wm.get('mixer').toggle(),
     browser: () => actions.toggleBrowser(),
+    'browser-search': () => app.browser.focusSearch(),
     'channel-settings': () => actions.openChannelSettings(store.selectedChannel?.id),
     'rename-channel': () => actions.renameChannel(),
     preferences: () => actions.togglePreferences(),

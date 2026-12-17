@@ -170,7 +170,7 @@ export const tools = [
       const empty = store.project.channels.every((c) => !store.project.patterns.some((p) => p.notes[c.id]?.length)) && !store.project.playlist.clips.length;
       const name = a.path.split(/[\\/]/).pop().replace(/\.(mid|midi|rmi)$/i, '');
       const pat = edit(store, () => {
-        const made = importMidi(store, parsed, { name, setTempo: empty });
+        const made = importMidi(store, parsed, { name, setTempo: empty, start: a.start, track: a.track });
         const len = store.patternSteps(made);
         const start = a.start ?? 0;
         let track = a.track ?? 0;

@@ -22,7 +22,7 @@ export function createScrub(app) {
   }, elapsed, track, total);
 
   let drag = null; // { frac, last }
-  let shown = { frac: -1, len: -1, sec: -1, bars: -1, loop: '', state: '' };
+  const shown = { frac: -1, len: -1, sec: -1, bars: -1, loop: null, state: '', total: -1, step: -1 };
 
   const fracAt = (e) => {
     const r = track.getBoundingClientRect();
@@ -73,7 +73,10 @@ export function createScrub(app) {
   });
 
   /** Called every animation frame. Only touches the DOM for what actually changed. */
-  function update() {
+  function update(changed = true) {
+    if (!changed && !drag && shown.state === transport.state && shown.loopEnabled === transport.loopEnabled && !shown.dragging) return;
+    shown.dragging = !!drag;
+    shown.loopEnabled = transport.loopEnabled;
     const len = transport.lengthSteps;
     const raw = transport.position();
     const pos = transport.effectiveMode === 'pattern' && transport.playing && len > 0 ? raw % len : raw; // the pattern loops; one length lookup per frame
@@ -87,18 +90,23 @@ export function createScrub(app) {
       thumb.style.left = pct;
     }
     const secShown = Math.floor(sec);
-    if (secShown !== shown.sec || len !== shown.len) {
+    const end = Math.floor(transport.secondsAt(len));
+    if (secShown !== shown.sec || len !== shown.len || end !== shown.total || Math.round(pos) !== shown.step) {
+      shown.step = Math.round(pos);
+      if (end !== shown.total) {
+        total.textContent = clock(end);
+        shown.total = end;
+      }
       shown.sec = secShown;
       elapsed.textContent = clock(sec);
-      root.setAttribute('aria-valuenow', Math.round(pos));
+      root.setAttribute('aria-valuenow', shown.step);
       root.setAttribute('aria-valuemax', len);
-      root.setAttribute('aria-valuetext', `${clock(sec)} of ${clock(transport.secondsAt(len))}`);
+      root.setAttribute('aria-valuetext', `${clock(sec)} of ${clock(end)}`);
     }
     const bars = len / store.barSteps;
     if (len !== shown.len || bars !== shown.bars) {
       shown.len = len;
       shown.bars = bars;
-      total.textContent = clock(transport.secondsAt(len));
       // bar lines are a repeating gradient; with hundreds of bars they'd be noise
       const lines = bars > 0 && bars <= 96;
       track.style.setProperty('--bars', lines ? bars : 1);

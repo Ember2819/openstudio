@@ -126,3 +126,75 @@ export function limitRange(list, lo, hi) {
     return copy(n, { p });
   });
 }
+
+/** Lowest velocity a note may have (0 would be silent, and NaN would even break JSON saves). */
+export const MIN_VEL = 0.02;
+
+/** Clamp a velocity into MIN_VEL..1; anything non-finite (0, missing, NaN…) falls back to `fallback`. */
+export function clampVelocity(v, fallback = 0.78) {
+  if (!Number.isFinite(v)) return fallback;
+  return Math.max(MIN_VEL, Math.min(1, v));
+}
+
+/** Clamp every velocity into MIN_VEL..1, repairing notes imported from files that carry 0 / invalid velocities. */
+export function normalizeVelocities(list, fallback = 0.78) {
+  return list.map((n) => {
+    const v = clampVelocity(n.v, fallback);
+    return v === n.v ? copy(n) : copy(n, { v });
+  });
+}
+
+/** In place, extend each note to the next distinct start. Chord tones share the same end. */
+export function quickLegato(list) {
+  const sorted = [...list].sort((a, b) => a.s - b.s);
+  let next = 0;
+  for (const n of sorted) {
+    while (next < sorted.length && sorted[next].s <= n.s + 1e-6) next++;
+    if (next < sorted.length) n.l = sorted[next].s - n.s;
+  }
+}
+
+/** Mirror note starts horizontally around the span the notes cover, keeping their ends (FL's "Flip horizontally"). */
+export function flipHorizontal(list) {
+  if (!list.length) return [];
+  const lo = Math.min(...list.map((n) => n.s));
+  const hi = Math.max(...list.map((n) => n.s + n.l));
+  return list.map((n) => copy(n, { s: round(lo + hi - (n.s + n.l)) }));
+}
+
+/** Mirror pitches vertically around the middle of the pitch range the notes span (FL's "Flip vertically"). */
+export function flipVertical(list) {
+  if (!list.length) return [];
+  const lo = Math.min(...list.map((n) => n.p));
+  const hi = Math.max(...list.map((n) => n.p));
+  return list.map((n) => {
+    const patch = { p: lo + hi - n.p };
+    if (n.fine) patch.fine = -n.fine; // fine pitch is vertical too, so it mirrors with the note
+    return copy(n, patch);
+  });
+}
+
+/**
+ * Glue same-pitch notes that overlap or touch (FL's Ctrl+G): each chain of notes on one pitch whose start falls
+ * at or before the chain's current end (+`gap` tolerance steps) becomes a single note from the first start to the
+ * last end. The merged note keeps the earliest note's properties and the loudest velocity.
+ */
+export function glue(list, { gap = 0 } = {}) {
+  const chains = new Map();
+  const out = [];
+  for (const n of [...list].sort((a, b) => a.s - b.s)) {
+    // A slide controls another note and a mute must stay silent. Keep those streams separate.
+    const key = n.p * 4 + (n.sl ? 2 : 0) + (n.m ? 1 : 0);
+    const prev = chains.get(key);
+    if (prev && n.s <= prev.s + prev.l + gap + EPS) {
+      prev.l = Math.max(prev.l, n.s + n.l - prev.s);
+      prev.v = Math.max(clampVelocity(prev.v), clampVelocity(n.v));
+    } else {
+      const note = copy(n);
+      chains.set(key, note);
+      out.push(note);
+    }
+  }
+  // An already separated selection should not gain an undo step just because it was unsorted.
+  return out.length === list.length ? list.map((n) => copy(n)) : out;
+}

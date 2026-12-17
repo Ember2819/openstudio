@@ -1,7 +1,7 @@
 import { COLOR, arr, bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
 import { clipInfo } from '../describe.js';
-import { markers, addMarker, removeMarker, splitByChannel } from '../../playlistops.js';
+import { markers, addMarker, removeMarker, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TRACK = int('Playlist track, 0-124 (0 is the top track)', { minimum: 0, maximum: 124 });
@@ -156,11 +156,11 @@ export const tools = [
   {
     name: 'edit_clips',
     title: 'Edit clips',
-    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "duplicate" (copies placed right after the originals, or `steps` later), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
+    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "group" (move selected clips together), "ungroup", "duplicate" (copies placed right after the originals, or `steps` later), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
     inputSchema: obj({
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
-      action: choice(['remove', 'duplicate', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
+      action: choice(['remove', 'group', 'ungroup', 'duplicate', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
       steps: num('duplicate: offset in steps (default: the span of the selection)', { minimum: 0.25 }),
     }, ['action']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Edit clips' },
@@ -168,8 +168,9 @@ export const tools = [
       const { store } = app;
       if ((a.ids === undefined) === (a.track === undefined)) fail('Pass either ids or track');
       const all = store.project.playlist.clips;
-      const sel = a.ids ? a.ids.map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
+      const sel = a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
       if (!sel.length) return { changed: 0 };
+      if (a.action === 'group' && sel.length < 2) fail('Select at least two distinct clips to group');
       if (a.action === 'render_to_audio') {
         // renders first, then makes its own single undo step
         const clip = await app.actions.renderClipsToAudio(sel.map((c) => c.id));
@@ -181,13 +182,27 @@ export const tools = [
           case 'remove': {
             const kill = new Set(sel);
             store.project.playlist.clips = all.filter((c) => !kill.has(c));
+            pruneGroups(store);
             return { removed: sel.map((c) => c.id) };
+          }
+          case 'group': {
+            const group = groupClips(store, sel);
+            pruneGroups(store);
+            return { group, changed: sel.length };
+          }
+          case 'ungroup': {
+            const changed = ungroupClips(store, sel);
+            pruneGroups(store);
+            return { changed };
           }
           case 'duplicate': {
             const start = Math.min(...sel.map((c) => c.start));
             const end = Math.max(...sel.map((c) => c.start + c.len));
             const span = a.steps ?? Math.max(1, Math.ceil(end - start - 1e-6));
-            return { added: sel.map((c) => clipInfo(store.addClip({ ...c, id: undefined, start: c.start + span }))) };
+            const copies = sel.map((c) => store.addClip({ ...c, start: c.start + span }));
+            remapGroups(copies, store);
+            pruneGroups(store);
+            return { added: copies.map(clipInfo) };
           }
           case 'make_unique': {
             const made = [];
@@ -210,6 +225,7 @@ export const tools = [
             for (const c of sel) if (c.type === 'pattern') made.push(...splitByChannel(store, c));
             if (!made.length) fail('Those clips have no pattern with two or more channels to split');
             store.emit('patterns');
+            pruneGroups(store);
             return { added: made.map(clipInfo) };
           }
           case 'fit_to_pattern':

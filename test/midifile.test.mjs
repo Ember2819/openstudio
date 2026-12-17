@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/state.js';
 import { buildMidi } from '../src/midifile.js';
+import { parseMidi } from '../src/midiimport.js';
+import { valueToNorm } from '../src/automation.js';
 
 const u32 = (b, o) => (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
 
@@ -90,4 +92,38 @@ test('muted and slide notes are not exported as notes', () => {
     const ons = midi.tracks.at(-1).filter((e) => (e.status & 0xf0) === 0x90).map((e) => e.data[0]);
     assert.deepEqual(ons, [60], song ? 'song' : 'pattern');
   }
+});
+
+test('overlapping same-key notes export as sequential notes so note-offs pair correctly', () => {
+  const s = new Store();
+  const piano = s.addChannel({ type: 'sf', name: 'Piano', bank: 0, program: 0 });
+  s.addNote(s.currentPattern, piano.id, { p: 60, s: 0, l: 4, v: 0.8 });
+  s.addNote(s.currentPattern, piano.id, { p: 60, s: 2, l: 1, v: 0.8 });
+  s.addNote(s.currentPattern, piano.id, { p: 64, s: 0, l: 4, v: 0.8 }); // another key: untouched
+  const midi = parseMidi(buildMidi(s, { song: false }));
+  const notes = midi.tracks.find((t) => t.notes.length).notes
+    .map((n) => [n.key, n.tick, n.dur])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  // the note at 0 is cut where the note at step 2 starts; players that release the oldest held note of a
+  // key (as src/midiimport.js does) then pair every off with the right on and the reimport is exact
+  assert.deepEqual(notes, [[60, 0, 48], [60, 48, 24], [64, 0, 96]]);
+});
+
+test('song export keeps tempo automation even while the project is in pattern mode', () => {
+  const s = new Store();
+  s.project.bpm = 120;
+  const keys = s.addChannel({ type: 'sf', name: 'Keys', bank: 0, program: 0 });
+  s.addNote(s.currentPattern, keys.id, { p: 60, s: 0, l: 16, v: 0.8 });
+  s.addClip({ type: 'pattern', pat: s.currentPattern.id, track: 0, start: 0, len: 16 });
+  const target = { kind: 'tempo' };
+  const auto = s.addAutomation({ name: 'Tempo', target, value: valueToNorm(s, target, 120), len: 16 });
+  s.addClip({ type: 'auto', autoId: auto.id, track: 1, start: 0, len: 16 });
+  auto.points = [
+    { x: 0, y: valueToNorm(s, target, 120), curve: 'hold' },
+    { x: 8, y: valueToNorm(s, target, 120), curve: 'hold' },
+    { x: 8, y: valueToNorm(s, target, 80) },
+    { x: 16, y: valueToNorm(s, target, 80) },
+  ];
+  const midi = parseMidi(buildMidi(s, { song: true })); // project.mode is still 'pattern'
+  assert.deepEqual(midi.tempos.map((t) => [t.tick, Math.round(60000000 / t.us)]), [[0, 120], [192, 80]]);
 });

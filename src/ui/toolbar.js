@@ -5,7 +5,7 @@ import { createKnob, hint, showAutomationMenu } from './knob.js';
 import { showMenu, showMenuBelow, closeMenus } from './menu.js';
 import { createSnapSelect } from './snapselect.js';
 import { promptDialog } from './dialog.js';
-import { T } from '../theme.js';
+import { T, appearance } from '../theme.js';
 import { createScrub } from './scrub.js';
 import { controllerLinks, describeLink, unlink } from '../controllers.js';
 import { STYLES } from '../agent/music/styles.js';
@@ -59,7 +59,7 @@ export function createToolbar(app) {
       { label: 'Clear current pattern', action: actions.clearPattern },
     ],
     ADD: () => [
-      { label: 'One more channel', submenu: () => actions.channelMenuItems() },
+      { label: 'Add channel', submenu: () => actions.channelMenuItems() },
       { label: 'New pattern', shortcut: keymap.label('new-pattern'), action: () => store.addPattern() },
     ],
     PATTERNS: () => [
@@ -75,6 +75,7 @@ export function createToolbar(app) {
     ],
     VIEW: () => [
       { label: 'Browser', shortcut: keymap.label('browser'), checked: app.browserVisible(), action: actions.toggleBrowser },
+      { label: 'Search browser…', shortcut: keymap.label('browser-search'), action: () => app.browser.focusSearch() },
       { label: 'Channel rack', shortcut: keymap.label('rack'), checked: wm.get('rack').visible, action: () => wm.get('rack').toggle() },
       { label: 'Piano roll', shortcut: keymap.label('piano'), checked: wm.get('piano').visible, action: () => wm.get('piano').toggle() },
       { label: 'Playlist', shortcut: keymap.label('playlist'), checked: wm.get('playlist').visible, action: () => wm.get('playlist').toggle() },
@@ -135,9 +136,9 @@ export function createToolbar(app) {
   };
 
   const menuButtons = Object.keys(menus).map((name) => {
-    const b = h('button', { class: 'menu-btn' }, name);
+    const b = h('button', { class: 'menu-btn', 'aria-haspopup': 'menu' }, name[0] + name.slice(1).toLowerCase());
     b.addEventListener('click', () => open(b, name));
-    b.addEventListener('pointerenter', () => { if (menuOpen !== b) open(b, name); });
+    b.addEventListener('pointerenter', () => { if (menuOpen && menuOpen !== b) open(b, name); });
     return b;
   });
   let menuOpen = null;
@@ -148,6 +149,7 @@ export function createToolbar(app) {
     if (over) { clearTimeout(leaveTimer); leaveTimer = null; } else if (!leaveTimer) leaveTimer = setTimeout(closeMenus, 220);
   };
   function open(btn, name) {
+    closeMenus();
     menuOpen = btn;
     menuButtons.forEach((m) => m.classList.toggle('open', m === btn));
     showMenuBelow(btn, menus[name](), { onClose: () => {
@@ -176,30 +178,55 @@ export function createToolbar(app) {
 
   // tempo
   const tempoVal = h('span', { class: 'tempo-val' }, '130.000');
-  const tempoBox = h('div', { class: 'tempo-box', 'data-hint': 'Tempo — drag, scroll or double-click to type (BPM); right-click to automate it' }, tempoVal);
+  const tempoBox = h('div', { class: 'tempo-box', role: 'spinbutton', tabIndex: 0, 'aria-label': 'Tempo in beats per minute', 'aria-valuemin': 10, 'aria-valuemax': 522, 'data-hint': 'Tempo — drag, scroll or double-click to type (BPM); right-click to automate it' }, tempoVal, h('span', { class: 'tempo-unit' }, 'BPM'));
   tempoBox.addEventListener('contextmenu', (e) => showAutomationMenu(e, { kind: 'tempo' }));
   let tdrag = null;
+  let lastTempoEdit = -Infinity;
+  const changeTempo = (bpm, coalesce = false) => {
+    const next = Math.min(522, Math.max(10, Math.round(bpm * 1000) / 1000));
+    if (!Number.isFinite(next) || next === store.project.bpm) return;
+    const now = performance.now();
+    if (tdrag) {
+      if (!tdrag.changed) store.checkpoint();
+      tdrag.changed = true;
+    } else if (!coalesce || now - lastTempoEdit > 600) store.checkpoint();
+    lastTempoEdit = coalesce ? now : -Infinity;
+    transport.setBpm(next);
+  };
+  const typeTempo = async () => {
+    const v = await promptDialog('Tempo', String(store.project.bpm), 'Beats per minute (10–522)');
+    if (v?.trim()) changeTempo(Number(v));
+  };
   tempoBox.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     tempoBox.setPointerCapture(e.pointerId);
-    store.checkpoint();
     tdrag = { y: e.clientY, bpm: store.project.bpm };
   });
   tempoBox.addEventListener('pointermove', (e) => {
     if (!tdrag) return;
     const d = (tdrag.y - e.clientY) / (e.shiftKey ? 12 : 3);
-    transport.setBpm(e.shiftKey ? tdrag.bpm + d * 0.1 : tdrag.bpm + Math.round(d));
+    changeTempo(e.shiftKey ? tdrag.bpm + d * 0.1 : tdrag.bpm + Math.round(d));
   });
-  tempoBox.addEventListener('pointerup', () => { tdrag = null; });
+  tempoBox.addEventListener('lostpointercapture', () => { tdrag = null; });
   tempoBox.addEventListener('wheel', (e) => {
     e.preventDefault();
-    transport.setBpm(store.project.bpm - Math.sign(e.deltaY) * (e.shiftKey ? 0.1 : 1));
+    changeTempo(store.project.bpm - Math.sign(e.deltaY) * (e.shiftKey ? 0.1 : 1), true);
   }, { passive: false });
-  tempoBox.addEventListener('dblclick', async () => {
-    const v = await promptDialog('Tempo', String(store.project.bpm), 'Beats per minute (10 – 522)');
-    const n = parseFloat(v);
-    if (Number.isFinite(n)) { store.checkpoint(); transport.setBpm(n); }
+  tempoBox.addEventListener('dblclick', typeTempo);
+  tempoBox.addEventListener('keydown', (e) => {
+    const delta = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[e.key];
+    if (!delta && e.key !== 'Enter') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (delta) changeTempo(store.project.bpm + delta * (e.shiftKey ? 0.1 : 1), true);
+    else typeTempo();
   });
+  const refreshTempo = (bpm = store.project.bpm) => {
+    const value = bpm.toFixed(3);
+    if (tempoVal.textContent !== value) tempoVal.textContent = value;
+    if (tempoBox.getAttribute('aria-valuenow') !== value) tempoBox.setAttribute('aria-valuenow', value);
+  };
+  store.on('project', () => { lastTempoEdit = -Infinity; tdrag = null; });
 
   // time display
   let timeMode = 'ms';
@@ -207,7 +234,7 @@ export function createToolbar(app) {
   const stateLabel = h('div', { class: 'time-state' }, h('i', { class: 'state-dot' }), h('span', {}, 'STOPPED'));
   const timeBig = h('span', { class: 'time-big' }, '0:00');
   const timeSmall = h('span', { class: 'time-small' }, '.00');
-  const timeBox = h('div', { class: 'time-box', 'data-hint': 'Song position — click to switch between M:S:CS and B:S:T' },
+  const timeBox = h('button', { class: 'time-box', 'data-hint': 'Song position — click to switch between M:S:CS and B:S:T' },
     h('div', { class: 'time-head' }, stateLabel, timeLabel), h('div', { class: 'time-digits' }, timeBig, timeSmall));
   timeBox.addEventListener('click', () => { timeMode = timeMode === 'ms' ? 'bst' : 'ms'; timeLabel.textContent = timeMode === 'ms' ? 'M:S:CS' : 'B:S:T'; });
 
@@ -244,24 +271,8 @@ export function createToolbar(app) {
 
   const updateBtn = h('button', { class: 'update-pill', hidden: true, onClick: () => actions.checkForUpdates() }, icon('export'), 'Update available');
 
-  const row1 = h('div', { class: 'tb-row tb-row1' },
-    h('div', { class: 'menubar' }, menuButtons),
-    h('div', { class: 'tb-sep' }),
-    modeSwitch,
-    h('div', { class: 'tb-group transport-btns' }, restartBtn, playBtn, stopBtn, recBtn),
-    tempoBox,
-    h('div', { class: 'tb-group' }, metroBtn, loopBtn),
-    timeBox,
-    meters,
-    h('div', { class: 'knob-pair' }, masterKnob, pitchKnob),
-    h('div', { class: 'tb-flex' }),
-    updateBtn,
-    h('div', { class: 'tb-group' }, undoBtn, redoBtn, saveBtn, exportBtn, helpBtn),
-    prefsBtn);
-
-  // ------------------------------------------------------------------ row 2
   const projName = h('div', { class: 'hint-title' }, store.project.name);
-  const hintPanel = h('div', { class: 'hint-panel' }, projName);
+  const hintPanel = h('div', { class: 'hint-panel' }, icon('file'), projName);
 
   const snapBtn = createSnapSelect(app);
 
@@ -306,7 +317,7 @@ export function createToolbar(app) {
     ['playlist', 'playlist', 'Playlist (F5)', () => wm.get('playlist').toggle(), () => wm.get('playlist')?.visible],
     ['mixer', 'mixer', 'Mixer (F9)', () => wm.get('mixer').toggle(), () => wm.get('mixer')?.visible],
   ].map(([id, ico, tip, fn, isOn]) => {
-    const b = h('button', { class: 'tbtn wide', 'data-hint': tip, onClick: fn }, icon(ico, 'lg'));
+    const b = h('button', { class: 'tbtn wide', 'data-hint': tip, 'aria-label': tip, onClick: fn }, icon(ico, 'lg'), h('span', {}, tip.split(' (')[0]));
     b._isOn = isOn;
     return b;
   });
@@ -315,15 +326,22 @@ export function createToolbar(app) {
 
   const scrub = createScrub(app);
 
+  const row1 = h('div', { class: 'tb-row tb-row1' },
+    h('div', { class: 'brand' }, icon('studio'), 'OpenStudio'),
+    h('div', { class: 'menubar' }, menuButtons),
+    h('div', { class: 'tb-sep' }), hintPanel,
+    h('div', { class: 'tb-flex' }), updateBtn, statusEl,
+    h('div', { class: 'tb-group utilities' }, undoBtn, redoBtn, h('div', { class: 'tb-sep' }), saveBtn, exportBtn, helpBtn, prefsBtn));
+
   const row2 = h('div', { class: 'tb-row tb-row2' },
-    hintPanel,
-    snapBtn,
-    tsBtn,
-    h('div', { class: 'pat-group' }, patPrev, patBox, patNext, patAdd),
+    h('div', { class: 'transport' }, modeSwitch, h('div', { class: 'tb-group transport-btns' }, restartBtn, playBtn, stopBtn, recBtn)),
+    h('div', { class: 'tb-group timing' }, tempoBox, tsBtn, metroBtn, loopBtn),
+    timeBox,
     h('div', { class: 'tb-flex scrub-slot' }, scrub.el),
-    h('div', { class: 'tb-group toggles' }, toggles),
-    h('div', { class: 'tb-flex' }),
-    statusEl);
+    meters, h('div', { class: 'knob-pair' }, masterKnob, pitchKnob),
+    snapBtn,
+    h('div', { class: 'pat-group' }, patPrev, patBox, patNext, patAdd),
+    h('div', { class: 'tb-group toggles' }, toggles));
 
   root.append(row1, row2);
 
@@ -344,8 +362,9 @@ export function createToolbar(app) {
     const state = transport.state;
     playBtn.classList.toggle('on', state === 'playing');
     playBtn.classList.toggle('paused', state === 'paused');
-    playBtn.replaceChildren(icon(state === 'playing' ? 'pause' : 'play'));
+    if (timeBox.dataset.state !== state) playBtn.replaceChildren(icon(state === 'playing' ? 'pause' : 'play'));
     playBtn.dataset.hint = state === 'playing' ? 'Pause (Space)' : state === 'paused' ? 'Resume (Space)' : 'Play (Space)';
+    playBtn.setAttribute('aria-label', playBtn.dataset.hint);
     stopBtn.classList.toggle('active', state !== 'stopped');
     restartBtn.disabled = state === 'stopped' && transport.resumeStep === 0;
     timeBox.dataset.state = state;
@@ -354,10 +373,14 @@ export function createToolbar(app) {
     metroBtn.classList.toggle('on', transport.metronome);
     loopBtn.classList.toggle('on', transport.loopEnabled);
     toggles.forEach((b) => b.classList.toggle('on', !!b._isOn()));
-    undoBtn.disabled = !store.undoStack.length;
-    redoBtn.disabled = !store.redoStack.length;
+    for (const b of [patBtn, songBtn, recBtn, metroBtn, loopBtn, ...toggles]) b.setAttribute('aria-pressed', String(b.classList.contains('on')));
+    updateHistory();
   };
 
+  function updateHistory() {
+    if (undoBtn.disabled !== !store.undoStack.length) undoBtn.disabled = !store.undoStack.length;
+    if (redoBtn.disabled !== !store.redoStack.length) redoBtn.disabled = !store.redoStack.length;
+  }
   let busyText = '';
   const refreshProject = () => {
     const p = store.project;
@@ -365,7 +388,7 @@ export function createToolbar(app) {
     const pat = store.currentPattern;
     patName.textContent = pat.name;
     patSwatch.style.background = pat.color;
-    tempoVal.textContent = p.bpm.toFixed(3);
+    refreshTempo();
     tsBtn.textContent = `${p.timeSig[0]}/${p.timeSig[1]}`;
     masterKnob.setValue(p.mixer[0].vol);
     pitchKnob.setValue(p.masterPitch);
@@ -374,71 +397,85 @@ export function createToolbar(app) {
 
   transport.on('change', refreshStatic);
   transport.on('mode', refreshStatic);
-  transport.on('bpm', () => { tempoVal.textContent = store.project.bpm.toFixed(3); });
+  transport.on('bpm', () => refreshTempo());
   wm.on('visibility', refreshStatic);
   app.on('browser', refreshStatic);
-  for (const evt of ['project', 'patterns', 'selection', 'settings']) store.on(evt, refreshProject);
+  for (const evt of ['project', 'patterns', 'settings']) store.on(evt, refreshProject);
+  store.on('selection', () => {
+    const pat = store.currentPattern;
+    if (patName.textContent !== pat.name) patName.textContent = pat.name;
+    patSwatch.style.background = pat.color;
+  });
   store.on('mixer', () => masterKnob.setValue(store.project.mixer[0].vol));
   refreshProject();
 
-  let lastMem = 0;
-  let tempoAuto = false;
+  let lastMem = -Infinity;
+  let tempoAuto = false, meterGradient = null, lastMeter = -Infinity;
   const level = [0, 0];
-  function drawMasterMeter() {
+  appearance.on('change', () => { meterGradient = null; });
+  let meterVisible = true;
+  new ResizeObserver(([entry]) => { meterVisible = entry.contentRect.width > 0; }).observe(meters);
+  function drawMasterMeter(now) {
+    if (!meterVisible || meters.hidden || now - lastMeter < 1000 / 40) return;
+    lastMeter = now;
     const c = meterCtx;
-    const W = meterCanvas.width, H = meterCanvas.height;
+    const W = meterCanvas.width;
     const peaks = app.engine.readLevels(0);
-    c.clearRect(0, 0, W, H);
+    if (meterGradient && !peaks[0] && !peaks[1] && !level[0] && !level[1]) return;
+    if (!meterGradient) {
+      meterGradient = c.createLinearGradient(0, 0, W, 0);
+      for (const [at, color] of [[0, T.meter1], [0.75, T.meter2], [0.9, T.meter3], [1, T.meter4]]) meterGradient.addColorStop(at, color);
+    }
     for (let ch = 0; ch < 2; ch++) {
-      level[ch] = Math.max(peaks[ch], level[ch] * 0.9);
+      level[ch] = Math.max(peaks[ch], level[ch] * 0.82);
+      if (level[ch] < 0.001) level[ch] = 0;
       const db = 20 * Math.log10(Math.max(level[ch], 0.00001));
       const frac = Math.min(1, Math.max(0, (db + 54) / 60));
       const y = ch * 15 + 1;
       c.fillStyle = T.meterBg;
       c.fillRect(0, y, W, 11);
-      const grad = c.createLinearGradient(0, 0, W, 0);
-      grad.addColorStop(0, T.meter1); grad.addColorStop(0.75, T.meter2); grad.addColorStop(0.9, T.meter3); grad.addColorStop(1, T.meter4);
-      c.fillStyle = grad;
+      c.fillStyle = meterGradient;
       c.fillRect(0, y, W * frac, 11);
     }
   }
+  const showText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  let lastPos, lastMode, lastRev, lastBpm, lastTransportMode;
   function update() {
-    // pattern mode shows the position inside the looping pattern, like FL Studio
-    const pos = transport.effectiveMode === 'pattern' && transport.playing ? transport.patternPosition() : transport.position();
-    if (timeMode === 'ms') {
-      const t = transport.formatTime(pos);
-      timeBig.textContent = `${t.m}:${String(t.s).padStart(2, '0')}`;
-      timeSmall.textContent = `.${String(t.cs).padStart(2, '0')}`;
-    } else {
-      const t = transport.formatBst(pos);
-      timeBig.textContent = `${t.bar}:${String(t.beat).padStart(2, '0')}`;
-      timeSmall.textContent = `:${String(t.tick).padStart(2, '0')}`;
+    const pos = transport.playing && transport.effectiveMode === 'pattern' ? transport.patternPosition() : transport.position();
+    const changed = lastPos !== pos || lastMode !== timeMode || lastRev !== store.rev || lastBpm !== transport.bpm || lastTransportMode !== transport.mode;
+    if (changed) {
+      lastPos = pos; lastMode = timeMode; lastRev = store.rev; lastBpm = transport.bpm; lastTransportMode = transport.mode;
+      if (timeMode === 'ms') {
+        const t = transport.formatTime(pos);
+        showText(timeBig, `${t.m}:${String(t.s).padStart(2, '0')}`);
+        showText(timeSmall, `.${String(t.cs).padStart(2, '0')}`);
+      } else {
+        const t = transport.formatBst(pos);
+        showText(timeBig, `${t.bar}:${String(t.beat).padStart(2, '0')}`);
+        showText(timeSmall, `:${String(t.tick).padStart(2, '0')}`);
+      }
     }
-    // with tempo automation the display follows the song's tempo while it plays
-    if (transport.playing && transport.tempo.varies) {
-      const bpm = transport.currentBpm().toFixed(3);
-      if (tempoVal.textContent !== bpm) tempoVal.textContent = bpm;
-      tempoAuto = true;
-    } else if (tempoAuto) {
-      tempoAuto = false;
-      tempoVal.textContent = store.project.bpm.toFixed(3);
+    // Tempo automation follows the song as it plays.
+    const automated = transport.playing && transport.tempo.varies;
+    if (automated) refreshTempo(transport.currentBpm());
+    else if (tempoAuto) refreshTempo();
+    if (tempoAuto !== automated) {
+      tempoAuto = automated;
+      tempoBox.classList.toggle('automated', automated);
     }
-    tempoBox.classList.toggle('automated', tempoAuto);
     const voices = app.engine.voiceCount;
-    polyEl.textContent = `${voices} voice${voices === 1 ? '' : 's'}`;
-    drawMasterMeter();
-    scrub.update();
+    showText(polyEl, `${voices} voice${voices === 1 ? '' : 's'}`);
     const now = performance.now();
+    drawMasterMeter(now);
+    scrub.update(changed);
     if (now - lastMem > 1000) {
       lastMem = now;
-      const mem = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : 0;
-      memEl.textContent = `${Math.round(mem)} MB`;
+      showText(memEl, performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : '');
       const ctx = app.engine.ctx;
       const lat = Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000);
-      statusEl.innerHTML = `<b>${(ctx.sampleRate / 1000).toFixed(1)} kHz</b> · ${lat || '<10'} ms<br>${ctx.state === 'running' ? 'Audio running' : 'Audio suspended'}`;
+      showText(statusEl, `${(ctx.sampleRate / 1000).toFixed(1)} kHz  ·  ${lat || '<10'} ms  ·  ${ctx.state === 'running' ? 'Audio running' : 'Audio suspended'}`);
     }
-    undoBtn.disabled = !store.undoStack.length;
-    redoBtn.disabled = !store.redoStack.length;
+    updateHistory();
   }
 
   /** Show a status message (e.g. while rendering) in place of the project name; null clears it. */

@@ -494,3 +494,35 @@ test('set_zones maps samples across the keyboard', async () => {
   assert.match(await callFails(app, 'set_zones', { channel: app.store.project.channels[0].id, zones: [{ sample: a }] }), /sampler/);
   assert.match(await callFails(app, 'set_zones', { channel: ch.id, zones: [{ sample: 99 }] }), /needs sample/);
 });
+
+test('edit_clips keeps duplicate groups independent and cleans up singletons', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const clips = [0, 16].map((start) => ({ type: 'pattern', pattern: store.currentPattern.id, track: 0, start }));
+  const { added } = await call(app, 'add_clips', { clips });
+  const ids = added.map((c) => c.id);
+  assert.match(await callFails(app, 'edit_clips', { action: 'group', ids: [ids[0], ids[0]] }), /two distinct/);
+  const { group } = await call(app, 'edit_clips', { action: 'group', ids });
+  const before = store.undoStack.length;
+  const { added: copies } = await call(app, 'edit_clips', { action: 'duplicate', ids });
+  assert.equal(store.undoStack.length, before + 1);
+  assert.ok(copies[0].group && copies[0].group !== group);
+  assert.equal(copies[1].group, copies[0].group);
+  await call(app, 'edit_clips', { action: 'ungroup', ids: [copies[0].id] });
+  assert.deepEqual(store.project.playlist.clips.map((c) => c.group), [group, group, undefined, undefined]);
+  store.undo();
+  assert.equal(store.project.playlist.clips[3].group, copies[0].group);
+  const partial = await call(app, 'edit_clips', { action: 'duplicate', ids: [ids[1]] });
+  assert.equal(partial.added[0].group, undefined);
+});
+
+test('transform_notes joins same-pitch notes and mirrors the resulting pitches', async () => {
+  const app = makeApp();
+  const channel = 'Kick';
+  const notes = [60, 60, 67].map((pitch, start) => ({ pitch, start, length: 1 }));
+  await call(app, 'set_notes', { channel, notes });
+  const joined = await call(app, 'transform_notes', { channel, op: 'glue' });
+  assert.deepEqual(joined.notes.map((n) => [n.pitch, n.length]), [[60, 2], [67, 1]]);
+  const flipped = await call(app, 'transform_notes', { channel, op: 'flip_vertical' });
+  assert.deepEqual(flipped.notes.map((n) => [n.pitch, n.length]), [[67, 2], [60, 1]]);
+});

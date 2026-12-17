@@ -128,3 +128,52 @@ test('undo and redo after a save count as unsaved changes', () => {
   s.redo();
   assert.equal(s.dirty, true);
 });
+
+test('repeated note insertions grow the pattern across channels and time signatures', () => {
+  const s = new Store();
+  s.project.timeSig = [7, 8];
+  const pat = s.currentPattern;
+  const [a, b] = s.project.channels;
+  for (const step of [13, 0, 12, 13.5, 100, 4, 2048, 2]) {
+    s.addNote(pat, step % 2 ? a.id : b.id, { p: 60, s: step, l: 1 });
+    assert.equal(pat.bars, s.patternSteps({ ...pat, bars: 1 }) / s.barSteps);
+  }
+});
+
+test('swapping effects moves automation and MIDI mappings once, including shared targets', () => {
+  const store = new Store();
+  const p = store.project;
+  const fx = p.mixer[2].fx;
+  fx[0] = { type: 'delay' };
+  fx[6] = { type: 'reverb' };
+  const target = { kind: 'fx', track: 2, slot: 0, key: 'mix' };
+  store.addAutomation({ name: 'Delay mix', target, value: 0.5 });
+  p.controllerLinks.push({ cc: 7, target }, { cc: 8, target: { ...target, slot: 6 } }, { cc: 9, target: { ...target, track: 1 } });
+  store.checkpoint();
+  store.swapEffectSlots(2, 0, 6);
+  assert.deepEqual([fx[0].type, fx[6].type], ['reverb', 'delay']);
+  assert.equal(p.automations[0].target.slot, 6);
+  assert.deepEqual(p.controllerLinks.map((l) => l.target.slot), [6, 0, 0]);
+  store.undo();
+  assert.deepEqual(store.project.controllerLinks.map((l) => l.target.slot), [0, 6, 0]);
+});
+
+test('render copies isolate playback, selection, solo and later edits without copying audio bytes', () => {
+  const s = new Store();
+  const other = s.addPattern('Bass');
+  const first = s.project.patterns[0];
+  const [kick, clap] = s.project.channels;
+  s.selectPattern(first.id);
+  kick.solo = true;
+  const sample = s.addSample('hat.wav', new ArrayBuffer(40));
+  const before = s.snapshot();
+  const copy = s.renderCopy({ mode: 'song', pattern: other.id, solo: clap.id });
+  assert.equal(s.snapshot(), before);
+  assert.equal(copy.currentPattern.id, other.id);
+  assert.equal(copy.project.mode, 'song');
+  assert.deepEqual(copy.project.channels.filter((c) => c.solo).map((c) => c.id), [clap.id]);
+  assert.equal(copy.samples.get(sample).data, s.samples.get(sample).data);
+  s.resetToDefault();
+  assert.equal(copy.samples.get(sample).data.byteLength, 40);
+  assert.equal(copy.currentPattern.name, 'Bass');
+});

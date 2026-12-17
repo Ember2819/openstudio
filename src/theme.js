@@ -47,6 +47,7 @@ export function fromHsl(h, s, l) {
 // base keys: bg (behind windows), surface (panels), text, accent (selection / active), grid (piano roll &
 // playlist canvas), green (play / LEDs / playhead), red (record / close). Optional: mute, solo.
 export const THEMES = {
+  studio: { name: 'Studio', bg: '#101115', surface: '#202227', text: '#e2e4e9', accent: '#ffb34f', grid: '#23262d', green: '#6cdaaa', red: '#fc676b' },
   slate: { name: 'Slate', bg: '#283037', surface: '#313a41', text: '#d0d9de', accent: '#f2a03a', grid: '#2c3f46', green: '#8fc653', red: '#e5534b' },
   midnight: { name: 'Midnight', bg: '#12161f', surface: '#1a1f2b', text: '#cdd5e4', accent: '#6c9ef8', grid: '#1c2433', green: '#5fd0a0', red: '#ef5f6b' },
   graphite: { name: 'Graphite', bg: '#232323', surface: '#2d2d2d', text: '#d6d6d6', accent: '#f5a524', grid: '#333333', green: '#8bc34a', red: '#e5534b' },
@@ -108,7 +109,7 @@ export function deriveTokens(base) {
     'shade-backdrop': alpha(dark ? mix(b.bg, BLACK, 0.6) : mix(b.text, BLACK, 0.4), 0.5),
     // lines
     line: dark ? mix(b.bg, BLACK, 0.35) : mix(b.bg, deep, 0.28),
-    'line-soft': alpha(lift, dark ? 0.06 : 0.5),
+    'line-soft': alpha(dark ? lift : deep, dark ? 0.10 : 0.14),
     'line-faint': alpha(lift, dark ? 0.025 : 0.3),
     'border-hover': mix(s, txt, 0.27),
     dashed: mix(s, txt, 0.32),
@@ -117,7 +118,7 @@ export function deriveTokens(base) {
     text: txt,
     'text-2': mix(txt, s, 0.15),
     'text-dim': mix(txt, s, 0.42),
-    'text-muted': mix(txt, s, 0.6),
+    'text-muted': mix(txt, s, 0.49),
     'text-bright': dark ? mix(txt, WHITE, 0.7) : mix(txt, BLACK, 0.5),
     // accent
     accent: b.accent,
@@ -149,8 +150,8 @@ export function deriveTokens(base) {
     'knob-track': dark ? mix(b.bg, BLACK, 0.25) : mix(s, deep, 0.25),
     'knob-ptr': dark ? mix(txt, WHITE, 0.8) : mix(txt, BLACK, 0.2),
     'fader-cap': dark ? mix(txt, s, 0.25) : mix(s, WHITE, 0.6),
-    'pad-off': mix(s, txt, 0.12),
-    'pad-off-alt': mix(s, txt, 0.16),
+    'pad-off': mix(s, txt, 0.095),
+    'pad-off-alt': mix(s, txt, 0.15),
     'pad-on': dark ? mix(txt, WHITE, 0.45) : mix(b.accent, s, 0.25),
     'pad-on-line': dark ? mix(txt, s, 0.55) : mix(b.accent, BLACK, 0.3),
     'scroll-thumb': alpha(dark ? txt : deep, dark ? 0.3 : 0.32),
@@ -216,8 +217,8 @@ const camel = (k) => k.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase());
 const KEY = 'openstudio.appearance.v1';
 const IMG_KEY = 'openstudio.wallpaper.custom';
 export const DEFAULT_APPEARANCE = {
-  theme: 'slate', // preset id, or 'custom'
-  base: { ...THEMES.slate },
+  theme: 'studio', // preset id, or 'custom'
+  base: { ...THEMES.studio },
   wallpaper: { kind: 'none', value: null, fit: 'cover', dim: 0.25, blur: 0 },
 };
 

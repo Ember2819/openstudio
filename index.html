@@ -16,13 +16,13 @@
     #splash {
       position: fixed; inset: 0; z-index: 99999;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-      background: var(--bg, #2d383e); color: var(--text, #dfe7ec); font: 13px/1.4 var(--font, system-ui, sans-serif);
-      transition: opacity .4s ease, visibility .4s ease;
+      background: var(--bg, #101115); color: var(--text, #dfe7ec); font: 13px/1.4 var(--font, system-ui, sans-serif);
+      transition: opacity .15s ease, visibility .15s ease;
     }
     #splash.gone { opacity: 0; visibility: hidden; pointer-events: none; }
     #splash-logo {
       width: 46px; height: 46px; border-radius: 10px; margin-bottom: 2px;
-      background: var(--accent, #7ec8a6); color: var(--accent-ink, #24313a);
+      color: var(--accent, #ffb34f);
       display: grid; place-items: center; font-size: 26px;
     }
     #splash-mark { font-size: 25px; font-weight: 700; letter-spacing: .04em; color: var(--text-bright, #fff); }
@@ -32,7 +32,7 @@
     }
     #splash-bar i {
       display: block; width: 40%; height: 100%; border-radius: 2px;
-      background: var(--accent, #7ec8a6);
+      background: var(--accent, #ffb34f);
       animation: splash-slide 1.1s ease-in-out infinite;
     }
     @keyframes splash-slide { from { transform: translateX(-110%); } to { transform: translateX(390%); } }
@@ -40,7 +40,11 @@
     @media (prefers-reduced-motion: reduce) { #splash-bar i { animation: none; width: 100%; } }
   </style>
   <div id="splash" aria-hidden="true">
-    <div id="splash-logo">♫</div>
+    <svg id="splash-logo" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M1 2h4v3H1zM6 2h4v3H6zM11 2h4v3h-4zM6 6.5h4v3H6zM1 11h4v3H1zM11 11h4v3h-4z"/>
+      <path fill="var(--green, #6cdaaa)" d="M1 6.5h4v3H1zM6 11h4v3H6z"/>
+      <path fill="var(--red, #fc676b)" d="M11 6.5h4v3h-4z"/>
+    </svg>
     <div id="splash-mark">OpenStudio</div>
     <div id="splash-bar"><i></i></div>
     <div id="splash-status">Starting up…</div>

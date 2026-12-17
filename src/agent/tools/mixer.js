@@ -97,22 +97,17 @@ export const tools = [
   {
     name: 'move_effect',
     title: 'Move effect',
-    description: 'Swap an effect with its neighbour in the chain (earlier = processed first). Automation aimed at the effect follows it.',
+    description: 'Swap an effect with its neighbour in the chain (earlier = processed first). Automation and MIDI links follow the effect.',
     inputSchema: obj({ track: TRACK, slot: int('Effect slot 0-9', { minimum: 0, maximum: SLOTS - 1 }), direction: choice(['up', 'down'], 'up = towards slot 0') }, ['track', 'slot', 'direction']),
     annotations: { ...WRITE, title: 'Move effect' },
     run(a, app) {
       const { store, engine } = app;
-      const m = mixerTrackOf(store, a.track);
+      mixerTrackOf(store, a.track);
       const k = a.slot;
       const j = k + (a.direction === 'up' ? -1 : 1);
       if (j < 0 || j >= SLOTS) fail(`Slot ${k} cannot move ${a.direction}`);
       edit(store, () => {
-        [m.fx[k], m.fx[j]] = [m.fx[j], m.fx[k]];
-        for (const au of store.project.automations) {
-          const t = au.target;
-          if (t.kind !== 'fx' || t.track !== a.track) continue;
-          if (t.slot === k) t.slot = j; else if (t.slot === j) t.slot = k;
-        }
+        store.swapEffectSlots(a.track, k, j);
         engine.resetFx(a.track);
         store.emit('mixer');
         store.emit('mixerSelection');

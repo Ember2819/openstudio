@@ -118,13 +118,18 @@ export function createKnob(opts) {
   render();
 
   const text = () => `${label ? `${label}: ` : ''}${fmt(value)}`;
-  const set = (v, emit) => {
+  const set = (v, coalesce = true) => {
     v = clamp(step ? Math.round(v / step) * step : v, min, max);
     if (v === value) return;
+    if (!drag) start(coalesce);
+    else if (!drag.changed) {
+      start(false);
+      drag.changed = true;
+    }
     value = v;
     render();
     hint.set(text());
-    if (emit) opts.onChange?.(value);
+    opts.onChange?.(value);
   };
 
   // one undo step per gesture: scrolling or double-clicking right after a drag doesn't add more
@@ -142,27 +147,26 @@ export function createKnob(opts) {
     e.stopPropagation();
     el.setPointerCapture(e.pointerId);
     drag = { y: e.clientY, t: toNorm(value) };
-    start(false);
     showBubble(e.clientX, e.clientY, text());
   });
   el.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const sens = e.shiftKey ? 700 : 170;
     const t = clamp(drag.t + (drag.y - e.clientY) / sens, 0, 1);
-    set(fromNorm(t), true);
+    set(fromNorm(t));
     showBubble(e.clientX, e.clientY, text());
   });
   const end = () => { drag = null; hideBubble(); };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
-  el.addEventListener('dblclick', () => { start(true); set(def, true); });
+  el.addEventListener('lostpointercapture', end);
+  el.addEventListener('dblclick', () => set(def));
   el.addEventListener('wheel', (e) => {
     e.preventDefault();
-    start(true);
     const t = clamp(toNorm(value) - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.03), 0, 1);
-    set(fromNorm(t), true);
+    set(fromNorm(t));
   }, { passive: false });
-  if (opts.target) el.addEventListener('contextmenu', (e) => showAutomationMenu(e, opts.target, [{ label: 'Reset to default', action: () => { start(false); set(def, true); } }]));
+  if (opts.target) el.addEventListener('contextmenu', (e) => showAutomationMenu(e, opts.target, [{ label: 'Reset to default', action: () => set(def, false) }]));
   el.setAttribute('aria-valuemin', '0');
   el.setAttribute('aria-valuemax', '100');
   // keyboard: arrows nudge (Shift: finer), Page Up / Down jump, Home / End to the ends, Delete resets
@@ -173,20 +177,19 @@ export function createKnob(opts) {
     if (to === undefined && e.key !== 'Delete' && e.key !== 'Backspace') return;
     e.preventDefault();
     e.stopPropagation();
-    start(true);
-    if (to === undefined) set(def, true);
+    if (to === undefined) set(def);
     else {
       // a step knob must move at least one step
       let v = fromNorm(clamp(to, 0, 1));
       if (step && v === value) v = clamp(value + Math.sign(to - t) * step, min, max);
-      set(v, true);
+      set(v);
     }
     hint.clear();
   });
   el.addEventListener('pointerenter', () => hint.set(text()));
   el.addEventListener('pointerleave', () => { if (!drag) hint.clear(); });
 
-  el.setValue = (v) => { value = clamp(v, min, max); render(); };
+  el.setValue = (v) => { const next = clamp(v, min, max); if (next !== value) { value = next; render(); } };
   Object.defineProperty(el, 'value', { get: () => value });
   return el;
 }

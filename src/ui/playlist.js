@@ -1,8 +1,9 @@
 import { h, clamp, shade, rgba, COLORS } from '../util.js';
 import { icon } from './icons.js';
+import { mixerRouteItems } from './routemenu.js';
 import { showMenu } from './menu.js';
 import { promptDialog, formDialog } from './dialog.js';
-import { markers, addMarker, removeMarker, splitByChannel } from '../playlistops.js';
+import { markers, addMarker, removeMarker, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups, remapGroups } from '../playlistops.js';
 import { guessLoopBpm } from '../audio/stretch.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor } from './snap.js';
@@ -17,7 +18,7 @@ const TRACK_H = 58;
 const HEAD_W = 118;
 const PICKER_W = 132;
 const RULER_H = 26;
-const CLIP_HEAD = 15;
+const CLIP_HEAD = 17;
 const TRACK_COLORS = ['#7d3672', '#6a7b8b', '#638a6d', '#547b78', '#7c5769', '#8e7068', '#6c4f85', '#628986', '#8b7464'];
 
 const TOOLS = [
@@ -44,7 +45,7 @@ export function createPlaylist(app) {
     visible: true,
   });
 
-  const S = { tool: 'draw', pxBar: 130, selection: new Set(), clipboard: [], band: null };
+  const S = { tool: 'draw', pxBar: 112, selection: new Set(), clipboard: [], band: null };
   const pxStep = () => S.pxBar / ZOOM_STEPS; // zoom is kept per 16 steps whatever the time signature
 
   // ---------------------------------------------------------------- layout
@@ -84,8 +85,8 @@ export function createPlaylist(app) {
   const main = h('div', { class: 'pl-main' }, picker, h('div', { class: 'pl-corner' }), cRuler, heads, gridWrap, overlay);
   const root = h('div', { class: 'pr-root', tabIndex: 0 }, toolbar, main);
   win.body.append(root);
-  main.style.gridTemplateColumns = `${PICKER_W}px ${HEAD_W}px 1fr`;
-  main.style.gridTemplateRows = `${RULER_H}px 1fr`;
+  main.style.gridTemplateColumns = `${PICKER_W}px ${HEAD_W}px minmax(0, 1fr)`;
+  main.style.gridTemplateRows = `${RULER_H}px minmax(0, 1fr)`;
 
   const g = { grid: cGrid.getContext('2d'), ruler: cRuler.getContext('2d') };
   const sizes = { gw: 0, gh: 0 };
@@ -124,30 +125,34 @@ export function createPlaylist(app) {
   }
 
   // ------------------------------------------------------------ track heads
-  const trackColor = (i) => tracks()[i].color || TRACK_COLORS[i % TRACK_COLORS.length];
+  const trackColor = (i) => tracks()[i].color || 'transparent';
 
   function buildHeads() {
     headsInner.replaceChildren();
     tracks().forEach((t, i) => {
       const led = h('button', { class: `led pl-head-led${t.mute ? '' : ' on'}`, 'data-hint': 'Track enabled — click to mute' });
-      led.addEventListener('click', (e) => { e.stopPropagation(); store.checkpoint(); t.mute = !t.mute; led.classList.toggle('on', !t.mute); invalidate(); });
+      led.addEventListener('click', (e) => { e.stopPropagation(); store.checkpoint(); t.mute = !t.mute; led.classList.toggle('on', !t.mute); store.emit('playlist'); });
       const el = h('div', { class: 'pl-head', style: { height: `${TRACK_H}px` }, dataset: { track: i } },
         h('span', { class: 'pl-head-name' }, t.name), led);
       el.style.setProperty('--tc', trackColor(i));
       const rename = async () => {
         const v = await promptDialog('Rename track', t.name);
-        if (v && v.trim()) { store.checkpoint(); t.name = v.trim(); buildHeads(); }
+        if (v && v.trim()) { store.checkpoint(); t.name = v.trim(); buildHeads(); store.emit('playlist'); }
       };
       el.addEventListener('dblclick', rename);
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        const routes = [{ label: 'Master', checked: !t.mixer, action: () => { store.checkpoint(); t.mixer = 0; } }];
-        for (let m = 1; m <= 32; m++) routes.push({ label: store.project.mixer[m].name, checked: t.mixer === m, action: () => { store.checkpoint(); t.mixer = m; } });
+        const routes = mixerRouteItems(store.project.mixer.map((m) => m.name), t.mixer || 0, (dest) => {
+          if ((t.mixer || 0) === dest) return;
+          store.checkpoint();
+          t.mixer = dest;
+          store.emit('playlist');
+        });
         showMenu([
           { label: 'Rename…', action: rename },
-          { label: 'Color', submenu: COLORS.concat(TRACK_COLORS).map((c) => ({ label: ' ', swatch: c, action: () => { store.checkpoint(); t.color = c; buildHeads(); invalidate(); } })) },
+          { label: 'Color', submenu: COLORS.concat(TRACK_COLORS).map((c) => ({ label: ' ', swatch: c, action: () => { store.checkpoint(); t.color = c; buildHeads(); store.emit('playlist'); } })) },
           { label: 'Audio output', submenu: routes },
-          { label: t.mute ? 'Unmute' : 'Mute', action: () => { store.checkpoint(); t.mute = !t.mute; buildHeads(); invalidate(); } },
+          { label: t.mute ? 'Unmute' : 'Mute', action: () => { store.checkpoint(); t.mute = !t.mute; buildHeads(); store.emit('playlist'); } },
           { separator: true },
           { label: 'Clear track', action: () => { store.checkpoint(); store.project.playlist.clips = clips().filter((c) => c.track !== i); store.emit('playlist'); } },
         ], e.clientX, e.clientY);
@@ -157,11 +162,14 @@ export function createPlaylist(app) {
   }
 
   // ---------------------------------------------------------------- picker
+  const pickerItems = new Map();
+  let picked;
   function buildPicker() {
+    pickerItems.clear();
+    picked = null;
     picker.replaceChildren(h('div', { class: 'pl-picker-title' }, 'Patterns'));
-    const sel = store.project.selected.pattern;
     for (const p of store.project.patterns) {
-      const item = h('div', { class: `pl-pat${p.id === sel ? ' selected' : ''}`, draggable: true, style: { '--pc': p.color }, 'data-hint': 'Click to select · drag onto the playlist · right-click for options' },
+      const item = h('div', { class: 'pl-pat', draggable: true, style: { '--pc': p.color }, 'data-hint': 'Click to select · drag onto the playlist · right-click for options' },
         h('span', { class: 'pl-pat-chip' }), h('span', { class: 'pl-pat-name' }, p.name));
       item.addEventListener('click', () => store.selectPattern(p.id));
       item.addEventListener('dblclick', () => app.actions.renamePattern(p.id));
@@ -175,10 +183,19 @@ export function createPlaylist(app) {
           { label: 'Delete', disabled: store.project.patterns.length < 2, action: () => store.removePattern(p.id) },
         ], e.clientX, e.clientY);
       });
+      pickerItems.set(p.id, item);
       picker.append(item);
     }
     picker.append(h('button', { class: 'pl-pat-add', 'data-hint': 'New pattern', onClick: () => store.addPattern() }, icon('plus')));
+    refreshPicker();
+  }
+
+  function refreshPicker() {
+    if (picked === store.project.selected.pattern) return;
+    pickerItems.get(picked)?.classList.remove('selected');
     const cur = store.currentPattern;
+    picked = cur.id;
+    pickerItems.get(picked)?.classList.add('selected');
     selPatLabel.textContent = cur.name;
     selPat.style.setProperty('--pc', cur.color);
   }
@@ -302,7 +319,7 @@ export function createPlaylist(app) {
     ctx.save();
     roundRect(ctx, x, y, Math.max(2, w), hh, 3);
     ctx.clip();
-    ctx.fillStyle = look.muted ? T.clipMuted : shade(color, -0.1);
+    ctx.fillStyle = look.muted ? T.clipMuted : shade(color, 0.14);
     ctx.fillRect(x, y, Math.max(2, w), CLIP_HEAD);
     ctx.restore();
 
@@ -336,7 +353,7 @@ export function createPlaylist(app) {
     if (w > 28) {
       ctx.save();
       ctx.beginPath(); ctx.rect(x + 2, y, w - 4, CLIP_HEAD); ctx.clip();
-      ctx.font = '10px "Noto Sans", sans-serif';
+      ctx.font = '500 11px "Noto Sans", sans-serif';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = look.muted ? T.text : '#10181c';
       ctx.fillText(look.name, Math.max(x, 0) + 6, y + CLIP_HEAD / 2 + 0.5);
@@ -348,29 +365,39 @@ export function createPlaylist(app) {
     roundRect(ctx, x + 0.5, y + 0.5, Math.max(2, w) - 1, hh - 1, 3);
     ctx.stroke();
     ctx.lineWidth = 1;
+    if (c.group != null) {
+      // a tick on the title bar marks clips that belong to a group
+      ctx.fillStyle = look.muted ? T.textDim : rgba(T.textBright || T.text, 0.8);
+      ctx.fillRect(x + 2, y + 3, 2, CLIP_HEAD - 6);
+    }
   }
 
   function drawMiniNotes(ctx, c, pat, x, bodyY, w, bodyH, px, patInfo, gw, ink) {
     let info = patInfo.get(pat.id);
     if (!info) {
       let min = 127, max = 0, count = 0;
-      for (const list of Object.values(pat.notes)) for (const n of list) { min = Math.min(min, n.p); max = Math.max(max, n.p); count++; }
-      info = { min, max, count, len: store.patternSteps(pat) };
+      const rows = Object.values(pat.notes).filter((list) => list.length);
+      for (const list of rows) for (const n of list) { min = Math.min(min, n.p); max = Math.max(max, n.p); count++; }
+      info = { min, max, rows, count, len: store.patternSteps(pat) };
       patInfo.set(pat.id, info);
     }
     if (!info.count) return;
-    const range = Math.max(12, info.max - info.min + 1);
+    // Drum channels often share a single pitch. Give them separate rows in the clip preview.
+    const drums = info.max === info.min;
+    const range = drums ? info.rows.length : Math.max(12, info.max - info.min + 1);
     const nh = clamp(bodyH / range, 1.5, 4);
-    const loops = Math.ceil((c.len + c.offset) / info.len) + 1;
-    for (let k = 0; k < loops; k++) {
-      for (const list of Object.values(pat.notes)) {
+    const first = Math.max(0, Math.floor((c.offset + Math.max(0, -x / px)) / info.len));
+    const end = Math.ceil((c.offset + Math.min(c.len, (gw - x) / px)) / info.len);
+    for (let k = first; k < end; k++) {
+      for (const [row, list] of info.rows.entries()) {
         for (const n of list) {
           const t = n.s - c.offset + k * info.len;
           if (t + n.l < 0 || t >= c.len) continue;
           const nx = x + Math.max(0, t) * px;
-          if (nx > gw || nx < -50) continue;
+          if (nx > gw || x + (t + n.l) * px < 0) continue;
           const nw = Math.max(1.5, (Math.min(t + n.l, c.len) - Math.max(0, t)) * px - 0.5);
-          const ny = bodyY + 3 + (bodyH - 6 - nh) * (1 - (n.p - info.min) / Math.max(1, range - 1));
+          const line = drums ? (row + 0.5) / range : 0.5 - (n.p - (info.min + info.max) / 2) / (range - 1);
+          const ny = bodyY + 3 + (bodyH - 6 - nh) * line;
           ctx.fillRect(nx, ny, nw, nh);
         }
       }
@@ -538,6 +565,14 @@ export function createPlaylist(app) {
     return null;
   };
 
+  /** Select a clip — a grouped clip brings its whole group along, like FL Studio (Shift adds a clip alone). */
+  function selectClip(c) {
+    S.selection.clear();
+    S.selection.add(c.id);
+    if (c.group != null) for (const m of groupOf(store, c)) S.selection.add(m.id);
+    invalidate();
+  }
+
   let dirtyNotify = false;
   function emitPlaylist() {
     if (dirtyNotify) return;
@@ -560,9 +595,23 @@ export function createPlaylist(app) {
   }
 
   let drag = null;
+  function beginDragEdit() {
+    if (!drag.changed) store.checkpoint();
+    drag.changed = true;
+    emitPlaylist();
+  }
+
+  function muteAt(hit) {
+    if (!hit || drag.done.has(hit.id)) return;
+    beginDragEdit();
+    hit.mute = !hit.mute;
+    drag.done.add(hit.id);
+    invalidate();
+  }
+
   scroller.addEventListener('contextmenu', (e) => e.preventDefault());
   scroller.addEventListener('pointerdown', (e) => {
-    if (onScrollbar(e)) return;
+    if (drag || (e.button !== 0 && e.button !== 2) || onScrollbar(e)) return;
     root.focus({ preventScroll: true });
     const w = world(e);
     const step = w.x / pxStep();
@@ -580,15 +629,13 @@ export function createPlaylist(app) {
     scroller.setPointerCapture(e.pointerId);
 
     if (tool === 'delete') {
-      store.checkpoint();
       drag = { type: 'erase' };
       eraseAt(step, track);
       return;
     }
     if (tool === 'mute') {
-      store.checkpoint();
       drag = { type: 'mute', done: new Set() };
-      if (hit) { hit.mute = !hit.mute; drag.done.add(hit.id); emitPlaylist(); invalidate(); }
+      muteAt(hit);
       return;
     }
     if (tool === 'slice') {
@@ -599,6 +646,7 @@ export function createPlaylist(app) {
       const type = typeOf(hit);
       const into = at - hit.start;
       const offset = type === 'pattern' ? mod(hit.offset + into, patLen(hit.pat)) : (hit.offset || 0) + into;
+      // the second half is a `{ ...hit }` clone: it keeps the clip's group, so a sliced grouped clip still moves as one
       const second = { ...hit, id: store.uid(), start: at, len: hit.start + hit.len - at, offset };
       hit.len = into;
       clips().push(second);
@@ -607,9 +655,10 @@ export function createPlaylist(app) {
     }
 
     if (hit) {
-      if (!S.selection.has(hit.id)) { if (!e.shiftKey) S.selection.clear(); S.selection.add(hit.id); }
-      else if (e.shiftKey) { S.selection.delete(hit.id); invalidate(); return; }
-      store.checkpoint();
+      if (!S.selection.has(hit.id)) {
+        if (!e.shiftKey) selectClip(hit);
+        else S.selection.add(hit.id);
+      } else if (e.shiftKey) { S.selection.delete(hit.id); invalidate(); return; }
       const sel = clips().filter((c) => S.selection.has(c.id));
       const edge = tool === 'draw' || tool === 'select' ? edgeOf(hit, step) : null;
       if (edge) {
@@ -623,7 +672,7 @@ export function createPlaylist(app) {
 
     if (tool === 'select') {
       if (!e.shiftKey) S.selection.clear();
-      drag = { type: 'band', base: new Set(S.selection) };
+      drag = { type: 'band', single: e.shiftKey, base: new Set(S.selection) };
       S.band = { x0: w.x, y0: w.y, x1: w.x, y1: w.y };
       invalidate();
       return;
@@ -637,7 +686,7 @@ export function createPlaylist(app) {
     const start = Math.max(0, snapFloor(step, sz || 1));
     const c = placeClip(patId, track, start, len);
     S.selection.add(c.id);
-    drag = { type: 'paint', track, patId, len, next: start + len };
+    drag = { type: 'paint', changed: true, track, patId, len, next: start + len };
     updateSpacer();
     emitPlaylist(); invalidate();
   });
@@ -657,18 +706,28 @@ export function createPlaylist(app) {
       let ds = snapRound(step - drag.anchor, sz);
       ds = Math.max(ds, -Math.min(...drag.orig.map((o) => o.start)));
       const dt = clamp(trackAt(w.y) - drag.anchorTrack, -Math.min(...drag.orig.map((o) => o.track)), PLAYLIST_TRACKS - 1 - Math.max(...drag.orig.map((o) => o.track)));
+      if (ds === (drag.ds ?? 0) && dt === (drag.dt ?? 0)) return;
+      beginDragEdit();
+      drag.ds = ds; drag.dt = dt;
       for (const o of drag.orig) { o.c.start = o.start + ds; o.c.track = o.track + dt; }
       updateSpacer();
     } else if (drag.type === 'resize-right') {
       const ds = step - drag.anchor;
-      for (const o of drag.orig) o.c.len = Math.max(sz || 0.25, snapRound(o.len + ds, sz || 0.25));
+      for (const o of drag.orig) {
+        const len = Math.max(sz || 0.25, snapRound(o.len + ds, sz || 0.25));
+        if (o.c.len === len) continue;
+        beginDragEdit();
+        o.c.len = len;
+      }
       updateSpacer();
     } else if (drag.type === 'resize-left') {
       const ds = step - drag.anchor;
       for (const o of drag.orig) {
         const type = typeOf(o.c);
-        const lowest = type === 'pattern' ? 0 : o.start - (o.offset || 0);
+        const lowest = type === 'pattern' ? 0 : Math.max(0, o.start - (o.offset || 0));
         const newStart = clamp(snapRound(o.start + ds, sz || 0.25), lowest, o.start + o.len - (sz || 0.25));
+        if (o.c.start === newStart) continue;
+        beginDragEdit();
         const d = newStart - o.start;
         o.c.start = newStart;
         o.c.len = o.len - d;
@@ -677,7 +736,7 @@ export function createPlaylist(app) {
       }
     } else if (drag.type === 'paint') {
       while (step >= drag.next && drag.next < totalSteps()) {
-        if (!clipAt(drag.next + 0.01, drag.track)) { const c = placeClip(drag.patId, drag.track, drag.next, drag.len); S.selection.add(c.id); }
+        if (!clipAt(drag.next + 0.01, drag.track)) { beginDragEdit(); const c = placeClip(drag.patId, drag.track, drag.next, drag.len); S.selection.add(c.id); }
         drag.next += drag.len;
       }
       updateSpacer();
@@ -686,14 +745,18 @@ export function createPlaylist(app) {
       const x0 = Math.min(S.band.x0, S.band.x1) / pxStep(), x1 = Math.max(S.band.x0, S.band.x1) / pxStep();
       const t0 = trackAt(Math.min(S.band.y0, S.band.y1)), t1 = trackAt(Math.max(S.band.y0, S.band.y1));
       S.selection = new Set(drag.base);
-      for (const c of clips()) if (c.start < x1 && c.start + c.len > x0 && c.track >= t0 && c.track <= t1) S.selection.add(c.id);
+      const groups = new Set();
+      for (const c of clips()) {
+        if (c.start >= x1 || c.start + c.len <= x0 || c.track < t0 || c.track > t1) continue;
+        S.selection.add(c.id);
+        if (!drag.single && c.group != null) groups.add(c.group);
+      }
+      if (groups.size) for (const c of clips()) if (groups.has(c.group)) S.selection.add(c.id);
     } else if (drag.type === 'erase') {
       eraseAt(step, trackAt(w.y));
     } else if (drag.type === 'mute') {
-      const hit = clipAt(step, trackAt(w.y));
-      if (hit && !drag.done.has(hit.id)) { hit.mute = !hit.mute; drag.done.add(hit.id); }
+      muteAt(clipAt(step, trackAt(w.y)));
     }
-    emitPlaylist();
     invalidate();
   });
 
@@ -701,12 +764,11 @@ export function createPlaylist(app) {
     if (!drag) return;
     drag = null;
     S.band = null;
-    store.dirty = true;
-    emitPlaylist();
     invalidate();
   };
   scroller.addEventListener('pointerup', endDrag);
   scroller.addEventListener('pointercancel', endDrag);
+  scroller.addEventListener('lostpointercapture', endDrag);
 
   scroller.addEventListener('dblclick', (e) => {
     if (onScrollbar(e)) return;
@@ -721,7 +783,8 @@ export function createPlaylist(app) {
   function showClipMenu(c, x, y) {
     const type = typeOf(c);
     const pat = type === 'pattern' ? store.pattern(c.pat) : null;
-    if (!S.selection.has(c.id)) { S.selection.clear(); S.selection.add(c.id); invalidate(); }
+    if (!S.selection.has(c.id)) selectClip(c);
+    const sel = () => clips().filter((k) => S.selection.has(k.id));
     const items = [];
     if (pat) {
       items.push(
@@ -777,10 +840,23 @@ export function createPlaylist(app) {
       );
     }
     items.push(
+      { label: 'Group selected', shortcut: 'Ctrl+G', disabled: sel().length < 2, action: () => {
+        store.checkpoint();
+        groupClips(store, sel());
+        store.emit('playlist');
+        invalidate();
+      } },
+      { label: 'Ungroup selected', shortcut: 'Ctrl+Shift+G', disabled: !sel().some((k) => k.group != null), action: () => {
+        store.checkpoint();
+        ungroupClips(store, sel());
+        store.emit('playlist');
+        invalidate();
+      } },
+      { label: 'Select all in group', disabled: c.group == null, action: () => { S.selection = new Set(groupOf(store, c).map((m) => m.id)); invalidate(); } },
       { label: 'Duplicate', shortcut: 'Ctrl+B', action: () => duplicateSelection() },
       ...(type !== 'auto' ? [{ label: S.selection.size > 1 ? 'Render selection to an audio clip' : 'Render to an audio clip', action: () => app.actions.renderClipsToAudio([...S.selection]) }] : []),
       { label: c.mute ? 'Unmute' : 'Mute', action: () => { store.checkpoint(); c.mute = !c.mute; store.emit('playlist'); } },
-      { label: 'Delete', shortcut: 'Del', action: () => { store.checkpoint(); store.project.playlist.clips = clips().filter((x) => x !== c); S.selection.delete(c.id); store.emit('playlist'); } },
+      { label: 'Delete', shortcut: 'Del', action: () => { store.checkpoint(); store.project.playlist.clips = clips().filter((k) => !S.selection.has(k.id)); S.selection.clear(); store.emit('playlist'); } },
     );
     showMenu(items, x, y);
   }
@@ -827,16 +903,19 @@ export function createPlaylist(app) {
     const q = snap() || 1;
     const span = Math.max(q, Math.ceil((end - start) / q - 1e-6) * q);
     S.selection.clear();
-    for (const c of sel) S.selection.add(store.addClip({ ...c, id: undefined, start: c.start + span }).id);
+    const made = [];
+    for (const c of sel) made.push(store.addClip({ ...c, id: undefined, start: c.start + span }));
+    remapGroups(made, store); // the copies stay grouped together, but no longer move with the originals
+    for (const c of made) S.selection.add(c.id);
     store.emit('playlist');
   }
 
   function eraseAt(step, track) {
     const hit = clipAt(step, track);
     if (!hit) return;
+    beginDragEdit();
     store.project.playlist.clips = clips().filter((c) => c !== hit);
     S.selection.delete(hit.id);
-    emitPlaylist();
     invalidate();
   }
 
@@ -959,7 +1038,7 @@ export function createPlaylist(app) {
       handled();
       const minS = Math.min(...sel.map((c) => c.start));
       const minT = Math.min(...sel.map((c) => c.track));
-      S.clipboard = sel.map((c) => ({ ...c, start: c.start - minS, track: c.track - minT }));
+      S.clipboard = sel.map((c) => ({ ...c, start: c.start - minS, track: c.track - minT })); // group ids ride along; pasting remaps them
       if (e.key.toLowerCase() === 'x') { store.checkpoint(); removeSelection(); }
     } else if (ctrl && e.key.toLowerCase() === 'v') {
       if (!S.clipboard.length) return;
@@ -968,14 +1047,26 @@ export function createPlaylist(app) {
       const at = snapFloor(transport.playing || transport.mode === 'song' ? transport.position() : scroller.scrollLeft / pxStep(), BAR());
       const baseTrack = Math.floor(scroller.scrollTop / TRACK_H);
       S.selection.clear();
+      const made = [];
       for (const c of S.clipboard) {
         const n = store.addClip({ ...c, id: undefined, start: c.start + at, track: clamp(c.track + baseTrack, 0, PLAYLIST_TRACKS - 1) });
+        made.push(n);
         S.selection.add(n.id);
       }
+      remapGroups(made, store); // pasted clips keep their grouping among themselves, apart from the copied ones
       store.emit('playlist');
     } else if (ctrl && e.key.toLowerCase() === 'b') {
       handled();
       duplicateSelection();
+    } else if (ctrl && e.key.toLowerCase() === 'g') {
+      handled();
+      if (e.shiftKey ? sel.some((c) => c.group != null) : sel.length >= 2) {
+        store.checkpoint();
+        if (e.shiftKey) ungroupClips(store, sel);
+        else groupClips(store, sel);
+        store.emit('playlist');
+        invalidate();
+      }
     } else if (ctrl && e.key.toLowerCase() === 'd') {
       handled();
       S.selection.clear(); invalidate();
@@ -983,13 +1074,13 @@ export function createPlaylist(app) {
   });
 
   // ---------------------------------------------------------------- wiring
-  store.on('project', () => { S.selection.clear(); buildHeads(); buildPicker(); updateSpacer(); invalidate(); });
-  store.on('playlist', () => { updateSpacer(); invalidate(); });
+  store.on('project', () => { pruneGroups(store); S.selection.clear(); buildHeads(); buildPicker(); updateSpacer(); invalidate(); });
+  store.on('playlist', () => { pruneGroups(store); updateSpacer(); invalidate(); });
   store.on('notes', invalidate);
   store.on('loop', invalidate);
   store.on('sampleReady', invalidate);
   store.on('patterns', () => { buildPicker(); invalidate(); });
-  store.on('selection', buildPicker);
+  store.on('selection', refreshPicker);
   transport.on('change', invalidate);
   app.on('snap', invalidate);
   win.on('show', () => { layout(); invalidate(); });

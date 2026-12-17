@@ -1,6 +1,7 @@
 import { bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { channelOf, fail, patternOf } from '../helpers.js';
 import { analyze, BANDS } from '../analysis.js';
+import { TempoMap } from '../../tempo.js';
 import { renderSteps, renderStems } from '../../audio/render.js';
 import { encodeWav } from '../../audio/wav.js';
 import { encodeFlac } from '../../audio/flac.js';
@@ -50,7 +51,7 @@ export const tools = [
     }, ['dir']),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Export stems' },
     async run(a, app) {
-      const { store } = app;
+      const store = app.store.renderCopy();
       const proj = store.project;
       const steps = proj.mode === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
       if (steps <= 0) fail('Nothing to export — the playlist has no clips (or switch to pattern mode)');
@@ -82,44 +83,32 @@ export const tools = [
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Render and analyse audio' },
     async run(a, app) {
-      const { store, transport } = app;
+      const scope = (a.scope ?? 'auto') === 'auto' ? app.store.project.mode : a.scope;
+      const pat = scope === 'pattern' ? patternOf(app.store, a.pattern) : null;
+      const only = a.channel === undefined ? null : channelOf(app.store, a.channel);
+      const store = app.store.renderCopy({ mode: scope, pattern: pat?.id, solo: only?.id });
       const proj = store.project;
-      const scope = (a.scope ?? 'auto') === 'auto' ? proj.mode : a.scope;
-      const pat = scope === 'pattern' ? patternOf(store, a.pattern) : null;
-      const only = a.channel === undefined ? null : channelOf(store, a.channel);
-
-      // the offline engine reads the project, so mode / selection / solo are set for the render and put back after
-      const keep = { mode: proj.mode, pattern: proj.selected.pattern, solo: proj.channels.map((c) => c.solo) };
-      let steps;
-      try {
-        proj.mode = scope;
-        if (pat) proj.selected.pattern = pat.id;
-        steps = scope === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
-        if (steps <= 0) fail('Nothing to render — the playlist has no clips (add clips, or use scope "pattern")');
-        const seconds = transport.secondsAt(steps) + (a.tail ?? 2);
-        if (seconds > MAX_SECONDS) fail(`That would be ${Math.round(seconds)} s of audio; the limit is ${MAX_SECONDS} s`);
-        if (only) proj.channels.forEach((c) => { c.solo = c.id === only.id; });
-        const sampleRate = a.sampleRate ?? 44100;
-        const rendered = await renderSteps(store, steps, { tail: a.tail ?? 2, sampleRate });
-        const stepDur = 60 / proj.bpm / 4;
-        const at = (step) => (scope === 'song' ? transport.tempo.timeAt(step) : step * stepDur);
-        const result = {
-          scope, channel: only?.id ?? null, steps, bars: steps / store.barSteps, bpm: proj.bpm, sampleRate,
-          bandsHz: Object.fromEntries(BANDS.map(([name, lo, hi]) => [name, `${lo}-${hi}`])),
-          ...analyze(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate, {
-            windowSeconds: store.barSteps * stepDur,
-            from: at(a.fromStep ?? 0),
-            to: a.toStep === undefined ? undefined : at(a.toStep),
-          }),
-        };
-        if (a.path) result.path = await app.files.write(a.path, /\.flac$/i.test(a.path) ? await encodeFlac(rendered) : /\.mp3$/i.test(a.path) ? await encodeMp3(rendered, { bitrate: 320 }) : encodeWav(rendered));
-        if (a.stems) result.stems = await stemReport(app, a, steps, store.project.channels);
-        return result;
-      } finally {
-        proj.mode = keep.mode;
-        proj.selected.pattern = keep.pattern;
-        proj.channels.forEach((c, i) => { c.solo = keep.solo[i]; });
-      }
+      const tempo = new TempoMap(store);
+      const steps = scope === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
+      if (steps <= 0) fail('Nothing to render — the playlist has no clips (add clips, or use scope "pattern")');
+      const seconds = tempo.timeAt(steps) + (a.tail ?? 2);
+      if (seconds > MAX_SECONDS) fail(`That would be ${Math.round(seconds)} s of audio; the limit is ${MAX_SECONDS} s`);
+      const sampleRate = a.sampleRate ?? 44100;
+      const rendered = await renderSteps(store, steps, { tail: a.tail ?? 2, sampleRate });
+      const stepDur = 60 / proj.bpm / 4;
+      const at = (step) => (scope === 'song' ? tempo.timeAt(step) : step * stepDur);
+      const result = {
+        scope, channel: only?.id ?? null, steps, bars: steps / store.barSteps, bpm: proj.bpm, sampleRate,
+        bandsHz: Object.fromEntries(BANDS.map(([name, lo, hi]) => [name, `${lo}-${hi}`])),
+        ...analyze(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate, {
+          windowSeconds: store.barSteps * stepDur,
+          from: at(a.fromStep ?? 0),
+          to: a.toStep === undefined ? undefined : at(a.toStep),
+        }),
+      };
+      if (a.path) result.path = await app.files.write(a.path, /\.flac$/i.test(a.path) ? await encodeFlac(rendered) : /\.mp3$/i.test(a.path) ? await encodeMp3(rendered, { bitrate: 320 }) : encodeWav(rendered));
+      if (a.stems) result.stems = await stemReport({ store }, a, steps, proj.channels);
+      return result;
     },
   },
 ];

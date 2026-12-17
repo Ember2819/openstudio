@@ -78,7 +78,7 @@ export function createPreferences(app) {
       section('Accent palette', accents),
       section('Colours', h('div', { class: 'prefs-colors' }, rows)),
       h('div', { class: 'prefs-foot' },
-        h('button', { class: 'btn', 'data-hint': 'Slate theme, no wallpaper', onClick: () => appearance.reset() }, 'Reset appearance')));
+        h('button', { class: 'btn', 'data-hint': 'Studio theme, no wallpaper', onClick: () => appearance.reset() }, 'Reset appearance')));
   }
 
   /** Swatch that opens the system colour picker + editable hex value. Live while dragging. */

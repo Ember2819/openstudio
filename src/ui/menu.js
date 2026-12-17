@@ -19,7 +19,7 @@ export function closeMenus() {
 
 /** Escape closes; arrows move through the deepest open menu, Right / Left open and close submenus, Enter picks. */
 const escHandler = (e) => {
-  if (e.key === 'Escape') { closeMenus(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenus(); return; }
   const menu = openMenus.at(-1);
   if (!menu) return;
   const items = [...menu.querySelectorAll('.menu-item:not(.disabled)')];
@@ -27,7 +27,7 @@ const escHandler = (e) => {
   let i = items.findIndex((x) => x.classList.contains('kbd'));
   const focus = (k) => { items.forEach((x) => x.classList.remove('kbd')); items[k].classList.add('kbd'); items[k].scrollIntoView?.({ block: 'nearest' }); };
   const handled = () => { e.preventDefault(); e.stopPropagation(); };
-  if (e.key === 'ArrowDown') { handled(); focus((i + 1) % items.length); } else if (e.key === 'ArrowUp') { handled(); focus((i - 1 + items.length) % items.length); } else if (e.key === 'Home') { handled(); focus(0); } else if (e.key === 'End') { handled(); focus(items.length - 1); } else if (e.key === 'ArrowLeft' && openMenus.length > 1) {
+  if (e.key === 'ArrowDown') { handled(); focus((i + 1) % items.length); } else if (e.key === 'ArrowUp') { handled(); focus(i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length); } else if (e.key === 'Home') { handled(); focus(0); } else if (e.key === 'End') { handled(); focus(items.length - 1); } else if (e.key === 'ArrowLeft' && openMenus.length > 1) {
     handled();
     const parent = openMenus.at(-2);
     openMenus.pop().remove();
@@ -65,7 +65,7 @@ function build(items, depth) {
   const closeSub = () => {
     if (!submenuEl) return;
     const idx = openMenus.indexOf(submenuEl);
-    for (const m of openMenus.splice(idx)) m.remove();
+    if (idx >= 0) for (const m of openMenus.splice(idx)) m.remove();
     submenuEl = null;
     menu.querySelectorAll('.menu-item.open').forEach((n) => n.classList.remove('open'));
   };

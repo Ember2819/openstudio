@@ -99,6 +99,18 @@ export class Store extends Emitter {
 
   snapshot() { return JSON.stringify(this.project); }
 
+  // Offline renders can outlive an edit, undo or a project switch. Keep their own
+  // event listeners and project state, sharing only immutable audio and its decode cache.
+  renderCopy({ mode = this.project.mode, pattern = this.project.selected.pattern, solo } = {}) {
+    const copy = new Store();
+    copy.project = structuredClone(this.project);
+    copy.project.mode = mode;
+    copy.project.selected.pattern = pattern;
+    if (solo != null) for (const c of copy.project.channels) c.solo = c.id === solo;
+    copy.samples = new Map(this.samples);
+    return copy;
+  }
+
   checkpoint() {
     const snap = this.snapshot();
     // clicks that end up changing nothing (or double-clicks) would otherwise leave no-op undo steps
@@ -198,7 +210,10 @@ export class Store extends Emitter {
     const seen = (id) => { if (Number.isFinite(id)) maxId = Math.max(maxId, id); };
     p.channels.forEach((c) => seen(c.id));
     p.patterns.forEach((x) => seen(x.id));
-    p.playlist.clips.forEach((c) => seen(c.id));
+    p.playlist.clips.forEach((c) => {
+      seen(c.id);
+      if (/^g[0-9]{1,15}$/.test(c.group)) seen(Number(c.group.slice(1)));
+    });
     p.automations.forEach((a) => seen(a.id));
     p.markers.forEach((m) => seen(m.id));
     sampleIds.forEach(seen);
@@ -410,7 +425,8 @@ export class Store extends Emitter {
     if (note.my) n.my = note.my;
     if (note.sl) n.sl = true;
     this.notesOf(pat, chId).push(n);
-    this.normalizePattern(pat);
+    // Only this note can extend the pattern. Rescanning it on every insertion made paste and MIDI drops quadratic.
+    pat.bars = Math.max(pat.bars, 1, Math.ceil((n.s + n.l) / this.barSteps - 1e-6));
     return n;
   }
 
@@ -432,6 +448,18 @@ export class Store extends Emitter {
     const c = { type: 'pattern', offset: 0, mute: false, ...clip, id: this.uid() };
     this.project.playlist.clips.push(c);
     return c;
+  }
+
+  /** Swap two effects and keep their MIDI controls and automation attached. */
+  swapEffectSlots(i, k, j) {
+    const fx = this.project.mixer[i].fx;
+    [fx[k], fx[j]] = [fx[j], fx[k]];
+    // A MIDI link and an automation lane can reference the very same target object.
+    const targets = new Set([...this.project.automations, ...this.project.controllerLinks].map((binding) => binding.target));
+    for (const t of targets) {
+      if (t.kind !== 'fx' || t.track !== i) continue;
+      if (t.slot === k) t.slot = j; else if (t.slot === j) t.slot = k;
+    }
   }
 
   // ---------- mixer routing ----------

@@ -60,3 +60,58 @@ export function splitByChannel(store, clip) {
   }
   return made;
 }
+
+// ---------- clip groups ----------
+// Like FL Studio's grouped clips: an optional `group` field on playlist clips, and clips that share one select and
+// move together. The field is plain project data, so it rides along through save/load, undo/redo and every
+// `{ ...clip }` copy; copies that should stand on their own get fresh groups (remapGroups) instead.
+
+/** A fresh group id. Kept a string so it can never collide with the numeric clip/pattern ids. */
+export function newGroupId(store) {
+  return `g${store.uid()}`;
+}
+
+/** Every clip in `clip`'s group, or just `clip` when it is ungrouped (or its group mates are all gone). */
+export function groupOf(store, clip) {
+  if (clip.group == null) return [clip];
+  const members = store.project.playlist.clips.filter((c) => c.group === clip.group);
+  return members.includes(clip) ? members : [clip];
+}
+
+/** Put all of `list` into one new group ("Group selected"). Returns the group id, or null with fewer than two project clips. */
+export function groupClips(store, list) {
+  const selected = new Set(list);
+  const members = store.project.playlist.clips.filter((c) => selected.has(c));
+  if (members.length < 2) return null;
+  const id = newGroupId(store);
+  for (const c of members) c.group = id;
+  return id;
+}
+
+/** Take every clip in `list` out of its group ("Ungroup selected"). Returns how many were grouped. */
+export function ungroupClips(store, list) {
+  let n = 0;
+  for (const c of list) if (c.group != null) { delete c.group; n++; }
+  return n;
+}
+
+/** Drop group fields that no longer group anything: deletions can leave a group with a single clip. */
+export function pruneGroups(store) {
+  const counts = new Map();
+  for (const c of store.project.playlist.clips) if (c.group != null) counts.set(c.group, (counts.get(c.group) ?? 0) + 1);
+  for (const c of store.project.playlist.clips) if (c.group != null && counts.get(c.group) < 2) delete c.group;
+}
+
+/**
+ * Give pasted or duplicated clips their own groups: each group among `clips` becomes a fresh group with the same
+ * members, so a copied set stays grouped together but no longer moves with the originals. Mutates `clips` in place.
+ */
+export function remapGroups(clips, store) {
+  const fresh = new Map();
+  for (const c of clips) {
+    if (c.group == null) continue;
+    if (!fresh.has(c.group)) fresh.set(c.group, newGroupId(store));
+    c.group = fresh.get(c.group);
+  }
+  return clips;
+}
