@@ -21,3 +21,18 @@ export function clipColors(grid, source, muted) {
     selected: readableInk(bar, paper),
   };
 }
+
+
+// Choose a foreground against the actual grid, then ink against that
+// foreground. A channel colour is user supplied, including black or white.
+export function noteColors(grid, source, velocity, muted = false, selected = false) {
+  const bright = contrast(grid, '#ffffff') > contrast(grid, '#000000');
+  const paper = bright ? '#ffffff' : '#000000';
+  const ink = bright ? '#101820' : '#ffffff';
+  const base = muted ? mix(grid, paper, 0.34) : mix(grid, source, 0.67 + 0.33 * velocity);
+  const tint = selected ? 0.48 : muted ? 0 : 0.09 + 0.14 * velocity;
+  let body = mix(base, paper, tint);
+  const ratio = muted ? 2 : 3;
+  for (let i = 1; i <= 10 && contrast(grid, body) < ratio; i++) body = mix(base, paper, i / 10);
+  return { body, label: readableInk(body, ink), border: selected ? paper : mix(grid, body, 0.27) };
+}

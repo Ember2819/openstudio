@@ -1,4 +1,5 @@
-import { h, clamp, isBlackKey, noteName, shade, rgba, MAX_PITCH } from '../util.js';
+import { h, clamp, isBlackKey, noteName, rgba, MAX_PITCH } from '../util.js';
+import { noteColors, readableInk } from './clipcolors.js';
 import { centeredPitch, pianoView, zoomPiano } from './pianoview.js';
 import { showToast } from './toast.js';
 import { icon } from './icons.js';
@@ -286,13 +287,20 @@ export function createPianoRoll(app) {
     const summary = `${pat().name} · ${count} note${count === 1 ? '' : 's'}${S.selection.size ? ' selected' : ''}`;
     if (status.textContent !== summary) status.textContent = summary;
     const { lines } = timeGrid(scroller.scrollLeft, sizes.gw, S.px, BEAT(), BAR(), snap());
-    drawGrid(lines);
+    const colors = new Map();
+    const swatch = (n, selected) => {
+      const velocity = Math.round(n.v * 32);
+      const key = velocity + (n.m ? 64 : 0) + (selected ? 128 : 0);
+      if (!colors.has(key)) colors.set(key, noteColors(T.gridA, chan().color, velocity / 32, n.m, selected));
+      return colors.get(key);
+    };
+    drawGrid(lines, swatch);
     drawRuler(lines);
     drawKeys();
-    drawVelocity(lines);
+    drawVelocity(lines, swatch);
   }
 
-  function drawGrid(lines) {
+  function drawGrid(lines, swatch) {
     const ctx = g2.grid;
     const { gw, gh } = sizes;
     const sx = scroller.scrollLeft;
@@ -360,9 +368,9 @@ export function createPianoRoll(app) {
     }
 
     // notes
-    const kitLabels = kitNames();
+    const kitLabels = kitForGrid;
     if (cur) {
-      ctx.font = '10px "Noto Sans", sans-serif';
+      ctx.font = rh >= 16 ? '600 11px "Noto Sans", sans-serif' : '500 10px "Noto Sans", sans-serif';
       ctx.textBaseline = 'middle';
       for (const n of notes()) {
         const x = n.s * px - sx;
@@ -371,20 +379,23 @@ export function createPianoRoll(app) {
         const y = (PITCHES - 1 - n.p) * rh - sy;
         if (y < -rh || y > gh) continue;
         const sel = S.selection.has(n);
-        const base = n.m ? T.noteMuted : sel ? shade(cur.color, 0.5) : shade(cur.color, -(1 - n.v) * 0.5);
-        const grad = ctx.createLinearGradient(0, y, 0, y + rh);
-        grad.addColorStop(0, n.m ? T.noteMutedB : sel ? shade(cur.color, 0.7) : shade(cur.color, 0.18 - (1 - n.v) * 0.5));
-        grad.addColorStop(1, base);
-        ctx.fillStyle = grad;
-        roundRect(ctx, x, y + 1, w, rh - 2, 2);
+        const color = swatch(n, sel);
+        ctx.fillStyle = color.body;
+        if (w < 6 || rh < 8) {
+          ctx.fillRect(x, y + 1, w, rh - 1);
+          continue;
+        }
+        roundRect(ctx, x, y + 1, w, rh - 2, 2.5);
         ctx.fill();
-        ctx.strokeStyle = sel ? T.noteSelOutline : 'rgba(0,0,0,.55)';
+        ctx.strokeStyle = color.border;
         ctx.lineWidth = sel ? 1.5 : 1;
+        if (n.m) ctx.setLineDash([3, 2]);
         roundRect(ctx, x + 0.5, y + 1.5, w - 1, rh - 3, 2);
         ctx.stroke();
-        let textX = x + 4;
+        if (n.m) ctx.setLineDash([]);
+        ctx.fillStyle = color.label;
+        let textX = Math.max(0, x) + 4;
         if (n.sl && rh >= 9 && w >= 14) { // slide notes: a ramp glyph at the front
-          ctx.fillStyle = sel ? '#14202a' : 'rgba(255,255,255,.9)';
           const gh = Math.min(rh - 5, 9);
           ctx.beginPath();
           ctx.moveTo(x + 3, y + rh / 2 + gh / 2);
@@ -394,9 +405,11 @@ export function createPianoRoll(app) {
           ctx.fill();
           textX += gh + 3;
         }
-        if (w > 26 && rh >= 12) {
-          ctx.fillStyle = sel ? '#14202a' : 'rgba(255,255,255,.85)';
-          ctx.fillText(kitLabels?.get(n.p) ?? noteName(n.p), textX, y + rh / 2 + 0.5);
+        const room = x + w - textX - 3;
+        if (room > 11 && rh >= 13) {
+          const pitch = noteName(n.p), kit = kitLabels?.get(n.p);
+          const label = kit && ctx.measureText(kit).width <= room ? kit : pitch;
+          if (ctx.measureText(label).width <= room) ctx.fillText(label, textX, y + rh / 2 + 0.5);
         }
       }
     }
@@ -465,11 +478,8 @@ export function createPianoRoll(app) {
       ctx.fillRect(0, y, KEYS_W, rh);
       ctx.strokeStyle = T.keyLine;
       ctx.beginPath(); ctx.moveTo(0, Math.round(y + rh) - 0.5); ctx.lineTo(KEYS_W, Math.round(y + rh) - 0.5); ctx.stroke();
-      if (kit) {
-        const name = kit.get(pitch);
-        if (name) { ctx.fillStyle = T.keyText; ctx.fillText(name, 4, y + rh / 2 + 0.5); }
-      } else if (pitch % 12 === 0) {
-        ctx.fillStyle = T.keyText;
+      if (pitch % 12 === 0 || (down && rh >= 12)) {
+        ctx.fillStyle = down ? readableInk(T.keyDownB, T.keyText) : T.keyText;
         ctx.fillText(noteName(pitch), KEYS_W - 24, y + rh / 2 + 0.5);
       }
     }
@@ -482,6 +492,10 @@ export function createPianoRoll(app) {
       grad.addColorStop(0, down ? T.keyDownB : T.keyBlackA); grad.addColorStop(1, down ? T.keyDownA : T.keyBlackB);
       ctx.fillStyle = grad;
       ctx.fillRect(0, y + 1, KEYS_W * 0.62, rh - 1);
+      if (down && rh >= 12) {
+        ctx.fillStyle = readableInk(T.keyDownA, T.keyText);
+        ctx.fillText(noteName(pitch), 5, y + rh / 2 + 0.5);
+      }
     }
     ctx.strokeStyle = T.gridEdge;
     ctx.beginPath(); ctx.moveTo(KEYS_W - 0.5, 0); ctx.lineTo(KEYS_W - 0.5, gh); ctx.stroke();
@@ -497,13 +511,16 @@ export function createPianoRoll(app) {
       ctx.fillRect(0, y, KEYS_W, rh);
       ctx.fillStyle = 'rgba(0,0,0,.35)';
       ctx.fillRect(0, Math.round(y + rh) - 1, KEYS_W, 1);
-      if (name && rh >= 11) { ctx.fillStyle = T.keyText; ctx.fillText(name, 6, y + rh / 2 + 0.5); }
+      if (name && rh >= 11) {
+        ctx.fillStyle = readableInk(down ? T.keyDownB : T.kitKey, T.keyText);
+        ctx.fillText(name, 6, y + rh / 2 + 0.5, KEYS_W - 10);
+      }
     }
     ctx.strokeStyle = T.gridEdge;
     ctx.beginPath(); ctx.moveTo(KEYS_W - 0.5, 0); ctx.lineTo(KEYS_W - 0.5, sizes.gh); ctx.stroke();
   }
 
-  function drawVelocity(lines) {
+  function drawVelocity(lines, swatch) {
     const ctx = g2.vel;
     const { gw } = sizes;
     const sx = scroller.scrollLeft;
@@ -531,12 +548,13 @@ export function createPianoRoll(app) {
       if (x < -4 || x > gw + 4) continue;
       const top = yOf(lane.get(n));
       const sel = S.selection.has(n);
-      ctx.strokeStyle = sel ? T.noteSelOutline : shade(cur.color, 0.1);
+      const color = swatch(n, sel);
+      ctx.strokeStyle = color.body;
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x, base); ctx.lineTo(x, top); ctx.stroke();
-      ctx.fillStyle = sel ? T.noteSelOutline : shade(cur.color, 0.35);
+      ctx.fillStyle = color.body;
       ctx.beginPath(); ctx.arc(x, top, 4, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.strokeStyle = color.border; ctx.lineWidth = 1; ctx.stroke();
     }
     ctx.lineWidth = 1;
   }
