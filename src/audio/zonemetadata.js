@@ -1,3 +1,4 @@
+import { waveChunks } from './wave-reader.js';
 import { noteNumber } from '../util.js';
 
 const key = (v) => Number.isInteger(v) && v >= 0 && v <= 127;
@@ -7,17 +8,10 @@ const range = (lo, hi) => key(lo) && key(hi) && lo <= hi;
 // chunk. Jump directly between headers without copying or decoding the audio.
 function waveMapping(bytes) {
   const zone = {};
-  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength < 12) return zone;
-  const view = new DataView(bytes);
-  const word = (at) => view.getUint32(at, true);
-  if (word(0) !== 0x46464952 || word(8) !== 0x45564157) return zone; // RIFF, WAVE
-  const end = Math.min(bytes.byteLength, 8 + word(4));
-  for (let offset = 12; offset + 8 <= end;) {
-    const size = word(offset + 4), p = offset + 8;
-    if (p + size > end) break;
-    switch (word(offset)) {
+  for (const { type, size, start: p, view } of waveChunks(bytes)) {
+    switch (type) {
       case 0x6c706d73: // smpl
-        if (size >= 36 && key(word(p + 12))) zone.root = word(p + 12);
+        if (size >= 36 && key(view.getUint32(p + 12, true))) zone.root = view.getUint32(p + 12, true);
         break;
       case 0x74736e69: { // inst
         if (size < 7) break;
@@ -29,7 +23,6 @@ function waveMapping(bytes) {
         break;
       }
     }
-    offset = p + size + (size & 1);
   }
   return zone;
 }

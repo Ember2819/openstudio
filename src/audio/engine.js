@@ -1,4 +1,5 @@
 import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample, playWavetable, reversed, PARAM_META } from './instruments.js';
+import { decodeWave } from './wave-reader.js';
 import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
 import { clipBlocks, playBlocks } from './clipblocks.js';
@@ -656,8 +657,8 @@ export class Engine {
   }
 
   /** Decode before committing a sample import. decodeAudioData detaches its argument. */
-  decodeSample(data) {
-    return this.ctx.decodeAudioData(data.slice(0));
+  async decodeSample(data) {
+    return await decodeWave(this.ctx, data) ?? this.ctx.decodeAudioData(data.slice(0));
   }
 
   /** Decode a stored sample (once). Resolves to its AudioBuffer. */

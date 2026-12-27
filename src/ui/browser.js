@@ -108,7 +108,7 @@ export function createBrowser(app) {
       engine.ensure();
       let buf = lib.decoded.get(file);
       if (!buf) {
-        buf = await engine.ctx.decodeAudioData((await readFile(file)).slice(0));
+        buf = await engine.decodeSample(await readFile(file));
         lib.decoded.set(file, buf);
         if (lib.decoded.size > 24) lib.decoded.delete(lib.decoded.keys().next().value);
       }

@@ -21,5 +21,28 @@
   const restored = await window.openstudio.engine.ensureSample(channel.sampleId);
   check('reopening restores the sampler and playlist reference', store.selectedChannel.sampleId === channel.sampleId
     && store.project.playlist.clips[0]?.sampleId === channel.sampleId && Math.abs(restored.duration - buffer.duration) < 0.001);
+  const sources = [];
+  for (const rate of [8000, 22050, 44100, 48000, 96000]) {
+    const buf = new AudioBuffer({ numberOfChannels: 2, sampleRate: rate, length: 1001 });
+    buf.getChannelData(0)[123] = -0.875;
+    buf.getChannelData(1)[1000] = 0.375;
+    const file = new File([encodeWav(buf, { bits: 24 })], 'Impulse.wav', { type: 'audio/wav' });
+    const [id] = await actions.importSamples([file]);
+    sources.push([id, rate]);
+  }
+  const intact = (buffer, rate) => buffer?.length === 1001 && buffer.sampleRate === rate &&
+    buffer.getChannelData(0)[123] === -0.875 && buffer.getChannelData(1)[1000] === 0.375;
+  check('WAV import preserves original frame numbers at five rates',
+    sources.every(([id, rate]) => intact(store.samples.get(id).buffer, rate)));
+  store.load(store.serialize());
+  const { Engine } = await import('./src/audio/engine.js');
+  const copy = store.renderCopy();
+  const analysis = new Engine(copy, new OfflineAudioContext(2, 1024, 22050));
+  for (const [id, rate] of sources) {
+    const measured = await analysis.ensureSample(id);
+    const live = await window.openstudio.engine.ensureSample(id);
+    check('a low-rate analysis cannot change the reopened ' + rate + ' Hz sample', intact(measured, rate) && intact(live, rate));
+  }
+  analysis.dispose();
   return results.join('\n');
 })()

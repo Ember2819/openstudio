@@ -264,6 +264,8 @@ try {
     }));
 
   const imported = await must('import_sample', { path: cropped });
+  ok('import_sample retains the rendered source rate, channel count and frames',
+    imported.sampleRate === crop.sampleRate && imported.frames === quote.frames && imported.channels === 2);
   const take = { type: 'audio', sample: imported.id, track: 124, length: 3, stretch: { mode: 'resample', bpm: 120 } };
   const takeIds = [{ $ref: 'takes.added.0.id' }, { $ref: 'takes.added.1.id' }];
   const blend = [
