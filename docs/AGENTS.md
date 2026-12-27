@@ -121,7 +121,7 @@ referred to by id (channels and patterns also by unique name).
 | Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track` (incl. `toMaster`), `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
-| Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `update_automation`, `remove_automation` |
+| Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
 | Hear & see | `render_audio` (offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
 
 ### Instruments
@@ -139,6 +139,36 @@ Every channel is one of:
 | `drum` | 26 synthesized drum voices (808 / punchy / acoustic-style kicks and snares, claps, snaps, rimshots, hats, toms, congas, bongos, cowbell, wood block, triangle, cabasa, shakers, cymbals) |
 | `sampler` | Plays an audio file, slices or zones |
 | `pads` | Two banks of 16 drum pads, with layered samples or synthesized drums |
+
+### Edit an automation curve
+
+Read `get_automation` with an automation ID from `get_project`. Times are steps from the
+start of the source curve. Each clip reports its source `offset`. Pass `at` with a list
+of positions to sample the curve. Filter points with `from` and `to` or page through
+with `limit` and `offset`. Point indices are zero-based and stay absolute across pages.
+
+With `edit_automation`, insert without a value to keep both sides of a bend intact.
+Use `set` to change the value in the target's units or the shape leading to the next
+point. This `apply_edits` preview inserts a point at step 12 in curve 37, then starts
+a three-peak wave there.
+
+```json
+{"dryRun":true,"edits":[
+  {"tool":"edit_automation","as":"cut","arguments":{"id":37,"action":"insert","step":12}},
+  {"tool":"edit_automation","arguments":{"id":37,"action":"set","indices":[{"$ref":"cut.insertedIndex"}],"curve":"wave","cycles":3}}
+]}
+```
+
+To commit, pass the preview revision as `expectedRevision` on the batch. For a single
+edit use the revision from `get_automation` and optionally check `expectedPoints`.
+Re-read after inserting or removing points, as indices may shift. `move` takes
+`deltaSteps` and `deltaLevel` (a fraction of the full range). With `slide`, later points
+and the end move by the same time interval. `stretch` scales all point times to fit the
+new length. Changing length with `update_automation` trims or extends the curve.
+
+Use `tension` from −1 to 1 for `linear`, `smooth` and `sine`. Use `cycles` from 2 to 32 for
+`stairs`, `smoothStairs`, `pulse` and `wave`. A `hold` jumps at the next point. Editing
+the source changes every placement. Only whole, untrimmed clips follow a length change.
 
 ### Edit a whole song section
 

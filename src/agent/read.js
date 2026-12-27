@@ -29,6 +29,14 @@ export function readPage(store, args) {
       returned += result.length;
       return result;
     },
+    // Curves are already in time order. Keep a stable point index even
+    // when a page starts in the middle of several stacked values.
+    sortedRange(start, end) {
+      total = end - start;
+      const first = start + Math.min(offset, total);
+      returned = Math.min(limit, end - first);
+      return { first, end: first + returned };
+    },
     meta() {
       const next = offset + returned;
       return { revision, page: { offset, returned, total, nextOffset: next < total ? next : null } };

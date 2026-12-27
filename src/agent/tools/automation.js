@@ -1,7 +1,11 @@
-import { COLOR, arr, choice, int, num, step, obj, str } from '../schema.js';
-import { automationOf, channelOf, edit, fail, mixerTrackOf, round } from '../helpers.js';
+import { COLOR, arr, bool, choice, int, num, step, obj, str } from '../schema.js';
+import { automationOf, channelOf, edit, fail, mixerTrackOf } from '../helpers.js';
+import { PAGE, readPage } from '../read.js';
+import { projectRevision } from '../revision.js';
+import { CURVES, curveAt, isPeriodic, pointIndex } from '../../automationcurve.js';
+import { MIN_LENGTH, applyCurve, insertPoint, invertPoints, movePoints, removePoints, setLevels, shapePoint, shapePoints, stretchCurve, flatCurve } from '../../automationedit.js';
 import { pruneGroups } from '../../playlistops.js';
-import { resizeAutomation, describeTarget, readTarget, targetValid, normToValue, valueToNorm } from '../../automation.js';
+import { resizeAutomation, describeTarget, readTarget, targetRange, targetValid, normToValue, valueToNorm } from '../../automation.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -14,10 +18,15 @@ const TARGET = obj({
   key: str('fx / chparam: parameter key (list_catalog kinds "effects" and "channel_params")'),
 }, ['kind'], 'Automation target. mixer: {kind,track,param}; channel: {kind,id,param}; fx: {kind,track,slot,key}; chparam: {kind,id,key}; tempo: {kind} (40-240 BPM; the song keeps the last automated tempo after a clip ends). See list_catalog automation_targets.');
 
+const SHAPE = {
+  curve: choice(CURVES, 'Shape of the segment starting here (default linear)'),
+  tension: num('Bend linear, smooth or sine motion toward the start (+) or end (−). Zero resets the bend.', { minimum: -1, maximum: 1 }),
+  cycles: int('Divisions for stairs and smoothStairs or peaks for pulse and wave (default 4)', { minimum: 2, maximum: 32 }),
+};
 const POINT = obj({
   step: step('Position in steps from the start of the clip'),
   value: num('Value in the target\'s real units (e.g. 0.8 for a mixer fader, Hz for a cutoff); clamped to the target\'s range'),
-  curve: choice(['linear', 'smooth', 'hold'], 'Shape of the segment that starts at this point (default linear)'),
+  ...SHAPE,
 }, ['step', 'value']);
 
 /** Validate a target descriptor and return a clean copy. */
@@ -36,21 +45,81 @@ function checkTarget(store, t) {
 }
 
 function toPoints(store, target, points, len) {
-  const sorted = [...points].sort((a, b) => a.step - b.step);
-  for (const p of sorted) if (p.step > len + 1e-6) fail(`Point at step ${p.step} is past the end of the automation (length ${len}) — increase length`);
-  if (sorted.length === 1) {
-    const y = valueToNorm(store, target, sorted[0].value);
-    return [{ x: 0, y }, { x: len, y }];
-  }
-  return sorted.map((p) => ({ x: p.step, y: valueToNorm(store, target, p.value), ...(p.curve && p.curve !== 'linear' ? { curve: p.curve } : {}) }));
+  const sorted = [...points].sort((a, b) => a.step - b.step).map((p) => {
+    if (p.step > len + 1e-6) fail(`Point at step ${p.step} is past the end of the automation (length ${len}) — increase length`);
+    return shapePoint({ x: Math.min(len, p.step), y: valueToNorm(store, target, p.value) }, p);
+  });
+  return sorted.length === 1 ? flatCurve({ len }, sorted[0].y).points : sorted;
 }
 
-function describe(store, a) {
+function describe(store, a, args = {}) {
+  const page = readPage(store, args);
+  const start = pointIndex(a.points, page.from, true) + 1;
+  const until = pointIndex(a.points, page.to, true) + 1;
+  const { first, end } = page.sortedRange(start, until);
+  const value = (n) => Number(normToValue(store, a.target, n).toPrecision(15));
   return {
-    id: a.id, name: a.name, target: a.target, length: a.len,
-    points: a.points.map((p) => ({ step: round(p.x), value: round(normToValue(store, a.target, p.y), 4), normalized: round(p.y), curve: p.curve || 'linear' })),
-    clips: store.project.playlist.clips.filter((c) => c.type === 'auto' && c.autoId === a.id).map((c) => ({ id: c.id, track: c.track, start: c.start, length: c.len })),
+    id: a.id, name: a.name, color: a.color, target: a.target, length: a.len,
+    range: targetRange(store, a.target), pointCount: a.points.length, ...page.meta(),
+    points: a.points.slice(first, end).map((p, i) => ({
+      index: first + i, step: p.x, value: value(p.y), normalized: p.y, curve: p.curve || 'linear',
+      ...(p.tension ? { tension: p.tension } : {}), ...(isPeriodic(p.curve) ? { cycles: p.cycles ?? 4 } : {}),
+      ...(p.window ? { window: p.window } : {}),
+    })),
+    ...(args.at ? { samples: args.at.map((step) => {
+      const normalized = curveAt(a.points, step);
+      return { step, value: value(normalized), normalized };
+    }) } : {}),
+    clips: store.project.playlist.clips.filter((c) => c.type === 'auto' && c.autoId === a.id).map((c) => ({
+      id: c.id, track: c.track, start: c.start, length: c.len, offset: c.offset || 0,
+      muted: !!c.mute, trackMuted: !!store.project.playlist.tracks[c.track]?.mute,
+    })),
   };
+}
+
+const fields = {
+  insert: ['step', 'value', 'curve', 'tension', 'cycles'], set: ['indices', 'value', 'curve', 'tension', 'cycles'],
+  move: ['indices', 'deltaSteps', 'deltaLevel', 'slide'], remove: ['indices'],
+  invert: ['indices'], stretch: ['length'], flatten: ['value'],
+};
+
+function plan(store, auto, args) {
+  const { action, expectedPoints, indices, step, value, curve, tension, cycles } = args;
+  for (const key of Object.keys(args)) {
+    if (!['id', 'action', 'expectedRevision', 'expectedPoints'].includes(key) && !fields[action].includes(key))
+      fail(`The ${action} action does not use ${key}.`);
+  }
+  if (expectedPoints != null && expectedPoints !== auto.points.length)
+    fail(`Expected ${expectedPoints} points, found ${auto.points.length}. Read the curve again.`);
+  if (!indices && ['move', 'set', 'remove'].includes(action)) fail('Select points with indices from get_automation.');
+  const hasShape = curve != null || tension != null || cycles != null;
+  const shape = { curve, tension, cycles };
+  if (value != null && !targetValid(store, auto.target)) fail('This control is unavailable. Choose a connected curve to set real values.');
+  const y = value == null ? null : valueToNorm(store, auto.target, value);
+  switch (action) {
+    case 'insert':
+      if (step == null) fail('Provide the position to insert in step.');
+      if (hasShape && y == null) fail('Include value when setting a shape. Omit both to insert on the curve.');
+      return insertPoint(auto, step, y, shape);
+    case 'set': {
+      if (y == null && !hasShape) fail('Set a value or a segment shape.');
+      const draft = y == null ? auto : setLevels(auto, indices, y);
+      return hasShape ? shapePoints(draft, indices, shape) : draft;
+    }
+    case 'move': {
+      if (args.deltaSteps == null && args.deltaLevel == null) fail('Move points with deltaSteps or deltaLevel.');
+      const draft = movePoints(auto, indices, args.deltaSteps ?? 0, args.deltaLevel ?? 0, args.slide);
+      if (Math.abs(draft.dx - (args.deltaSteps ?? 0)) > 1e-6 || Math.abs(draft.dy - (args.deltaLevel ?? 0)) > 1e-9)
+        fail('This move would cross a neighbour or exceed the automation range. Use a smaller change or slide the following points.');
+      return draft;
+    }
+    case 'remove': return removePoints(auto, indices);
+    case 'invert': return invertPoints(auto, indices ?? auto.points.keys());
+    case 'stretch':
+      if (args.length == null) fail('Provide a new length in steps.');
+      return stretchCurve(auto, args.length);
+    case 'flatten': return flatCurve(auto, y ?? auto.points[0].y);
+  }
 }
 
 export const tools = [
@@ -61,7 +130,7 @@ export const tools = [
     inputSchema: obj({
       target: TARGET,
       name: str('Name (default: describes the target)'),
-      length: step('Curve length in steps (default one project bar)', { minimum: 1 }),
+      length: step('Curve length in steps (default one project bar)', { minimum: MIN_LENGTH }),
       points: arr(POINT, 'Curve points (at least 2 recommended)', { minItems: 1 }),
       track: int('Playlist track for the clip (default: first free)', { minimum: 0, maximum: 124 }),
       start: step('Clip start in steps (default 0)'),
@@ -89,10 +158,13 @@ export const tools = [
   {
     name: 'get_automation',
     title: 'Get automation',
-    description: 'Read an automation\'s target, curve points (in real values) and the playlist clips that use it.',
-    inputSchema: obj({ id: int('Automation id') }, ['id']),
+    description: 'Read points, shapes, range and clip placements. Times are local steps. Filter points in [from, to) or use limit and offset. Indices stay absolute across pages. Pass at to evaluate interpolated values. Use edit_automation to retain trimmed segments (window).',
+    inputSchema: obj({
+      id: int('Automation id'), ...PAGE,
+      at: arr(step('Local step, holding the last level after the end'), 'Additional positions to evaluate', { minItems: 1, maxItems: 1024 }),
+    }, ['id']),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Get automation' },
-    run: (a, app) => describe(app.store, automationOf(app.store, a.id)),
+    run: (a, app) => describe(app.store, automationOf(app.store, a.id), a),
   },
   {
     name: 'update_automation',
@@ -101,7 +173,7 @@ export const tools = [
     inputSchema: obj({
       id: int('Automation id'),
       name: str('New name'),
-      length: step('New curve length in steps', { minimum: 1 }),
+      length: step('New curve length in steps', { minimum: MIN_LENGTH }),
       points: arr(POINT, 'The complete new curve', { minItems: 1 }),
       color: COLOR,
     }, ['id']),
@@ -119,6 +191,34 @@ export const tools = [
         store.emit('playlist');
       });
       return describe(store, auto);
+    },
+  },
+  {
+    name: 'edit_automation',
+    title: 'Edit automation points',
+    description: 'Edit a curve in place. Insert without value to split exactly, or supply a value for a new point. Set levels and outgoing shapes by zero-based index. Move a selection, remove, invert, flatten or stretch time. Use apply_edits for dry runs and multiple changes. Returns up to 256 points. Use get_automation to page through more.',
+    inputSchema: obj({
+      id: int('Automation id'),
+      action: choice(Object.keys(fields), 'Operation on this curve'),
+      indices: arr(int('Point index from get_automation', { minimum: 0 }), 'Required for set, move and remove. Invert defaults to all.', { minItems: 1, maxItems: 65536 }),
+      step: step('Insert at this step from the start of the curve'),
+      value: POINT.properties.value,
+      ...SHAPE,
+      deltaSteps: num('Move by this many steps, positive or negative'),
+      deltaLevel: num('Move levels by a fraction of their full range', { minimum: -1, maximum: 1 }),
+      slide: bool('Move all following points and the end in time with this selection'),
+      length: step('Stretch the whole curve to this duration', { minimum: MIN_LENGTH }),
+      expectedPoints: int('Require this total point count before editing', { minimum: 1 }),
+      expectedRevision: PAGE.expectedRevision,
+    }, ['id', 'action']),
+    annotations: { ...WRITE, destructiveHint: true, title: 'Edit automation points' },
+    run(args, { store }) {
+      if (args.expectedRevision && projectRevision(store) !== args.expectedRevision) fail('Project revision mismatch. Read the curve again.');
+      const auto = automationOf(store, args.id);
+      const draft = plan(store, auto, args);
+      edit(store, () => applyCurve(store, auto, draft));
+      store.emit('playlist');
+      return { ...describe(store, auto, { limit: 256 }), insertedIndex: draft.index };
     },
   },
   {

@@ -166,7 +166,21 @@ try {
     hatNotes[0].start === 2.15 && hatNotes[0].velocity === 0.25 && hatNotes.at(-1).velocity === 0.7);
   await must('add_clips', { clips: [{ type: 'pattern', pattern, track: 0, start: 0, length: 64 }] });
   await must('set_effect', { track: 6, type: 'reverb', params: { mix: 0.25 } });
-  await must('create_automation', { target: { kind: 'mixer', track: 6, param: 'vol' }, length: 64, points: [{ step: 0, value: 0.4 }, { step: 64, value: 0.8 }] });
+  const curve = await must('create_automation', { target: { kind: 'mixer', track: 6, param: 'vol' }, length: 64, points: [{ step: 0, value: 0.4 }, { step: 64, value: 0.8 }] });
+
+  const curveEdits = [
+    { tool: 'edit_automation', as: 'split', arguments: { id: curve.id, action: 'insert', step: 32, expectedPoints: 2 } },
+    { tool: 'edit_automation', arguments: { id: curve.id, action: 'set', indices: [{ $ref: 'split.insertedIndex' }], curve: 'wave', cycles: 3 } },
+  ];
+  const curvePreview = await must('apply_edits', { edits: curveEdits, dryRun: true, expectedRevision: curve.revision });
+  ok('automation preview preserves the current point count', !curvePreview.applied && curvePreview.results[1].value.points[1].cycles === 3 &&
+    (await must('get_automation', { id: curve.id })).pointCount === 2);
+  const appliedCurve = await must('apply_edits', { edits: curveEdits, expectedRevision: curvePreview.revision });
+  const part = await must('get_automation', { id: curve.id, from: 32, limit: 1, at: [32, 38.4, 44.8], expectedRevision: appliedCurve.revision });
+  ok('automation query samples alternating peaks and keeps source point indices', part.points[0].index === 1 && part.page.nextOffset === 1 &&
+    part.samples.every(({ value }, i) => Math.abs(value - (i === 1 ? 0.8 : 0.6)) < 1e-6));
+  await must('history', { action: 'undo' });
+  ok('undo restores the original automation in one step', (await must('get_automation', { id: curve.id })).pointCount === 2);
 
   const project = await must('get_project');
   ok('project reflects the edits', project.bpm === 120 && project.name === 'MCP demo' && project.channels.length === 5 && project.playlist.clipCount === 2 && project.unsavedChanges);
