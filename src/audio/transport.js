@@ -404,6 +404,27 @@ export class Transport extends Emitter {
     return len > 0 ? pos % len : pos;
   }
 
+  /**
+   * Translate the song clock into the selected pattern. Recording, pasting
+   * and both pattern editors must agree about which overlapping clip wins.
+   * When none is playing, anchor a dim guide to the first audible instance.
+   */
+  patternPlayhead(len = this.store.patternSteps(this.store.currentPattern)) {
+    const pat = this.store.currentPattern;
+    const pos = this.position();
+    if (this.effectiveMode === 'pattern') return { pat, len, pos: pos % len, ghost: false };
+    const project = this.store.project;
+    const solo = playlistSolo(project);
+    let first = null;
+    const wrap = (c) => ((pos - c.start + (c.offset ?? 0)) % len + len) % len;
+    for (const c of project.playlist.clips) {
+      if ((c.type || 'pattern') !== 'pattern' || c.pat !== pat.id || clipMuted(project, c, solo)) continue;
+      if (pos >= c.start && pos < c.start + c.len) return { pat, len, pos: wrap(c), ghost: false };
+      if (!first || c.start < first.start) first = c;
+    }
+    return { pat, len, pos: first ? wrap(first) : pos % len, ghost: true };
+  }
+
   // ------------------------------------------------------------ scheduling
   _tick() {
     const horizon = this.ctx.currentTime + LOOKAHEAD;
@@ -459,28 +480,10 @@ export class Transport extends Emitter {
   }
 
   // -------------------------------------------------------------- recording
-  /**
-   * Where a live note lands in the selected pattern, in pattern-local steps. Pattern mode records at the
-   * pattern position; song mode records into the selected pattern where one of its clips is playing.
-   */
-  _recordPos() {
-    const pat = this.store.currentPattern;
-    if (!pat) return null;
-    const len = this.store.patternSteps(pat);
-    if (this.effectiveMode === 'pattern') return { pat, pos: this.patternPosition(), len };
-    const pos = this.position();
-    const project = this.store.project;
-    const solo = playlistSolo(project);
-    const clip = project.playlist.clips.find((c) => (c.type || 'pattern') === 'pattern' && c.pat === pat.id &&
-      !clipMuted(project, c, solo) && pos >= c.start && pos < c.start + c.len);
-    if (!clip) return null;
-    return { pat, pos: (((pos - clip.start + clip.offset) % len) + len) % len, len };
-  }
-
   recordNoteOn(ch, pitch, vel, key = `${ch.id}:${pitch}`) {
     if (!this.recording || !this.recordNotes || !this.playing) return;
-    const at = this._recordPos();
-    if (!at) return;
+    const at = this.patternPlayhead();
+    if (at.ghost) return;
     const snapped = Math.round(at.pos * 4) / 4;
     this.store.checkpoint();
     const note = this.store.addNote(at.pat, ch.id, { p: pitch, s: snapped % at.len, l: 0.25, v: vel });

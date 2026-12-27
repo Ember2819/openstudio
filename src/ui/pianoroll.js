@@ -990,7 +990,7 @@ export function createPianoRoll(app) {
       if (!S.clipboard.length || !chan()) return;
       handled();
       store.checkpoint();
-      const at = transport.playing ? transport.patternPosition() : scroller.scrollLeft / S.px;
+      const at = transport.playing ? transport.patternPlayhead().pos : scroller.scrollLeft / S.px;
       const start = snapFloor(at, snap() || 1);
       S.selection.clear();
       for (const c of S.clipboard) S.selection.add(store.addNote(pat(), chan().id, { ...c, s: c.s + start, v: clampVelocity(c.v) }));
@@ -1068,28 +1068,7 @@ export function createPianoRoll(app) {
 
   function update() {
     if (!win.visible) return;
-    const pat = store.currentPattern;
-    // pattern mode (or song mode with nothing placed — the pattern is what plays): always mark the play
-    // position. song mode: while one of this pattern's clips covers the play position, show where we are
-    // inside that clip; the rest of the time show a dimmed marker at where the song is, mapped through the
-    // pattern's first clip, so the playhead never disappears entirely
-    let pos, ghost = false;
-    if (transport.effectiveMode === 'pattern') {
-      pos = transport.patternPosition(); // wraps, also while paused part-way through
-    } else {
-      const songPos = transport.position();
-      const len = store.patternSteps(pat);
-      const mine = store.project.playlist.clips.filter((c) => (c.type || 'pattern') === 'pattern' && c.pat === pat.id && !c.mute);
-      const clip = mine.find((c) => songPos >= c.start && songPos < c.start + c.len);
-      const wrapAt = (p) => (((p % len) + len) % len);
-      if (clip) {
-        pos = wrapAt(songPos - clip.start + clip.offset);
-      } else {
-        const first = mine.reduce((a, c) => (a == null || c.start < a.start ? c : a), null);
-        pos = first ? wrapAt(songPos - first.start + first.offset) : wrapAt(songPos);
-        ghost = true;
-      }
-    }
+    const { pos, ghost } = transport.patternPlayhead();
     playhead.classList.toggle('ghost', ghost);
     playhead.style.display = 'block';
     const x = pos * S.px - scroller.scrollLeft;

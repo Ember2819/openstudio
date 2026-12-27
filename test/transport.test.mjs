@@ -450,3 +450,33 @@ test('a seek reports one jump and cancels any scheduled loop jumps', () => {
     assert.deepEqual(jumps, [3.25]);
   });
 });
+
+
+test('piano roll, rack and recording follow the same active clip, offset and solo', () => {
+  const store = songStore();
+  const t = new Transport(store, makeEngine());
+  const p = store.project, pat = store.currentPattern;
+  p.mode = 'song';
+  const a = { start: 32, len: 64, pat: pat.id, track: 0, offset: 11 };
+  const b = { start: 48, len: 64, pat: pat.id, track: 1, offset: 7 };
+  p.playlist.clips.push(a, b);
+  t.resumeStep = 63.75;
+  assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 10.75, ghost: false });
+  p.playlist.tracks[0].mute = true;
+  assert.equal(t.patternPlayhead().pos, 6.75);
+  p.playlist.tracks[0].mute = false;
+  p.playlist.tracks[1].solo = true;
+  assert.equal(t.patternPlayhead().pos, 6.75);
+  t.playing = t.recording = t.recordNotes = true;
+  t.recordNoteOn(store.selectedChannel, 61, 0.25);
+  assert.equal(pat.notes[store.selectedChannel.id][0].s, 6.75);
+  t.recordNoteOff(store.selectedChannel, 61);
+  t.resumeStep = 112;
+  assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 7, ghost: true });
+  t.recordNoteOn(store.selectedChannel, 60, 0.5);
+  assert.equal(pat.notes[store.selectedChannel.id].length, 1);
+  t.resumeStep = 2;
+  assert.equal(t.patternPlayhead().pos, 9);
+  b.mute = true;
+  assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 2, ghost: true });
+});

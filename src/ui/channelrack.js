@@ -531,7 +531,10 @@ export function createChannelRack(app) {
   function update() {
     if (!win.visible) return;
     let cur = -1;
-    if (transport.playing && transport.effectiveMode === 'pattern') cur = Math.floor(transport.patternPosition());
+    if (transport.playing) {
+      const { pos, ghost } = transport.patternPlayhead(viewport.count);
+      if (!ghost) cur = Math.floor(pos);
+    }
     if (cur >= 0) cur = cur >= viewport.first && cur < viewport.end ? cur - viewport.first : -1;
     if (cur === lastLed) return; // nothing to move
     const leds = ledsEl.children;
