@@ -12,6 +12,7 @@ import { createEffect, loadEffectWorklets, pendingEffectWorklets, compressorMake
 import { faderToGain, channelGain, ROOT_NOTE } from '../util.js';
 import { alignLink, defaultLatency, effectLatency, latencyProfile, mixerLatency } from './latency.js';
 import { mixerRouting } from './routing.js';
+import { stripId, stripIndex } from '../mixerorder.js';
 import { MIXER_TRACKS } from '../state.js';
 
 let sharedSoundfont = null;
@@ -110,6 +111,7 @@ export class Engine {
     this.plan = plan;
     this.profile = plan?.profile ?? defaultLatency(ctx.sampleRate);
     this.tracks = [];
+    this.order = store.project.mixerOrder;
     this.routing = { keys: new Map(), solo: null };
     this.levels = new WeakMap();
     this.session = store.session;
@@ -147,6 +149,7 @@ export class Engine {
         this.resetAutomation();
         if (store.session !== this.session) {
           this.session = store.session;
+          this.order = store.project.mixerOrder;
           this.killAll();
           this._releaseEffects();
           this.levels = new WeakMap();
@@ -309,7 +312,8 @@ export class Engine {
       const frames = effectLatency(slot.type, this.profile);
       if (!inst || inst.type !== slot.type || inst.frames !== frames) {
         if (inst) this._dropFx(inst);
-        const fx = createEffect(this.ctx, slot.type, slot.params, key, frames);
+        const identity = stripId(this.store.project, i) + ':' + k;
+        const fx = createEffect(this.ctx, slot.type, slot.params, identity, frames);
         const blend = slotBlend(this.ctx, fx, k, frames);
         inst = { type: slot.type, fx, blend, track: i, slot: k, frames, applied: { ...slot.params } };
         this.fxInstances.set(key, inst);
@@ -421,7 +425,45 @@ export class Engine {
     inst.fx.dispose();
   }
 
+  // Re-index existing nodes before reconciling settings. A running delay,
+  // held voice, sidechain or monitor must not jump to the adjacent track.
+  _syncOrder() {
+    const p = this.store.project;
+    if (this.order === p.mixerOrder) return;
+    const dest = p.mixer.map((_, i) => stripIndex(p, this.order?.[i] ?? i));
+    this.order = p.mixerOrder;
+    if (dest.every((to, i) => i === to)) return;
+    const tracks = [];
+    this.tracks.forEach((t, i) => { t.index = dest[i]; tracks[t.index] = t; });
+    this.tracks = tracks;
+    this.stepped.clear(); // _rebuildFxChain restores the enabled slots
+    const effects = new Map();
+    for (const inst of this.fxInstances.values()) {
+      inst.track = dest[inst.track];
+      if (inst.keyFrom != null) inst.keyFrom = dest[inst.keyFrom];
+      effects.set(inst.track + ':' + inst.slot, inst);
+    }
+    this.fxInstances = effects;
+    const sends = new Map();
+    for (const [key, send] of this.sendNodes) {
+      send.from = dest[send.from];
+      sends.set(send.from + ':' + dest[key.split(':')[1]], send);
+    }
+    this.sendNodes = sends;
+    for (const n of this.channelNodes.values()) {
+      n.mixer = dest[n.mixer];
+      if (!n.routes) continue;
+      const routes = new Map();
+      for (const route of n.routes.values()) {
+        route.mixer = dest[route.mixer];
+        routes.set(route.mixer, route);
+      }
+      n.routes = routes;
+    }
+  }
+
   syncAll() {
+    this._syncOrder();
     this.routing = this.plan?.routing ?? mixerRouting(this.store.project.mixer);
     this.timing = this.plan?.timing ?? mixerLatency(this.store.project.mixer, this.routing.keys, this.profile);
     for (let i = 0; i < MIXER_TRACKS; i++) this._rebuildFxChain(i);

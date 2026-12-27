@@ -11,6 +11,18 @@ function edge(graph, from, to) {
   graph.get(from).add(to);
 }
 
+// Any path downstream of a proposed destination would loop back if it
+// became the source. Include existing *audible* sidechain connections so
+// a new send can't silently disconnect a compressor or vocoder.
+export function feedbackSources(mixer, to, keys = mixerRouting(mixer).keys) {
+  const graph = new Map();
+  mixer.forEach((m, i) => {
+    for (const dest of Object.keys(m.sends)) edge(graph, i, Number(dest));
+  });
+  for (const [key, source] of keys) edge(graph, source, Number(key.split(':')[0]));
+  return reach(graph, [to]);
+}
+
 export function mixerRouting(mixer) {
   const sends = new Map();
   const keys = new Map();

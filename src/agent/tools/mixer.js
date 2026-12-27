@@ -1,13 +1,21 @@
-import { COLOR, bool, choice, int, maybe, num, obj, str } from '../schema.js';
-import { checkParam, edit, fail, mixerTrackOf } from '../helpers.js';
+import { COLOR, arr, bool, choice, int, maybe, num, obj, str } from '../schema.js';
+import { checkParam, edit, fail, guardRecording, mixerTrackOf } from '../helpers.js';
 import { mixerTrackInfo } from '../describe.js';
-import { EFFECT_DEFS, defaultEffectParams } from '../../audio/effects.js';
+import { EFFECT_DEFS } from '../../audio/effects.js';
+import { feedbackSources } from '../../audio/routing.js';
+import { moveInserts } from '../../mixerorder.js';
+import { newSlot, routeInserts } from '../../mixerroutes.js';
 import { dbToFader } from '../../util.js';
 import { projectRevision } from '../revision.js';
 import { MIXER_TRACKS } from '../../state.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TRACK = int('Mixer track: 0 = master, 1-125 = inserts', { minimum: 0, maximum: 125 });
+const INSERT = int('Mixer insert number', { minimum: 1, maximum: MIXER_TRACKS - 1 });
+const REVISION = str('Only apply to this project revision. For a batch put expectedRevision on apply_edits instead.');
+function checkRevision(store, a) {
+  if (a.expectedRevision != null && a.expectedRevision !== projectRevision(store)) fail('The project changed. Read the current mixer before retrying.');
+}
 const SLOTS = 10;
 const db = num('Gain in dB, -96 to +6, instead of a 0–1 position', { minimum: -96, maximum: 6 });
 const slotOf = (v) => (Number.isInteger(v) && v >= 0 && v < SLOTS ? v : fail(`Effect slot must be 0-${SLOTS - 1}`));
@@ -65,6 +73,35 @@ export const tools = [
     },
   },
   {
+    name: 'move_mixer_track',
+    title: 'Move mixer insert',
+    description: 'Move an insert to another position and shift intervening tracks. Sources, sends, sidechains, automation and MIDI links follow their tracks. Returns the changed track numbers. Preview with apply_edits dryRun.',
+    inputSchema: obj({ from: INSERT, to: INSERT, expectedRevision: REVISION }, ['from', 'to']),
+    annotations: { ...WRITE, title: 'Move mixer insert' },
+    run(a, app) {
+      guardRecording(app);
+      checkRevision(app.store, a);
+      const dest = moveInserts(app.store, [a.from], a.to - a.from);
+      const moved = dest.flatMap((to, from) => from === to ? [] : [{ from, to }]);
+      return { moved, track: a.to, name: app.store.project.mixer[a.to].name };
+    },
+  },
+  {
+    name: 'route_mixer_tracks',
+    title: 'Route mixer tracks',
+    description: 'Connect one or more inserts to a destination. add keeps current outputs. only removes other outputs and their links. remove disconnects just this destination. sidechain adds or enables a keyed compressor per source at the destination without changing audible sends. Preview with apply_edits dryRun.',
+    inputSchema: obj({
+      from: arr(INSERT, 'Distinct source inserts', { minItems: 1, maxItems: MIXER_TRACKS - 1 }),
+      to: TRACK, action: choice(['add', 'only', 'remove', 'sidechain'], 'Routing operation'),
+      expectedRevision: REVISION,
+    }, ['from', 'to', 'action']),
+    annotations: { ...WRITE, destructiveHint: true, title: 'Route mixer tracks' },
+    run(a, app) {
+      checkRevision(app.store, a);
+      return routeInserts(app, a.from, a.to, a.action);
+    },
+  },
+  {
     name: 'set_effect',
     title: 'Set effect',
     description: 'Add, change or remove a mixer effect. Each track has 10 slots processed in order. With `type` the slot gets that effect (a new one starts from defaults; omit slot to use the first free one); with only `params` / `on` the effect already in the slot is adjusted (on: false bypasses it); type null removes it. Removing or changing the effect type also removes its automation and MIDI links. Effects: see list_catalog kind "effects".',
@@ -88,14 +125,16 @@ export const tools = [
       }
       slotOf(slot);
       if (a.type === null && (a.on !== undefined || a.wet !== undefined || a.params)) fail('Remove an effect or update it in a separate call.');
+      const blocked = a.params?.source != null ? feedbackSources(store.project.mixer, a.track) : null;
       edit(store, () => {
         if (a.type === null) {
           store.replaceEffect(a.track, slot, null);
         } else {
-          if (a.type !== undefined && m.fx[slot]?.type !== a.type) store.replaceEffect(a.track, slot, { type: a.type, params: defaultEffectParams(a.type), on: true });
+          if (a.type !== undefined && m.fx[slot]?.type !== a.type) store.replaceEffect(a.track, slot, newSlot(store, a.track, a.type, a.params?.source));
           const fx = m.fx[slot] ?? fail(`Slot ${slot} is empty — pass type to add an effect`);
           const meta = EFFECT_DEFS[fx.type].params;
           for (const [key, value] of Object.entries(a.params || {})) fx.params[key] = checkParam(meta, key, value, EFFECT_DEFS[fx.type].name);
+          if (blocked?.has(fx.params.source)) fail('That key input would create a feedback loop.');
           if (a.on !== undefined) fx.on = a.on;
           if (a.wet !== undefined) fx.wet = a.wet;
         }

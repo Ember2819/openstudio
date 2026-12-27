@@ -86,6 +86,12 @@
   let heard = false;
   for (let i = 0; i < 1000 && !heard; i++) { const [l, r] = a.engine.readLevels(5); heard = l > 0.01 || r > 0.01; await wait(4); }
   ok('the monitored input reaches its mixer track', heard);
+  const { moveInserts } = await import('./src/mixerorder.js');
+  const monitorSource = a.recorder.monitorDest;
+  moveInserts(s, [5], 4);
+  ok('the monitored input follows a moved insert', a.recorder.monitorTrack === 9 && a.engine.track(9).source === monitorSource);
+  s.undo();
+  ok('undo keeps the monitored input on the original insert', a.recorder.monitorTrack === 5 && a.engine.track(5).source === monitorSource);
   await a.recorder.setMonitor(null);
   ok('monitoring off closes the input', await until(() => !a.recorder.armed, 2000));
 

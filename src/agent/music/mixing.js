@@ -1,4 +1,5 @@
 // Role-based mix settings, shared returns and a gentle master chain.
+import { feedbackSources } from '../../audio/routing.js';
 import { gainToFader } from '../../util.js';
 import { dedicatedInsert, mixerSources } from '../../mixersources.js';
 import { MIX_ROLES } from './styles.js';
@@ -87,7 +88,7 @@ function updateSend(store, input, i, dest, amount) {
   // Only change a route we created, at the level we left it. This catches
   // deleted sends as well as manually adjusted ones (including level zero).
   if (m.master === false || m.sends[dest] !== sends[dest]) return;
-  if (amount > 0 && !store.wouldCycle(i, dest)) {
+  if (amount > 0 && !feedbackSources(store.project.mixer, dest).has(i)) {
     sends[dest] = m.sends[dest] = sendLevel(amount);
   } else if (!amount) {
     delete sends[dest];

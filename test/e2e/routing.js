@@ -1,5 +1,6 @@
 // Measure the real Web Audio graph. Constant test buffers make even a one-frame leak detectable.
 (async () => {
+  const { moveInserts } = await import('./src/mixerorder.js');
   const { Store } = await import('./src/state.js');
   const { Engine } = await import('./src/audio/engine.js');
   const { defaultEffectParams } = await import('./src/audio/effects.js');
@@ -64,7 +65,17 @@
   delete m[1].sends[2];
   s.emit('mixer');
   check('removing the send reconnects the key', sidechain.keyFrom === 2);
-  m[2].fx[1] = null;
+  m[2].sends[4] = 0.7;
+  s.emit('mixer');
+  const src = e.track(2), dest = e.track(4), send = e.sendNodes.get('2:4'), step = e.stepped.get('2:1');
+  moveInserts(s, [2], 2);
+  check('reordering keeps the original strips, key and effect instances', e.track(4) === src && e.track(3) === dest &&
+    e.fxInstances.get('1:0') === sidechain && sidechain.keyFrom === 4 && e.stepped.get('4:1') === step);
+  check('reordering preserves send and held-note connections', e.sendNodes.get('4:3') === send && e.channelNodes.get(2).mixer === 4);
+  s.undo();
+  check('undo restores graph positions without rebuilding delays', e.track(2) === src && e.track(4) === dest &&
+    e.sendNodes.get('2:4') === send && e.stepped.get('2:1') === step && sidechain.keyFrom === 2);
+  s.project.mixer[2].fx[1] = null;
   e.syncFx(2);
   check('deleting an effect releases its scheduler', !e.stepped.size);
   s.load(s.serialize());

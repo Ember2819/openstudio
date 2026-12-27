@@ -9,6 +9,7 @@ import { assignSlices } from './audio/slicing.js';
 import { MAX_CLIP_GAIN } from './audio/clipgain.js';
 import { clearFade, FADE_KEYS, FADE_CURVES } from './audio/clipfades.js';
 import { validZones } from './audio/zones.js';
+import { validMixerOrder } from './mixerorder.js';
 import { targetValid } from './automation.js';
 import { checkTimeline } from './timeline.js';
 import { pruneGroups } from './playlistops.js';
@@ -186,6 +187,7 @@ export function loadProjectData(store, base, raw, samples) {
   if (p.mode !== 'song') p.mode = 'pattern';
   if (!Number.isFinite(p.loop?.start) || !Number.isFinite(p.loop?.end) || p.loop.start < 0 || p.loop.start >= p.loop.end) p.loop = null;
   normalizeMixer(store, base.mixer, project.mixer);
+  if (!validMixerOrder(p)) delete p.mixerOrder;
   p.selected = { ...base.selected, ...p.selected };
   p.selected.mixer = index(p.selected.mixer, p.mixer);
   p.automations = Array.isArray(p.automations) ? p.automations : [];

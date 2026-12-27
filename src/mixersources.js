@@ -23,6 +23,8 @@ export function mixerSources(project) {
     });
   });
   for (const { target } of [...project.automations, ...project.controllerLinks]) {
+    // An old project can retain an orphaned automation curve for editing.
+    if (!Number.isInteger(target.track) || !inputs[target.track]) continue;
     if (target.kind === 'mixer') inputs[target.track].controls.add(target.param);
     if (target.kind === 'send') inputs[target.track].sends.add(target.to);
     if (target.kind === 'fx' || target.kind === 'slotMix') inputs[target.track].slots.add(target.slot);

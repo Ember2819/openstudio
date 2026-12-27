@@ -1,6 +1,7 @@
 // Effect window: the editor of one mixer effect slot, opened by clicking the slot (like FL Studio's plugin windows).
 // Every effect gets its knobs; the parametric EQ adds a response graph with draggable bands over a live spectrum,
 // and the spectrum analyser draws the spectrum of what passes through it.
+import { stripId, stripIndex } from '../mixerorder.js';
 import { h, clamp, rgba } from '../util.js';
 import { createKnob, hint } from './knob.js';
 import { showMenu } from './menu.js';
@@ -332,7 +333,7 @@ export function createEffectWindow(app) {
   function open(track, slot) {
     const s = store.project.mixer[track]?.fx[slot];
     if (!s) return;
-    cur = { track, slot, type: s.type };
+    cur = { track, slot, type: s.type, strip: stripId(store.project, track) };
     win.show();
     render();
   }
@@ -347,7 +348,14 @@ export function createEffectWindow(app) {
     graph.dirty = true;
   };
   // undo / redo keep the window on its slot; opening or creating a project closes it
-  store.on('project', (e) => { if (e?.history) resync(); else if (cur) { cur = null; win.hide(); } });
+  store.on('project', (e) => {
+    if (!cur) return;
+    if (!e?.history) { cur = null; win.hide(); return; }
+    cur.track = stripIndex(store.project, cur.strip);
+    // Event handlers close over the slot object. History replaces it.
+    if (slotOf()) { cur.type = slotOf().type; render(); }
+    else resync();
+  });
   store.on('mixer', resync);
   appearance.on('change', () => { graph.dirty = true; });
 

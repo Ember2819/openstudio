@@ -2,6 +2,7 @@
 // or recording stops the take becomes a sample and an audio clip on a free playlist track, where it was played.
 // Loop recording: each pass of the loop (or any jump of the song position) becomes its own take, stacked on new
 // tracks with the earlier passes muted, like FL Studio's loop takes.
+import { stripId, stripIndex } from './mixerorder.js';
 import { AudioRecorder } from './audio/recorder.js';
 import { messageDialog } from './ui/dialog.js';
 
@@ -13,18 +14,25 @@ export function installAudioRecording(app) {
   let busy = Promise.resolve();
 
   // monitoring keeps the input device open even when not recording
-  let monitorTrack = null;
+  let monitorTrack = null, monitorId = null;
   const wanted = () => (transport.recording && transport.recordAudio) || monitorTrack != null;
   rec.setMonitor = async (track) => {
+    monitorId = track == null ? null : stripId(app.store.project, track);
     monitorTrack = track;
     rec.monitorTrack = track;
     rec.monitor(track == null ? null : engine.track(track).source);
     await sync();
   };
 
+  app.store.on('project', (event) => {
+    if (monitorTrack == null) return;
+    if (event?.history) monitorTrack = rec.monitorTrack = stripIndex(app.store.project, monitorId);
+    else monitorId = stripId(app.store.project, monitorTrack);
+  });
+
   function inputFailed(err) {
     if (!wanted()) return;
-    monitorTrack = rec.monitorTrack = null;
+    monitorId = monitorTrack = rec.monitorTrack = null;
     rec.monitor(null);
     transport.setRecordAudio(false);
     messageDialog('Audio recording', err.message + '.\n\nChoose an input under Options → Audio input, and check that OpenStudio may use the microphone.');

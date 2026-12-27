@@ -1,5 +1,6 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
 import { checkClipTime, checkTimeline } from './timeline.js';
+import { feedbackSources } from './audio/routing.js';
 import { makePads, checkPads, defaultPadKey } from './audio/pads.js';
 import { guessBars, slicesToNotes } from './audio/slicing.js';
 import { paintSteps } from './stepedit.js';
@@ -340,8 +341,10 @@ export class Store extends Emitter {
     }
     for (const t of p.playlist.tracks) used.add(t.mixer);
     for (const { target } of [...p.automations, ...p.controllerLinks]) {
-      if (target.kind === 'mixer' || slotTarget(target)) used.add(target.track);
-      if (target.kind === 'send') { used.add(target.track); used.add(target.to); }
+      if (target.kind === 'mixer' || slotTarget(target) || target.kind === 'send') {
+        if (Number.isInteger(target.track) && p.mixer[target.track]) used.add(target.track);
+        if (target.kind === 'send' && Number.isInteger(target.to) && p.mixer[target.to]) used.add(target.to);
+      }
     }
     p.mixer.forEach((m, i) => {
       const sends = Object.keys(m.sends);
@@ -568,7 +571,7 @@ export class Store extends Emitter {
       this.removeBindings((t) => t.kind === 'send' && t.track === from && t.to === to);
     } else {
       if (!Number.isFinite(level) || level < 0 || level > 1) throw new RangeError('Send level must be between 0 and 1.');
-      if (this.wouldCycle(from, to)) throw new RangeError('That send would create a feedback loop.');
+      if (mixer[from].sends[to] == null && feedbackSources(mixer, to).has(from)) throw new RangeError('That send would create a feedback loop.');
       mixer[from].sends[to] = level;
     }
   }
