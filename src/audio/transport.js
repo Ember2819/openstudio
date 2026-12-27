@@ -210,6 +210,7 @@ export class Transport extends Emitter {
     this.queue = []; // {time, step} history for UI position
     this.openRecordNotes = new Map();
     this.tempo = new TempoMap(store);
+    this.songTempo = new TempoMap(store, 'song');
     // a new or loaded project stops playback; undo / redo keeps it going (the scheduler reads the project afresh on every step)
     let session = store.session;
     store.on('project', (e) => {

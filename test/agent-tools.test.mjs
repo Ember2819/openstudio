@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { valueToNorm } from '../src/automation.js';
 import { makeApp, call, callFails } from './agent-fixture.mjs';
 
 const ids = (app) => Object.fromEntries(app.store.project.channels.map((c) => [c.name, c.id]));
@@ -343,6 +344,27 @@ test('audio clips take their length from the sample', async () => {
   // fake sample is 2 s long at 130 bpm: 2 / (60/130/4) steps
   assert.ok(Math.abs(r.added[0].length * app.transport.stepDur - 2) < 1e-6, 'the last fraction of a step is audible');
   assert.deepEqual([r.added[0].sample, r.added[0].gain], [id, 0.5]);
+});
+
+test('adding tempo automation and offset audio uses the resulting song clock while previewing a pattern', async () => {
+  const app = makeApp();
+  const store = app.store;
+  store.project.bpm = 120;
+  store.project.mode = 'pattern';
+  const target = { kind: 'tempo' };
+  const auto = store.addAutomation({ name: 'Tempo', target, value: valueToNorm(store, target, 60), len: 32 });
+  const id = store.addSample('loop.wav', new ArrayBuffer(8));
+  const result = await call(app, 'add_clips', { clips: [
+    { type: 'audio', sample: id, track: 0, start: 4, offset: 4 },
+    { type: 'automation', automation: auto.id, track: 1, start: 2 },
+    { type: 'audio', sample: id, track: 0, start: 20 },
+  ] });
+  // The first four steps consume 0.75 s. The 1.25 s remaining at 60 BPM needs five steps.
+  assert.deepEqual(result.added.map((c) => c.length), [5, 32, 8]);
+  assert.equal(app.transport.tempo.bpm(4), 120);
+  assert.equal(app.transport.songTempo.bpm(4), 60);
+  store.undo();
+  assert.equal(store.project.playlist.clips.length, 0);
 });
 
 test('automation: create with real values, read back, update, remove', async () => {

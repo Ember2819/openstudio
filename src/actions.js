@@ -358,7 +358,7 @@ export function createActions(app) {
           const sampleId = file.id ?? store.addSample(file.name, file.data, file.buffer);
           if (!place) return sampleId;
           const start = Math.max(0, place.start);
-          const len = transport.tempo.stepsForDuration(start, file.buffer.duration);
+          const len = transport.songTempo.stepsForDuration(start, file.buffer.duration);
           return store.addClip({ type: 'audio', sampleId, track: place.track + i, start, len });
         });
         if (place) store.emit('playlist');
@@ -463,7 +463,7 @@ export function createActions(app) {
           while (names.has(`Take ${n}.wav`)) n++;
           const id = store.addSample(`Take ${n++}.wav`, encodeWav(buffer, { float: true }), buffer);
           const start = Math.max(0, Math.round(step * 1000) / 1000);
-          const len = transport.tempo.stepsForDuration(start, buffer.duration);
+          const len = transport.songTempo.stepsForDuration(start, buffer.duration);
           let [track] = store.freePlaylistTracks(start, len, { audio: true });
           if (track == null) {
             // Never lose a recorded pass if every lane is occupied. Prefer a direct route to the master.

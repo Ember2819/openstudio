@@ -1,3 +1,5 @@
+import { clipSourceTime } from '../audio/cliptime.js';
+
 const cache = new WeakMap();
 const BIN = 256;
 
@@ -29,28 +31,46 @@ export function getPeaks(buffer) {
 }
 
 /**
- * Draw the waveform of `buffer` between t0..t1 (seconds) into the rectangle x,y,w,h.
- * Only draws the horizontal range clipX0..clipX1 (device-independent px) for speed.
+ * Draw only visible columns. Playback reverses the source before trimming,
+ * so a reversed offset of zero points to the very end of the recording.
  */
-export function drawWaveform(ctx, buffer, x, y, w, h, t0, t1, clipX0, clipX1) {
+export function drawWaveform(ctx, buffer, clip, x, y, w, h, gw, sd, tempo) {
+  if (!(w > 0)) return;
   const p = getPeaks(buffer);
-  const secPerPx = (t1 - t0) / w;
   const mid = y + h / 2;
   const amp = h / 2 - 1;
-  const from = Math.max(0, Math.floor(clipX0 - x));
-  const to = Math.min(Math.ceil(w), Math.ceil(clipX1 - x));
+  const from = Math.max(0, Math.floor(-x));
+  const to = Math.min(Math.ceil(w), Math.ceil(gw - x));
+  const source = (px) => {
+    const step = clip.start + Math.min(px / w, 1) * clip.len;
+    const time = clipSourceTime(clip, step, sd, tempo);
+    return clip.reverse ? buffer.duration - time : time;
+  };
+  let prev = source(from);
+  let channels;
   for (let px = from; px < to; px++) {
-    const s0 = t0 + px * secPerPx;
-    const s1 = s0 + secPerPx;
-    if (s0 >= buffer.duration) break;
-    let b0 = Math.floor(s0 / p.binSeconds);
-    let b1 = Math.max(b0, Math.floor(s1 / p.binSeconds));
-    b1 = Math.min(b1, p.bins - 1);
-    let lo = 1, hi = -1;
-    for (let b = b0; b <= b1; b++) { if (p.min[b] < lo) lo = p.min[b]; if (p.max[b] > hi) hi = p.max[b]; }
+    const next = source(px + 1);
+    const s0 = Math.min(prev, next), s1 = Math.max(prev, next);
+    prev = next;
+    if (s0 >= buffer.duration || s1 <= 0) break;
+    const i0 = Math.max(0, Math.floor(s0 * buffer.sampleRate));
+    const i1 = Math.min(buffer.length, Math.ceil(s1 * buffer.sampleRate));
+    let lo = Infinity, hi = -Infinity;
+    if (i1 - i0 < BIN) {
+      // At fine zoom a coarse peak could cover dozens of columns.
+      channels ??= Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+      for (const d of channels) for (let i = i0; i < i1; i++) {
+        if (d[i] < lo) lo = d[i];
+        if (d[i] > hi) hi = d[i];
+      }
+    } else {
+      const b0 = Math.floor(i0 / BIN), b1 = Math.ceil(i1 / BIN);
+      for (let b = b0; b < b1; b++) {
+        if (p.min[b] < lo) lo = p.min[b];
+        if (p.max[b] > hi) hi = p.max[b];
+      }
+    }
     if (hi < lo) continue;
-    const top = mid - hi * amp;
-    const hh = Math.max(1, (hi - lo) * amp);
-    ctx.fillRect(x + px, top, 1, hh);
+    ctx.fillRect(x + px, mid - hi * amp, 1, Math.max(1, (hi - lo) * amp));
   }
 }

@@ -1,6 +1,14 @@
 /** Seconds between song steps. Constant-tempo playback avoids looking up the map at note rate. */
 export const secondsBetween = (tempo, sd, a, b) => tempo ? tempo.timeAt(b) - tempo.timeAt(a) : (b - a) * sd;
 
+/** Map the displayed clip to its source, in seconds before reversal or pitch compensation. */
+export function clipSourceTime(clip, step, sd, tempo) {
+  const offset = clip.offset || 0;
+  return clip.stretch?.bpm > 0
+    ? (offset + step - clip.start) * 15 / clip.stretch.bpm
+    : secondsBetween(tempo, sd, clip.start - offset, step);
+}
+
 /**
  * Play one continuous source through tempo changes. Natural audio follows elapsed seconds;
  * a tempo-locked loop consumes one source sixteenth per project step. Transposition uses
@@ -25,13 +33,12 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo)
     into,
     rate: pitch,
   };
-  let sourceOffset = elapsed(start - offset, lo) * pitch;
+  let sourceOffset = clipSourceTime(clip, lo, sd, tempo) * pitch;
   let speed = 1 / pitch;
   let warp = null;
   if (unit) {
     if (st.mode === 'resample') {
       options.rate = unit / sd * pitch;
-      sourceOffset = (offset + lo - start) * unit * pitch;
       if (tempo) {
         let rate = options.rate;
         for (let step = Math.floor(lo) + 1; step < end; step++) {

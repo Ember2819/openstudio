@@ -3,6 +3,7 @@ import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '..
 import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
 import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
+import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -100,10 +101,11 @@ export const tools = [
     inputSchema: obj({ clips: arr(NEW_CLIP, 'Clips to place', { minItems: 1, maxItems: 500 }) }, ['clips']),
     annotations: { ...WRITE, title: 'Add clips' },
     async run(a, app) {
-      const { store, engine, transport } = app;
+      const { store, engine } = app;
       // resolve everything first (audio needs decoding) so a bad entry changes nothing
       const unchanged = a.clips.some((c) => c.type === 'audio') && watchProject(store);
       const planned = [];
+      const lengths = new Map();
       for (const [i, c] of a.clips.entries()) {
         playlistTrackOf(store, c.track);
         const at = `clips[${i}]`;
@@ -119,18 +121,27 @@ export const tools = [
           const buf = await engine.ensureSample(c.sample);
           app.signal?.throwIfAborted();
           if (!buf) fail(`${at}: sample ${c.sample} could not be decoded`);
-          planned.push({ type: 'audio', sampleId: c.sample, len: Math.max(0.25, transport.tempo.stepsForDuration(c.start, buf.duration) - (c.offset ?? 0)), ...(c.gain !== undefined ? { gain: c.gain } : {}) });
+          if (c.length == null) lengths.set(i, buf.duration);
+          planned.push({ type: 'audio', sampleId: c.sample, len: 0.25, ...(c.gain !== undefined ? { gain: c.gain } : {}) });
         } else {
           if (c.automation === undefined) fail(`${at}: automation clips need automation`);
           planned.push({ type: 'auto', autoId: automationOf(store, c.automation).id, len: automationOf(store, c.automation).len });
         }
       }
       if (unchanged && !unchanged()) fail('The project changed while decoding clips. Try again.');
-      const made = edit(store, () => a.clips.map((c, i) => {
-        const p = planned[i];
-        const clip = store.addClip({ ...p, track: c.track, start: c.start, len: c.length ?? p.len, offset: c.offset ?? 0 });
-        return clipInfo(clip);
-      }));
+      const made = edit(store, () => {
+        const added = a.clips.map((c, i) => {
+          const p = planned[i];
+          return store.addClip({ ...p, track: c.track, start: c.start, len: c.length ?? p.len, offset: c.offset ?? 0 });
+        });
+        // Include tempo automation placed by this call, regardless of input order.
+        const map = new TempoMap(store, 'song');
+        for (const [i, duration] of lengths) {
+          const clip = added[i];
+          clip.len = map.stepsForDuration(clip.start, duration, clip.offset);
+        }
+        return added.map(clipInfo);
+      });
       store.emit('playlist');
       return { added: made, endStep: store.playlistEndStep() };
     },

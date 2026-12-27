@@ -63,8 +63,10 @@ export function tempoCuts(clips) {
  * tempo was changed, or the transport mode flipped.
  */
 export class TempoMap {
-  constructor(store) {
+  // Playlist edits always use song time, even while previewing a pattern.
+  constructor(store, mode = null) {
     this.store = store;
+    this.mode = mode;
     this.key = '';
     this.clips = [];
     this.runs = null;
@@ -80,9 +82,9 @@ export class TempoMap {
   }
 
   /** Does the tempo change anywhere? */
-  get varies() { this._refresh(); return this.store.project.mode === 'song' && this.clips.length > 0; }
+  get varies() { this._refresh(); return (this.mode ?? this.store.project.mode) === 'song' && this.clips.length > 0; }
 
-  bpm(step) { this._refresh(); return bpmAt(this.store, Math.floor(step + 1e-9), this.clips); }
+  bpm(step) { this._refresh(); return bpmAt(this.store, Math.floor(step + 1e-9), this.clips, this.mode ?? this.store.project.mode); }
 
   /** Length of one step (seconds) at `step`. */
   stepDur(step) { return 60 / this.bpm(step) / STEPS_PER_BEAT; }
@@ -111,7 +113,7 @@ export class TempoMap {
       for (let j = 1; j < sums.length; j++) {
         const a = start + (j - 1) * stride;
         const n = Math.min(stride, end - a);
-        const bpm = bpmAt(this.store, a + (n - 1) / 2, this.clips);
+        const bpm = bpmAt(this.store, a + (n - 1) / 2, this.clips, this.mode ?? this.store.project.mode);
         sums[j] = sums[j - 1] + n * 60 / bpm / STEPS_PER_BEAT;
       }
       runs.push({ start, time, sums, stride, end });
@@ -135,8 +137,8 @@ export class TempoMap {
   }
 
   /** Audio clips end at the last frame, including under a tempo ramp. */
-  stepsForDuration(start, seconds) {
-    const length = this.stepAt(this.timeAt(start) + seconds) - start;
+  stepsForDuration(start, seconds, offset = 0) {
+    const length = this.stepAt(this.timeAt(start - offset) + seconds) - start;
     return Math.max(0.25, Math.round(length * 1e6) / 1e6);
   }
 

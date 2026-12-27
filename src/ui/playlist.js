@@ -390,17 +390,8 @@ export function createPlaylist(app) {
     if (type === 'pattern') drawMiniNotes(ctx, c, look.pat, x, bodyY, w, bodyH, px, patInfo, gw, ink);
     else if (type === 'audio') {
       if (look.sample?.buffer) {
-        const sd = stepSeconds();
-        if (c.reverse) {
-          // mirror the waveform drawing: reversed audio reads right to left
-          ctx.save();
-          ctx.translate(2 * x + w, 0);
-          ctx.scale(-1, 1);
-        }
-        // a tempo-following clip covers more (or less) of the sample than its length at the project tempo
-        const k = c.stretch?.bpm > 0 ? store.project.bpm / c.stretch.bpm : 1;
-        drawWaveform(ctx, look.sample.buffer, x, bodyY, w, bodyH, c.offset * sd * k, (c.offset + c.len) * sd * k, 0, gw);
-        if (c.reverse) ctx.restore();
+        const map = transport.songTempo;
+        drawWaveform(ctx, look.sample.buffer, c, x, bodyY, w, bodyH, gw, stepSeconds(), map.varies ? map : null);
       }
       // fades: shade the faded corners
       ctx.fillStyle = 'rgba(0,0,0,.35)';
