@@ -27,13 +27,3 @@ export function fitSelection(width, height, bounds) {
     y: Math.max(0, (top + bottom) * row / 2 - height / 2),
   };
 }
-
-// Don't iterate through 30k steps per screen when zoomed out. The tick
-// interval always divides the bar or is a power-of-two multiple of it.
-export function playlistGrid(scale, beat, bar) {
-  const multiple = (px) => 2 ** Math.max(0, Math.ceil(Math.log2(px / (scale * bar))));
-  const major = bar * multiple(40);
-  const barLine = bar * multiple(6);
-  const interval = scale >= 12 ? 1 : beat * scale >= 18 ? beat : barLine;
-  return { interval, major, barLine };
-}

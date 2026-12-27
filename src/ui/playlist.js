@@ -8,7 +8,7 @@ import { promptDialog, formDialog, messageDialog } from './dialog.js';
 import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { guessLoopBpm } from '../audio/stretch.js';
 import { createSnapSelect } from './snapselect.js';
-import { snapSize, snapRound, snapFloor } from './snap.js';
+import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
 import { sizeCanvas, roundRect } from './draw.js';
 import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
@@ -19,7 +19,7 @@ import { keymap } from '../keymap.js';
 import { clipMuted, playlistSolo, MAX_STEP } from '../timeline.js';
 import { showToast } from './toast.js';
 import { clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, trimClip } from '../clipedit.js';
-import { fitSelection, laneHeight, overviewScale, playlistGrid, MIN_SCALE, MAX_SCALE } from './playlistview.js';
+import { fitSelection, laneHeight, overviewScale, MIN_SCALE, MAX_SCALE } from './playlistview.js';
 
 const RULER_H = 26;
 const CLIP_HEAD = 18;
@@ -330,7 +330,7 @@ export function createPlaylist(app) {
     const px = pxStep();
     ctx.clearRect(0, 0, gw, gh);
 
-    const { interval, barLine } = playlistGrid(px, BEAT(), BAR());
+    const { lines, barLine } = timeGrid(sx, gw, px, BEAT(), BAR(), snap());
     const barPx = barLine * px;
     const b0 = Math.floor(sx / barPx);
     const b1 = Math.ceil((sx + gw) / barPx);
@@ -346,16 +346,8 @@ export function createPlaylist(app) {
       const y = Math.round(t * trackHeight - sy) + 0.5;
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(gw, y); ctx.stroke();
     }
-    const s0 = Math.floor(sx / px / interval) * interval;
-    const s1 = Math.ceil((sx + gw) / px);
-    for (let s = s0; s <= s1; s += interval) {
-      let color = null;
-      if (s % barLine === 0) color = T.gridLineBar;
-      else if (s % BEAT() === 0 && px * BEAT() >= 18) color = T.gridLineBeat;
-      else if (px >= 12) color = T.gridLineStep;
-      if (!color) continue;
-      ctx.strokeStyle = color;
-      const x = Math.round(s * px - sx) + 0.5;
+    for (const { x, level } of lines) {
+      ctx.strokeStyle = level === 'bar' ? T.gridLineBar : level === 'beat' ? T.gridLineBeat : T.gridLineStep;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, gh); ctx.stroke();
     }
     const solo = playlistSolo(store.project);
@@ -589,18 +581,13 @@ export function createPlaylist(app) {
 
     ctx.font = '10px "Noto Sans", sans-serif';
     ctx.textBaseline = 'middle';
-    const { interval, major: labelStep, barLine } = playlistGrid(px, BEAT(), BAR());
-    const s0 = Math.floor(sx / px / interval) * interval;
-    const s1 = Math.ceil((sx + gw) / px);
-    for (let s = s0; s <= s1; s += interval) {
-      const x = Math.round(s * px - sx) + 0.5;
-      if (s % barLine === 0) {
-        const bar = s / BAR();
-        const major = s % labelStep === 0;
-        ctx.strokeStyle = major ? T.rulerMajor : T.rulerMinor;
-        ctx.beginPath(); ctx.moveTo(x, major ? 4 : 14); ctx.lineTo(x, RULER_H); ctx.stroke();
-        if (major) { ctx.fillStyle = T.rulerText; ctx.fillText(String(bar + 1), x + 4, 10); }
-      } else if (s % BEAT() === 0 && px * BEAT() >= 18) {
+    const { lines } = timeGrid(sx, gw, px, BEAT(), BAR(), snap());
+    for (const { step, x, level, label } of lines) {
+      if (level === 'bar') {
+        ctx.strokeStyle = label ? T.rulerMajor : T.rulerMinor;
+        ctx.beginPath(); ctx.moveTo(x, label ? 4 : 14); ctx.lineTo(x, RULER_H); ctx.stroke();
+        if (label) { ctx.fillStyle = T.rulerText; ctx.fillText(String(Math.round(step / BAR()) + 1), x + 4, 10); }
+      } else if (level === 'beat') {
         ctx.strokeStyle = T.rulerTick;
         ctx.beginPath(); ctx.moveTo(x, 17); ctx.lineTo(x, RULER_H); ctx.stroke();
       }

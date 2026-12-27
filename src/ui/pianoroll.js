@@ -3,7 +3,7 @@ import { showToast } from './toast.js';
 import { icon } from './icons.js';
 import { showMenuBelow } from './menu.js';
 import { createSnapSelect } from './snapselect.js';
-import { snapSize, snapRound, snapFloor } from './snap.js';
+import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
 import { sizeCanvas, roundRect } from './draw.js';
 import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
@@ -240,13 +240,14 @@ export function createPianoRoll(app) {
 
   function draw() {
     if (!sizes.gw) return;
-    drawGrid();
-    drawRuler();
+    const { lines } = timeGrid(scroller.scrollLeft, sizes.gw, S.px, BEAT(), BAR(), snap());
+    drawGrid(lines);
+    drawRuler(lines);
     drawKeys();
-    drawVelocity();
+    drawVelocity(lines);
   }
 
-  function drawGrid() {
+  function drawGrid(lines) {
     const ctx = g2.grid;
     const { gw, gh } = sizes;
     const sx = scroller.scrollLeft;
@@ -281,20 +282,8 @@ export function createPianoRoll(app) {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(gw, y); ctx.stroke();
     }
 
-    // vertical lines
-    const q0 = Math.floor(sx / px / 0.25);
-    const q1 = Math.ceil((sx + gw) / px / 0.25);
-    for (let q = q0; q <= q1; q++) {
-      const step = q * 0.25;
-      const x = Math.round(step * px - sx) + 0.5;
-      let color = null;
-      if (step % BAR() === 0) color = T.gridLineBar;
-      else if (step % BEAT() === 0) color = T.gridLineBeat;
-      else if (Number.isInteger(step) && px >= 9) color = T.gridLineStep;
-      else if (step % 0.5 === 0 && px >= 36) color = T.gridLineSub;
-      else if (px >= 72) color = T.gridLineQ;
-      if (!color) continue;
-      ctx.strokeStyle = color;
+    for (const { x, level } of lines) {
+      ctx.strokeStyle = level === 'bar' ? T.gridLineBar : level === 'beat' ? T.gridLineBeat : level === 'step' ? T.gridLineStep : T.gridLineSub;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, gh); ctx.stroke();
     }
 
@@ -381,33 +370,24 @@ export function createPianoRoll(app) {
     }
   }
 
-  function drawRuler() {
+  function drawRuler(lines) {
     const ctx = g2.ruler;
     const { gw } = sizes;
-    const sx = scroller.scrollLeft;
-    const px = S.px;
-    const grad = ctx.createLinearGradient(0, 0, 0, RULER_H);
-    grad.addColorStop(0, T.rulerA); grad.addColorStop(1, T.rulerB);
-    ctx.fillStyle = grad;
+    ctx.fillStyle = T.rulerA;
     ctx.fillRect(0, 0, gw, RULER_H);
     ctx.font = '10px "Noto Sans", sans-serif';
     ctx.textBaseline = 'middle';
-    const s0 = Math.floor(sx / px);
-    const s1 = Math.ceil((sx + gw) / px);
-    for (let s = s0; s <= s1; s++) {
-      const x = Math.round(s * px - sx) + 0.5;
-      if (s % BAR() === 0) {
-        ctx.strokeStyle = T.rulerMajor;
-        ctx.beginPath(); ctx.moveTo(x, 3); ctx.lineTo(x, RULER_H); ctx.stroke();
+    const bar = BAR(), beat = BEAT();
+    for (const { x, step, level, label } of lines) {
+      const height = level === 'bar' ? label ? 18 : 11 : level === 'beat' ? 9 : 4;
+      ctx.strokeStyle = label ? T.rulerMajor : height > 4 ? T.rulerMinor : T.rulerTick;
+      ctx.beginPath(); ctx.moveTo(x, RULER_H - height); ctx.lineTo(x, RULER_H); ctx.stroke();
+      if (label) {
         ctx.fillStyle = T.rulerText;
-        ctx.fillText(String(s / BAR() + 1), x + 4, 8);
-      } else if (s % BEAT() === 0 && px * 4 >= 28) {
-        ctx.strokeStyle = T.rulerMinor;
-        ctx.beginPath(); ctx.moveTo(x, 12); ctx.lineTo(x, RULER_H); ctx.stroke();
-        if (px * 4 >= 64) { ctx.fillStyle = T.rulerTextDim; ctx.fillText(`${Math.floor(s / BAR()) + 1}.${(s % BAR()) / BEAT() + 1}`, x + 3, 8); }
-      } else if (px >= 14) {
-        ctx.strokeStyle = T.rulerTick;
-        ctx.beginPath(); ctx.moveTo(x, 16); ctx.lineTo(x, RULER_H); ctx.stroke();
+        ctx.fillText(String(Math.round(step / bar) + 1), x + 4, 9);
+      } else if (level === 'beat' && S.px * beat >= 60) {
+        ctx.fillStyle = T.rulerTextDim;
+        ctx.fillText(`${Math.floor(step / bar) + 1}.${Math.round((step % bar) / beat) + 1}`, x + 3, 9);
       }
     }
     ctx.strokeStyle = T.gridEdge;
@@ -478,7 +458,7 @@ export function createPianoRoll(app) {
     ctx.beginPath(); ctx.moveTo(KEYS_W - 0.5, 0); ctx.lineTo(KEYS_W - 0.5, sizes.gh); ctx.stroke();
   }
 
-  function drawVelocity() {
+  function drawVelocity(lines) {
     const ctx = g2.vel;
     const { gw } = sizes;
     const sx = scroller.scrollLeft;
@@ -486,14 +466,8 @@ export function createPianoRoll(app) {
     ctx.clearRect(0, 0, gw, VEL_H);
     ctx.fillStyle = T.gridBg;
     ctx.fillRect(0, 0, gw, VEL_H);
-    const q0 = Math.floor(sx / px);
-    const q1 = Math.ceil((sx + gw) / px);
-    for (let s = q0; s <= q1; s++) {
-      const bar = s % BAR() === 0;
-      const beat = s % BEAT() === 0;
-      if (!bar && !beat && px < 9) continue;
-      ctx.strokeStyle = bar ? T.gridLineBar : beat ? T.gridLineBeat : T.gridLineStep;
-      const x = Math.round(s * px - sx) + 0.5;
+    for (const { x, level } of lines) {
+      ctx.strokeStyle = level === 'bar' ? T.gridLineBar : level === 'beat' ? T.gridLineBeat : level === 'step' ? T.gridLineStep : T.gridLineSub;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, VEL_H); ctx.stroke();
     }
     const endX = store.patternSteps(pat()) * px - sx;
