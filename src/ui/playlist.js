@@ -19,7 +19,8 @@ import { sizeCanvas, roundRect } from './draw.js';
 import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
 import { createClipHandles } from './cliphandles.js';
-import { curveAt, automationName } from '../automation.js';
+import { automationName } from '../automation.js';
+import { curvePath } from './curvepath.js';
 import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
 import { keymap } from '../keymap.js';
 import { clipMuted, playlistSolo, MAX_STEP } from '../timeline.js';
@@ -567,13 +568,9 @@ export function createPlaylist(app) {
     const x0 = Math.max(0, -x);
     const x1 = Math.min(w, gw - x);
     ctx.beginPath();
-    let started = false;
-    for (let dx = x0; dx <= x1; dx += 2) {
-      const v = curveAt(auto.points, dx / px + (c.offset || 0));
-      const yy = bodyY + 3 + (bodyH - 6) * (1 - v);
-      if (!started) { ctx.moveTo(x + dx, yy); started = true; } else ctx.lineTo(x + dx, yy);
-    }
-    if (!started) return;
+    const offset = c.offset || 0;
+    if (!curvePath(ctx, auto.points, offset + x0 / px, offset + x1 / px, x + x0, x + x1,
+      bodyY + 3, bodyY + bodyH - 3)) return;
     ctx.strokeStyle = ink;
     ctx.lineWidth = 1.5;
     ctx.stroke();
