@@ -35,7 +35,7 @@ function commitMix(app, draft) {
       const m = p.mixer[i];
       if (JSON.stringify(m) === JSON.stringify(next)) continue;
       for (let slot = 0; slot < m.fx.length; slot++) {
-        if (m.fx[slot]?.auto || next.fx[slot]?.auto) store.replaceEffect(i, slot, next.fx[slot]);
+        if (JSON.stringify(m.fx[slot]) !== JSON.stringify(next.fx[slot])) store.replaceEffect(i, slot, next.fx[slot]);
       }
       Object.assign(m, { ...next, fx: m.fx });
     }

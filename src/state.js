@@ -530,6 +530,7 @@ export class Store extends Emitter {
       delete m.master;
       delete m.group;
       delete m.bus;
+      delete m.autoMix;
     });
   }
 

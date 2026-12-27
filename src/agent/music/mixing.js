@@ -1,7 +1,5 @@
-// Role-based mixing: where every kind of part belongs in level, stereo field, tone and space. Applies a sensible
-// starting mix (own mixer track per channel, high-pass and compression where they help, shared reverb and delay
-// buses, a gentle master chain). Effects it creates are tagged `auto` so running it again replaces them
-// instead of piling up, and never touches effects the user added.
+// Role-based mix settings, shared returns and a gentle master chain.
+import { dedicatedInsert, mixerSources } from '../../mixersources.js';
 import { MIX_ROLES } from './styles.js';
 import { roleOf } from './roles.js';
 import { defaultEffectParams, compressorMakeupDb } from '../../audio/effects.js';
@@ -30,83 +28,145 @@ export function gainToFader(g) {
 /** Send level (fader law) that gives a wet amount of `g` as a linear gain. */
 const sendLevel = (g) => Math.round(gainToFader(Math.max(0.001, g)) * 1000) / 1000;
 
-const clearAuto = (m) => { m.fx = m.fx.map((s) => (s?.auto ? null : s)); };
-function addAuto(m, type, params = {}) {
-  const slot = m.fx.findIndex((s) => !s);
-  if (slot < 0) return false;
-  m.fx[slot] = { type, params: { ...defaultEffectParams(type), ...params }, on: true, auto: true };
-  return true;
+// Record the last values written by the planner. A changed parameter, bypass,
+// moved/deleted effect, MIDI binding or automation clip gives the slot to the
+// user. Old projects without these records are treated conservatively too.
+function planState(m) {
+  const record = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  return m.autoMix = { effects: record(m.autoMix?.effects), sends: record(m.autoMix?.sends) };
 }
 
-/** Find or create the shared reverb / delay bus. Returns its mixer track, or null when there is no room. */
-function ensureBus(store, kind, name, params) {
-  const mixer = store.project.mixer;
+function updateEffects(m, input, wanted) {
+  const { effects } = planState(m);
+  const pending = new Map(wanted);
+  for (const [type, prev] of Object.entries(effects)) {
+    const k = prev?.slot;
+    const fx = m.fx[k];
+    if (!Number.isInteger(k) || !fx?.auto || !fx.on || fx.type !== type ||
+        input.slots.has(k) || JSON.stringify(fx.params) !== JSON.stringify(prev.params)) {
+      pending.delete(type);
+      continue;
+    }
+    if (!pending.has(type)) {
+      m.fx[k] = null;
+      delete effects[type];
+    }
+  }
+  for (const [type, values] of pending) {
+    const existing = effects[type]?.slot;
+    if (existing == null && m.fx.some((fx) => fx?.type === type)) continue;
+    const k = existing ?? m.fx.findIndex((fx) => !fx);
+    if (k < 0) continue;
+    const params = { ...defaultEffectParams(type), ...values };
+    m.fx[k] = { type, params, on: true, auto: true };
+    effects[type] = { slot: k, params: { ...params } };
+  }
+  return m.fx.filter((s) => s?.auto).map((s) => s.type);
+}
+
+function ensureBus(store, inputs, kind, name, params) {
+  const { mixer } = store.project;
   let i = mixer.findIndex((m, k) => k > 0 && m.bus === kind);
-  if (i < 0) i = store.freeMixerTrack() ?? -1;
-  if (i < 0) return null;
+  if (i < 0) {
+    i = store.freeMixerTrack();
+    if (!i) return null;
+    const m = mixer[i];
+    m.bus = kind;
+    m.name = name;
+  } else {
+    const m = mixer[i], src = inputs[i];
+    // A return might have become a submix, an instrument strip or a dry
+    // route. Don't start sending more audio or put a deleted effect back.
+    if (src.channels.length || src.pads.length || src.lanes.length || m.master === false ||
+        m.mute || !m.fx.some((fx) => fx?.type === kind && fx.on)) return null;
+  }
   const m = mixer[i];
-  m.bus = kind;
-  if (/^Insert \d+$/.test(m.name) || m.name === name) m.name = name;
-  clearAuto(m);
-  addAuto(m, kind, params);
-  m.vol = 0.8;
-  m.pan = 0;
+  updateEffects(m, inputs[i], [[kind, params]]);
   return i;
 }
 
-/**
- * Apply the starting mix to every channel. opts: { style, bpm } for the room and delay timing.
- * Returns what it did per channel.
- */
+function updateSend(store, i, dest, amount) {
+  if (dest == null) return;
+  const m = store.project.mixer[i];
+  const { sends } = m.autoMix;
+  // Only change a route we created, at the level we left it. This catches
+  // deleted sends as well as manually adjusted ones (including level zero).
+  if (m.master === false || m.sends[dest] !== sends[dest]) return;
+  if (amount > 0 && !store.wouldCycle(i, dest)) {
+    sends[dest] = m.sends[dest] = sendLevel(amount);
+  } else if (!amount) {
+    delete sends[dest];
+    delete m.sends[dest];
+  }
+}
+
+function roleEffects(role, plan) {
+  const effects = [];
+  if (plan.hp > 0) effects.push(['filter', { mode: 'highpass', cutoff: plan.hp, res: 0.7 }]);
+  if (plan.comp) effects.push(['compressor', comp(plan.comp)]);
+  if (plan.width) effects.push(['stereo', { width: plan.width }]);
+  if (role === 'pad') effects.push(['chorus', { rate: 0.4, depth: 0.45, mix: 0.28 }]);
+  return effects;
+}
+
+/** Apply a starting mix once per dedicated insert. Shared paths stay intact. */
 export function applyMixPlan(app, { style, bpm }) {
   const { store, engine } = app;
   const proj = store.project;
-  const space = SPACE[style] ?? DEFAULT_SPACE;
+  const space = Object.hasOwn(SPACE, style) ? SPACE[style] : DEFAULT_SPACE;
   const touched = new Set([0]);
 
-  const rev = ensureBus(store, 'reverb', 'Reverb', { size: space.size, pre: 0.02, damp: 0.5, mix: 1 });
-  const del = ensureBus(store, 'delay', 'Delay', { time: Math.round((60000 / bpm) * 0.75), feedback: 0.38, tone: 3800, mix: 1 });
+  // Give instruments priority when we don't have room for all the returns.
+  const used = store.usedMixerTracks();
+  let free = 1;
+  for (const ch of proj.channels) {
+    if (ch.mixer !== 0) continue;
+    while (used.has(free)) free++;
+    if (free >= proj.mixer.length) break;
+    ch.mixer = free++;
+    proj.mixer[ch.mixer].name = ch.name;
+  }
+  const inputs = mixerSources(proj);
+  const rev = ensureBus(store, inputs, 'reverb', 'Reverb', { size: space.size, pre: 0.02, damp: 0.5, mix: 1 });
+  let time = 45000 / Math.max(10, bpm);
+  while (time > 1200) time /= 2; // retain a tempo division at very low BPM
+  const del = ensureBus(store, inputs, 'delay', 'Delay', { time: Math.round(time), feedback: 0.38, tone: 3800, mix: 1 });
   if (rev) touched.add(rev);
   if (del) touched.add(del);
 
-  const seen = new Map(); // role -> how many channels already placed (alternates their pan)
+  const seen = new Map();
   const rows = [];
   for (const ch of proj.channels) {
     const role = roleOf(ch);
     const plan = MIX_ROLES[role] ?? MIX_ROLES.chords;
-    if (ch.mixer === 0) {
-      const free = store.freeMixerTrack();
-      if (free != null) { ch.mixer = free; if (/^Insert \d+$/.test(proj.mixer[free].name)) proj.mixer[free].name = ch.name; }
-    }
     const i = ch.mixer;
-    if (i === 0) { rows.push({ channel: ch.id, name: ch.name, role, note: 'no free mixer track: left on the master' }); continue; }
-    const shared = proj.channels.filter((c) => c.mixer === i).length > 1;
+    const row = { channel: ch.id, name: ch.name, role, mixer: i };
+    rows.push(row);
+    if (!dedicatedInsert(proj, inputs, ch)) {
+      row.note = i ? 'Kept a shared or grouped insert' : 'No free insert. Kept the master route.';
+      continue;
+    }
     const n = seen.get(role) ?? 0;
     seen.set(role, n + 1);
     const m = proj.mixer[i];
-    clearAuto(m);
-    m.vol = plan.vol;
-    m.pan = Math.round((n % 2 === 0 ? 1 : -1) * plan.pan * 100) / 100;
-    if (plan.hp > 0) addAuto(m, 'filter', { mode: 'highpass', cutoff: plan.hp, res: 0.7 });
-    if (plan.comp) addAuto(m, 'compressor', comp(plan.comp));
-    if (plan.width) addAuto(m, 'stereo', { width: plan.width });
-    if (role === 'pad') addAuto(m, 'chorus', { rate: 0.4, depth: 0.45, mix: 0.28 });
-    m.sends = Object.fromEntries(Object.entries(m.sends ?? {}).filter(([to]) => Number(to) !== rev && Number(to) !== del));
-    if (rev && plan.send[0] > 0 && !shared && !store.wouldCycle(i, rev)) m.sends[rev] = sendLevel(Math.min(0.6, plan.send[0] * space.rev));
-    if (del && plan.send[1] > 0 && !shared && !store.wouldCycle(i, del)) m.sends[del] = sendLevel(Math.min(0.5, plan.send[1] * space.del));
+    if (!inputs[i].controls.has('vol') && m.vol > 0) m.vol = plan.vol;
+    if (!inputs[i].controls.has('pan')) m.pan = Math.round((n % 2 === 0 ? 1 : -1) * plan.pan * 100) / 100;
+    row.effects = updateEffects(m, inputs[i], roleEffects(role, plan));
+    updateSend(store, i, rev, Math.min(0.6, plan.send[0] * space.rev));
+    updateSend(store, i, del, Math.min(0.5, plan.send[1] * space.del));
     touched.add(i);
-    rows.push({ channel: ch.id, name: ch.name, role, mixer: i, fader: m.vol, pan: m.pan, effects: m.fx.filter((s) => s?.auto).map((s) => s.type), sends: Object.keys(m.sends).length ? { reverb: rev != null ? m.sends[rev] ?? 0 : 0, delay: del != null ? m.sends[del] ?? 0 : 0 } : undefined });
+    row.fader = m.vol;
+    row.pan = m.pan;
+    if (Object.keys(m.sends).length) row.sends = { reverb: m.sends[rev] ?? 0, delay: m.sends[del] ?? 0 };
   }
 
-  // gentle bus compression and a safety limiter on the master
-  const master = proj.mixer[0];
-  clearAuto(master);
-  addAuto(master, 'compressor', comp({ threshold: -14, ratio: 2, attack: 0.03, release: 0.25, gain: 1.5 }));
-  addAuto(master, 'limiter', { ceiling: -1, release: 0.08, gain: 0 });
-
+  const master = updateEffects(proj.mixer[0], inputs[0], [
+    ['compressor', comp({ threshold: -14, ratio: 2, attack: 0.03, release: 0.25, gain: 1.5 })],
+    ['limiter', { ceiling: -1, release: 0.08, gain: 0 }],
+  ]);
   for (const t of touched) engine.syncFx?.(t);
   store.emit('mixer');
   store.emit('mixerSelection');
   store.emit('channels');
-  return { channels: rows, buses: { reverb: rev, delay: del }, master: master.fx.filter((s) => s?.auto).map((s) => s.type) };
+  return { channels: rows, buses: { reverb: rev, delay: del }, master };
 }

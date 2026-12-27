@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { link } from '../src/controllers.js';
 import { autoMix } from '../src/agent/automix.js';
 import { makeApp, call } from './agent-fixture.mjs';
 
@@ -122,4 +123,105 @@ test('sparse arrangements produce bounded reports that respect muted and soloed 
   assert.equal(report.channels[0].notes, 1);
   assert.equal(report.channels[1].muted, true);
   assert.equal(report.channels[2].muted, true);
+});
+
+test('the last channel on a shared, grouped, pad or audio insert cannot recolor the entire submix', async () => {
+  for (const reason of ['channel', 'routed pad', 'lane', 'receive', 'group']) {
+    const app = makeApp();
+    const p = app.store.project;
+    const m = p.mixer[1];
+    Object.assign(m, { pan: -0.6, vol: 0.34, sends: { 10: 0.2 } });
+    if (reason === 'channel') p.channels[2].mixer = 1;
+    if (reason === 'routed pad') app.store._addChannel({ name: 'Kit', type: 'pads', mixer: 9 }).pads[3].mixer = 1;
+    if (reason === 'lane') p.playlist.tracks[22].mixer = 1;
+    if (reason === 'receive') p.mixer[4].sends[1] = 0.66;
+    if (reason === 'group') m.group = 2;
+    const before = structuredClone(m);
+    const { plan } = await call(app, 'auto_mix', { calibrate: false });
+    assert.match(plan.channels[0].note, /shared|grouped/);
+    assert.deepEqual(m, before, reason);
+  }
+});
+
+test('remixing respects hand-adjusted sends, levels, deleted routes and edited or disabled slots after reopening', async () => {
+  const app = makeApp();
+  const s = app.store;
+  const { buses } = (await call(app, 'auto_mix', { calibrate: false })).plan;
+  const { reverb: bus, delay } = buses;
+  const p = s.project;
+  p.mixer[2].sends[bus] = 0.12;
+  p.mixer[1].sends[delay] = 0;
+  delete p.mixer[3].sends[bus];
+  Object.assign(p.mixer[bus], { vol: 0.53, pan: -0.5 });
+  p.mixer[bus].fx[0].params.size = 4.15;
+  p.mixer[2].fx[0].params.cutoff = 712;
+  p.mixer[3].fx[0].on = false;
+  p.mixer[4].master = false;
+  delete p.mixer[4].sends[bus];
+  s.replaceEffect(0, 1, null);
+  s.load(s.serialize());
+  const { mixer } = s.project;
+  const before = s.snapshot();
+  await call(app, 'auto_mix', { style: 'ambient', calibrate: false });
+  assert.equal(mixer[bus].vol, 0.53);
+  assert.equal(mixer[bus].pan, -0.5);
+  assert.equal(mixer[bus].fx[0].params.size, 4.15);
+  assert.equal(mixer[2].fx[0].params.cutoff, 712);
+  assert.equal(mixer[3].fx[0].on, false);
+  assert.equal(mixer[2].sends[bus], 0.12);
+  assert.equal(mixer[1].sends[delay], 0);
+  assert.equal(mixer[3].sends[bus], undefined);
+  assert.equal(mixer[4].sends[bus], undefined);
+  assert.equal(mixer[0].fx.filter(Boolean).length, 1);
+  assert.equal(s.snapshot(), before);
+  await call(app, 'auto_mix', { style: 'ambient', calibrate: false });
+  assert.equal(s.snapshot(), before);
+  assert.equal(s.undoStack.length, 0, 'preserved all changes, so nothing to undo');
+});
+
+test('MIDI and automation own their controls through role changes and bus reuse', async () => {
+  const app = makeApp();
+  const s = app.store, p = s.project;
+  const { buses } = (await call(app, 'auto_mix', { calibrate: false })).plan;
+  const filter = p.mixer[2].fx[0];
+  const target = { kind: 'fx', track: 2, slot: 0, key: 'cutoff' };
+  await call(app, 'create_automation', { target });
+  link(s, 20, -1, { ...target, track: 3 });
+  link(s, 21, -1, { kind: 'mixer', track: 2, param: 'pan' });
+  link(s, 22, -1, { kind: 'mixer', track: 2, param: 'vol' });
+  const saved = structuredClone([p.automations, p.playlist.clips, p.controllerLinks]);
+  Object.assign(p.mixer[2], { pan: 0.75, vol: 0.41 });
+  p.channels[1].role = p.channels[2].role = 'bass';
+  p.channels[0].mixer = buses.reverb;
+  const before = structuredClone(p.mixer[buses.reverb]);
+  const { plan } = await call(app, 'auto_mix', { calibrate: false });
+  assert.equal(plan.buses.reverb, null);
+  assert.deepEqual(p.mixer[buses.reverb], before);
+  assert.equal(p.mixer[2].fx[0], filter);
+  assert.equal(p.mixer[2].pan, 0.75);
+  assert.equal(p.mixer[2].vol, 0.41);
+  assert.equal(p.mixer[3].fx[0].type, 'filter');
+  assert.deepEqual([p.automations, p.playlist.clips, p.controllerLinks], saved);
+});
+
+test('changes to untouched plan settings remain possible, with inputs first and delay in range', async () => {
+  const app = makeApp();
+  const s = app.store, p = s.project;
+  const { buses } = (await call(app, 'auto_mix', { style: 'pop', calibrate: false })).plan;
+  const amount = p.mixer[2].sends[buses.reverb];
+  p.bpm = 10;
+  p.channels[2].role = 'kick';
+  await call(app, 'auto_mix', { style: 'ambient', calibrate: false });
+  assert.ok(p.mixer[2].sends[buses.reverb] > amount);
+  assert.equal(p.mixer[buses.delay].fx[0].params.time, 1125);
+  assert.equal(p.mixer[buses.reverb].fx[0].params.size, 5.5);
+  assert.equal(p.mixer[3].sends[buses.reverb], undefined);
+  assert.deepEqual(p.mixer[3].fx.filter(Boolean).map((f) => f.type), ['compressor']);
+  s.resetMixer();
+  assert.ok(p.mixer.every((m) => !m.autoMix));
+  p.channels[0].mixer = 0;
+  p.mixer.slice(2).forEach((m) => { m.color = '#efe54a'; });
+  const { plan } = await call(app, 'auto_mix', { calibrate: false });
+  assert.equal(p.channels[0].mixer, 1);
+  assert.deepEqual(plan.buses, { reverb: null, delay: null });
 });
