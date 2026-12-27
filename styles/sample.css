@@ -67,7 +67,8 @@
 .ac-play { min-width: 91px; }
 .ac-duration, .ac-fade-time { color: var(--text-2); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 .ac-timing, .ac-mode, .ac-fades, .ac-fields { display: grid; gap: 10px; }
-.ac-timing { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ac-timing { grid-template-columns: 1.05fr 1.4fr repeat(4, minmax(0, 1fr)); }
+.ac-timing > * { min-width: 0; }
 .ac-mode { grid-template-columns: 1.65fr 1fr 2.2fr; align-items: end; }
 .ac-mode-hint { color: var(--text-dim); font-size: 11.5px; line-height: 1.4; }
 .ac-fades { border-top: 1px solid var(--line-soft); padding-top: 10px; grid-template-columns: 1fr 1fr; gap: 0; }

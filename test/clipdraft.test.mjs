@@ -24,6 +24,7 @@ test('clip changes stay in a draft until one undoable commit and never round unt
   edit.reset();
   assert.deepEqual(edit.clip, c);
   edit.change('reverse', true);
+  edit.change('track', 124);
   edit.change('fadeOutTension', -27.5);
   edit.change('fadeIn', 0.25);
   edit.change('fadeInCurve', 'equalPower');
@@ -34,6 +35,7 @@ test('clip changes stay in a draft until one undoable commit and never round unt
   assert.equal(c.fadeOutTension, -0.275);
   assert.equal(c.pitch, 0.001);
   assert.equal(c.reverse, true);
+  assert.equal(c.track, 124);
   assert.equal(store.undoStack.length, 1);
   store.undo();
   assert.equal(store.snapshot(), before);
@@ -82,7 +84,7 @@ test('automatic fade previews follow the working position and never bake in inci
 test('invalid fields and competing project edits cannot corrupt or apply a stale draft', async () => {
   const { app, c, store } = clip();
   const edit = await openClipDraft(app, c);
-  for (const [key, value] of [['start', -1], ['gain', NaN], ['len', 0], ['offset', 1e18], ['fadeIn', 100], ['pitch', -25], ['mode', 'typo']]) {
+  for (const [key, value] of [['start', -1], ['track', 125], ['track', 2.4], ['gain', NaN], ['len', 0], ['offset', 1e18], ['fadeIn', 100], ['pitch', -25], ['mode', 'typo']]) {
     assert.throws(() => edit.change(key, value));
     assert.deepEqual(edit.clip, c);
   }

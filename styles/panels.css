@@ -259,6 +259,16 @@
 .time-range .time-count { color: var(--accent); font-size: 12px; }
 .time-range .invalid { color: var(--red); }
 .time-range .modal-buttons { padding: 0; }
+.pl-placement form { width: 325px; }
+.pl-placement select, .pl-placement input[type=number], .pl-placement input[type=text] { width: 100%; font-variant-numeric: tabular-nums; }
+.pl-placement .select-field { min-width: 0; }
+.pl-placement-tools { display: flex; justify-content: space-between; align-items: center; }
+.pl-placement-tools .ex-switch input:not(:checked) { border-color: var(--border-hover); }
+.pl-placement input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.pl-placement-tools .btn { height: 26px; font-size: 12px; }
+.pl-clip-cursor { border-radius: 4px; }
+.pl-clip-cursor[aria-selected=true] { outline-color: var(--accent); }
+.win-title-extra > .pl-status:empty { display: none; }
 .pl-tools span { display: none; }
 @container playlist (min-width: 1020px) {
   .pl-tools .tbtn { width: auto; padding: 0 7px; gap: 5px; }

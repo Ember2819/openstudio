@@ -1,4 +1,5 @@
 import { clamp, gainToDb, h, rgba } from '../util.js';
+import { playlistDestinations } from './clipplacement.js';
 import { openClipDraft } from '../clipdraft.js';
 import { formatDuration, formatPosition, readPosition } from '../musicaltime.js';
 import { audibleEnd, startAudioClip } from '../audio/cliptime.js';
@@ -58,6 +59,7 @@ export async function audioClipEditor(app, original) {
     h('div', { class: 'ac-tools' }, play, duration, h('span', { class: 'se-flex' }), reverse, full),
     h('div', { class: 'ac-timing' },
       field('Start (bar:step)', inputs('start', h('input', { type: 'text', name: 'start' }))),
+      select('track', 'Track', playlistDestinations(store)),
       number('offset', 'Offset (steps)', 0, null, 0.25),
       number('len', 'Length (steps)', 0.000001, null, 0.25),
       number('gain', 'Gain (dB)', -96, 36), number('pitch', 'Pitch (st)', -24, 24)),
@@ -74,7 +76,7 @@ export async function audioClipEditor(app, original) {
     h('div', { class: 'modal-buttons ac-actions' }, reset, help, cancel, apply));
   const title = h('div', { class: 'se-heading' }, icon('wave'), 'Audio clip',
     h('span', { class: 'se-name', title: sample.name }, sample.name),
-    h('span', {}, 'Track ' + (original.track + 1) + ' · ' + buffer.sampleRate / 1000 + ' kHz'));
+    h('span', {}, buffer.sampleRate / 1000 + ' kHz'));
   const dialog = pickerDialog(title, content, 'sample-dialog ac-dialog');
   const context = wave.getContext('2d');
   let voice, frame, view;
@@ -111,6 +113,7 @@ export async function audioClipEditor(app, original) {
     paint();
     value('start', formatPosition(c.start, bar), except);
     value('len', precise(c.len), except);
+    value('track', c.track);
     value('offset', precise(c.offset || 0), except);
     value('pitch', c.pitch ?? 0, except);
     value('gain', +Math.max(-96, gainToDb(c.gain ?? 1)).toFixed(2), except);
@@ -193,7 +196,7 @@ export async function audioClipEditor(app, original) {
     const el = e.target;
     if (!el.name) return;
     const val = el.type === 'checkbox' ? el.checked : el.type === 'number' ? el.valueAsNumber
-      : el.name === 'start' ? readPosition(el.value, bar) : el.value;
+      : el.name === 'start' ? readPosition(el.value, bar) : el.name === 'track' ? Number(el.value) : el.value;
     change(el.name, val);
   });
   content.addEventListener('keydown', (e) => {

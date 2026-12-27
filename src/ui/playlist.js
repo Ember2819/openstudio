@@ -6,6 +6,8 @@ import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { messageDialog } from './dialog.js';
 import { createPlaylistRuler } from './playlistruler.js';
+import { clipPlacement } from './clipplacement.js';
+import { installPlaylistCursor } from './playlistcursor.js';
 import { createPlaylistTime } from './playlisttime.js';
 import { splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { applyTiming } from '../audio/cliprange.js';
@@ -101,6 +103,8 @@ export function createPlaylist(app) {
     }))),
   }, icon('pattern'), selPatLabel, icon('chevronDown'));
   const selectionStatus = h('span', { class: 'pl-selection', role: 'status' });
+  const status = h('span', { class: 'pr-status pl-status', role: 'status' });
+  win.titleExtra.append(status, h('span', { class: 'tb-flex' }));
 
   const handles = createClipHandles(app, S, invalidate);
   const toolbar = h('div', { class: 'pr-toolbar' },
@@ -321,6 +325,8 @@ export function createPlaylist(app) {
     const count = S.selection.size;
     const selected = count ? `${count} clip${count === 1 ? '' : 's'} selected` : '';
     if (selected !== selectionStatus.textContent) selectionStatus.textContent = selected;
+    const summary = cursor.draw();
+    if (status.textContent !== summary) status.textContent = summary;
     drawGrid();
     ruler.draw(sizes.gw);
     positionHeaders();
@@ -901,19 +907,38 @@ export function createPlaylist(app) {
     if (onScrollbar(e)) return;
     const w = world(e);
     const hit = clipAt(w.x / pxStep(), trackAt(w.y));
-    if (!hit) return;
+    if (hit) openClip(hit);
+  });
+
+  function openClip(hit) {
     const type = typeOf(hit);
     if (type === 'pattern') { store.selectPattern(hit.pat); wm.get('rack').show(); }
     else if (type === 'auto') app.actions.openAutomation(hit.autoId);
     else if (type === 'audio') { handles.clear(); audioClipEditor(app, hit); }
-  });
+  }
+
+  async function editPlacement(clip, at) {
+    if (clip && typeOf(clip) === 'audio') {
+      handles.clear();
+      await audioClipEditor(app, clip);
+      return clip;
+    }
+    const next = await clipPlacement(store, clip, at || {
+      start: snapFloor(transport.position(), snap() || 1),
+      track: trackAt(scroller.scrollTop),
+    });
+    if (next) selectClip(next);
+    return next;
+  }
 
   function showClipMenu(c, x, y) {
     const type = typeOf(c);
     const pat = type === 'pattern' ? store.pattern(c.pat) : null;
     if (!S.selection.has(c.id)) selectClip(c);
     const sel = () => clips().filter((k) => S.selection.has(k.id));
-    const items = [];
+    const items = type === 'audio' ? [] : [
+      { label: 'Clip placement…', shortcut: 'F2', action: () => editPlacement(c) },
+    ];
     if (pat) {
       items.push(
         { label: 'Open in channel rack', action: () => { store.selectPattern(pat.id); wm.get('rack').show(); } },
@@ -963,7 +988,12 @@ export function createPlaylist(app) {
       { label: c.mute ? 'Unmute' : 'Mute', action: () => { store.checkpoint(); c.mute = !c.mute; store.emit('playlist'); } },
       { label: 'Delete', shortcut: 'Del', action: () => { store.checkpoint(); store.project.playlist.clips = clips().filter((k) => !S.selection.has(k.id)); S.selection.clear(); store.emit('playlist'); } },
     );
-    showMenu(items, x, y);
+    const commands = (items) => items.map((it) => {
+      if (Array.isArray(it.submenu)) return { ...it, submenu: commands(it.submenu) };
+      if (!it.action) return it;
+      return { ...it, action: () => clips().includes(c) ? it.action() : showToast('The clip changed. Reopen its menu.') };
+    });
+    showMenu(commands(items), x, y);
   }
 
   /** Clone the clip's pattern and point the clip at the clone so it can be edited independently. */
@@ -973,7 +1003,7 @@ export function createPlaylist(app) {
     const copy = store.clonePattern(src.id); // checkpoints and selects the clone
     const base = src.name.replace(/ #\d+$/, '');
     let k = 2;
-    while (store.project.patterns.some((p) => p.name === `${base} #${k}`)) k++;
+    while (store.project.patterns.some((p) => p !== copy && p.name === `${base} #${k}`)) k++;
     copy.name = `${base} #${k}`;
     c.pat = copy.id;
     store.emit('patterns');
@@ -990,6 +1020,7 @@ export function createPlaylist(app) {
     catch (err) { showToast(err.message); return; }
     S.selection = new Set(made.map((c) => c.id));
     store.emit('playlist');
+    cursor.follow(made[0]);
   }
 
   /** Copy the selected clips right after the selection (Ctrl+B). */
@@ -1086,10 +1117,11 @@ export function createPlaylist(app) {
     }
     const sel = clips().filter((c) => S.selection.has(c.id));
     const removeSelection = () => { store.project.playlist.clips = clips().filter((c) => !S.selection.has(c.id)); S.selection.clear(); store.emit('playlist'); };
-    if (e.key === 'Enter' && !ctrl && !e.altKey && !e.shiftKey && !e.repeat &&
-      (e.target === root || e.target === scroller) && sel.length === 1 && typeOf(sel[0]) === 'audio') {
+    if (!ctrl && !e.altKey && !e.shiftKey && !e.repeat && e.target === root &&
+      (e.key === 'Insert' || (sel.length === 1 && (e.key === 'Enter' || e.key === 'F2')))) {
       handled();
-      audioClipEditor(app, sel[0]);
+      if (e.key === 'Enter') openClip(sel[0]);
+      else editPlacement(e.key === 'Insert' ? null : sel[0]);
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (!sel.length) return;
       handled();
@@ -1166,6 +1198,9 @@ export function createPlaylist(app) {
   trackHeaders.refresh();
   buildPicker();
 
+  const cursor = installPlaylistCursor({ store, root, grid: scroller, state: S, height: () => trackHeight,
+    snap, look: clipLook, open: openClip, edit: editPlacement, menu: showClipMenu, invalidate });
+
   function update() {
     if (!win.visible) return;
     // song mode with something to play (an empty song falls back to the edited pattern, which has no place on the grid)
@@ -1174,7 +1209,7 @@ export function createPlaylist(app) {
     if (!show) return;
     const pos = transport.position();
     let x = pos * pxStep() - scroller.scrollLeft;
-    if (transport.playing && (x > scroller.clientWidth - 30 || x < 0)) {
+    if (transport.playing && !cursor.active() && (x > scroller.clientWidth - 30 || x < 0)) {
       scroller.scrollLeft = Math.max(0, pos * pxStep() - 60);
       x = pos * pxStep() - scroller.scrollLeft;
     }

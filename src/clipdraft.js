@@ -59,7 +59,10 @@ export async function openClipDraft(app, original) {
       bpm = tempo;
       return;
     }
-    if (field === 'len' || field === 'offset') {
+    if (field === 'track') {
+      if (!Number.isInteger(value) || !store.project.playlist.tracks[value]) throw new RangeError('Choose a Playlist track.');
+      next.track = value;
+    } else if (field === 'len' || field === 'offset') {
       next[field] = value;
       for (const key of FADE_KEYS) if (next[key] > next.len) next[key] = next.len;
     } else if (field === 'gain') next.gain = clipGain(range(value, -96, 36, 'Gain'));

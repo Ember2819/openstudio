@@ -163,6 +163,7 @@
   change('start', '0:0');
   ok('invalid musical positions are flagged before commit', editor('.primary').disabled && control('start').getAttribute('aria-invalid') === 'true');
   change('start', '2:1.25');
+  change('track', '12');
   change('len', 11.125);
   change('pitch', 2.123);
   change('gain', -96);
@@ -170,7 +171,7 @@
   editor('.primary').click();
   await settle();
   ok('Enter opens the selected clip for exact musical placement', !editor() && first().start === 16.25 &&
-    first().len === 11.125 && first().pitch === 2.123 && first().gain === 0 && first().reverse);
+    first().track === 12 && first().len === 11.125 && first().pitch === 2.123 && first().gain === 0 && first().reverse);
   s.undo();
   ok('the whole clip properties edit has one undo', s.snapshot() === original);
   await open();
