@@ -127,5 +127,11 @@ export function createTrackHeaders(store, host, { select, reveal }) {
     }
     rows.forEach((entry, i) => entry.refresh(isolated, audio.has(i)));
   }
-  return { refresh };
+  function selectRelative(from, offset, extend) {
+    const to = clamp(from + offset, 0, rows.length - 1);
+    rows[to].controls[0].focus({ preventScroll: true });
+    if (extend) select(from, true);
+    select(to, extend);
+  }
+  return { refresh, selectRelative };
 }

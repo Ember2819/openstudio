@@ -6,6 +6,7 @@ import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { messageDialog } from './dialog.js';
 import { createPlaylistRuler } from './playlistruler.js';
+import { nudgeClips } from '../clipplacement.js';
 import { clipPlacement } from './clipplacement.js';
 import { installPlaylistCursor } from './playlistcursor.js';
 import { createPlaylistTime } from './playlisttime.js';
@@ -1033,8 +1034,22 @@ export function createPlaylist(app) {
     copyTo(sel, span);
   }
 
+  function nudge(selection, steps, lanes) {
+    try { nudgeClips(store, selection, steps, lanes); }
+    catch (error) { showToast(error.message); }
+  }
+
   const wheelZoom = (e) => {
     if (!e.deltaY) return;
+    if (e.shiftKey && e.altKey && e.currentTarget === scroller && !drag) {
+      e.preventDefault();
+      const w = world(e);
+      const hit = clipAt(w.x / pxStep(), trackAt(w.y));
+      if (!hit) return;
+      if (!S.selection.has(hit.id)) selectClip(hit);
+      nudge(clips().filter((c) => S.selection.has(c.id)), -Math.sign(e.deltaY) / 16, 0);
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const x = e.clientX - gridWrap.getBoundingClientRect().left;
@@ -1092,6 +1107,14 @@ export function createPlaylist(app) {
     const ctrl = e.ctrlKey || e.metaKey;
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
     if ((e.key === 'Escape' && ruler.cancel()) || time.key(e)) { handled(); return; }
+    if (ctrl && !e.shiftKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+      handled();
+      const head = e.target.closest('.pl-head');
+      const selected = clips().find((c) => S.selection.has(c.id));
+      const lane = head ? Number(head.dataset.track) : cursor.track() ?? selected?.track ?? trackAt(scroller.scrollTop);
+      trackHeaders.selectRelative(lane, e.key === 'ArrowUp' ? -1 : 1, e.altKey);
+      return;
+    }
     if (!ctrl && !e.altKey && e.shiftKey && e.code === 'KeyF') {
       handled();
       if (!e.repeat) handles.toggle();
@@ -1116,6 +1139,11 @@ export function createPlaylist(app) {
       if (tool && !keymap.map().has(key)) { handled(); chooseTool(tool[0]); return; }
     }
     const sel = clips().filter((c) => S.selection.has(c.id));
+    if (e.target === root && !ctrl && !e.altKey && e.shiftKey && sel.length && !drag) {
+      const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
+      const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp');
+      if (dx || dy) { handled(); nudge(sel, dx * (snap() || 1), dy); return; }
+    }
     const removeSelection = () => { store.project.playlist.clips = clips().filter((c) => !S.selection.has(c.id)); S.selection.clear(); store.emit('playlist'); };
     if (!ctrl && !e.altKey && !e.shiftKey && !e.repeat && e.target === root &&
       (e.key === 'Insert' || (sel.length === 1 && (e.key === 'Enter' || e.key === 'F2')))) {
@@ -1186,7 +1214,17 @@ export function createPlaylist(app) {
     updateSpacer();
     invalidate();
   });
-  store.on('playlist', () => { pruneGroups(store); trackHeaders.refresh(); updateSpacer(); invalidate(); });
+  store.on('playlist', () => {
+    pruneGroups(store);
+    // Header and agent edits can remove clips without touching this view.
+    if (S.selection.size) {
+      const live = new Set(clips().map((c) => c.id));
+      for (const id of S.selection) if (!live.has(id)) S.selection.delete(id);
+    }
+    trackHeaders.refresh();
+    updateSpacer();
+    invalidate();
+  });
   store.on('notes', invalidate);
   store.on('loop', () => { updateSpacer(); invalidate(); });
   store.on('sampleReady', invalidate);

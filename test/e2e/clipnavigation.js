@@ -121,5 +121,30 @@
   key('Escape');
   await settle();
   ok('Escape exits navigation so Space controls the transport again', document.activeElement === root && !active());
+  key('a', { ctrlKey: true, code: 'KeyA' });
+  key('ArrowRight', shift);
+  await settle();
+  ok('Shift nudges all selected clips outside navigation mode', first.start === 2 && second.start === 2 && third.start === 4);
+  root.querySelector('[data-track="0"] .pl-track-title').focus();
+  key('ArrowDown', { ctrlKey: true });
+  await settle();
+  const caption = () => root.querySelector('.pl-selection').textContent;
+  ok('Ctrl and arrows move track selection through the headers', document.activeElement.closest('.pl-head')?.dataset.track === '1' &&
+    caption() === '2 clips selected');
+  for (let i = 1; i < 6; ++i) key('ArrowDown', { ctrlKey: true, altKey: true });
+  await settle();
+  ok('adding Alt extends the selection over empty lanes', caption() === '3 clips selected');
+  store.project.playlist.clips = list().filter((c) => c !== third);
+  store.emit('playlist');
+  await settle();
+  ok('external deletion removes stale clip ids from selection', caption() === '2 clips selected');
+  const r = grid.getBoundingClientRect();
+  const px = root.querySelector('.pr-spacer').getBoundingClientRect().width / (96 * 16);
+  const row = root.querySelector('.pl-head').offsetHeight;
+  grid.scrollTop = grid.scrollLeft = 0;
+  grid.dispatchEvent(new WheelEvent('wheel', { shiftKey: true, altKey: true, bubbles: true, cancelable: true,
+    clientX: r.left + px * 4, clientY: r.top + row * 1.5, deltaY: -10 }));
+  ok('fine wheel nudge retains the selected group and track height', first.start === 2.0625 && second.start === 2.0625 &&
+    root.querySelector('.pl-head').offsetHeight === row);
   return log.join('\n');
 })()

@@ -162,5 +162,5 @@ export function installPlaylistCursor({ store, root, grid, state, height, snap, 
     grid.setAttribute('aria-activedescendant', option.id);
     return name + ' · ' + lane + ' · ' + bar + ':' + step + ' · ' + length + ' steps' + (muted ? ' · Muted' : '');
   }
-  return { draw, follow, active };
+  return { draw, follow, active, track: () => active() ? current()?.track : null };
 }

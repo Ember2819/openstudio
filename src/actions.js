@@ -84,6 +84,8 @@ const SHORTCUTS = [
     ['← / → / ↑ / ↓', 'Visit clips by time or by track in the clip list'],
     ['Space / Shift+Space', 'Select or clear a group / individual clip'],
     ['Shift+Arrows', 'Nudge selected clips by one grid line or track'],
+    ['Alt+Shift+Wheel', 'Nudge clips by 1/16 of a step'],
+    ['Ctrl+↑ / Ctrl+↓', 'Select the neighboring track, add Alt to extend'],
     ['Shift+F10', 'Open the current clip menu'],
     ['Enter / Double-click', 'Open the clip source or audition audio'],
     ['F2 / Insert', 'Edit clip placement / place a pattern'],
