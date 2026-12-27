@@ -621,22 +621,33 @@ export function createPianoRoll(app) {
     }
     return null;
   }
-  let notesDirty = false;
+  // Continuous strokes can publish once per frame. Discrete keyboard and
+  // dialog edits must update the note cursor before the next input event.
+  let pendingPattern = null;
   function emitNotes() {
-    if (notesDirty) return;
-    notesDirty = true;
-    requestAnimationFrame(() => { notesDirty = false; store.emit('notes'); });
+    pendingPattern = null;
+    store.emit('notes');
+  }
+  function queueNotes() {
+    const target = pat();
+    if (pendingPattern === target) return;
+    pendingPattern = target;
+    requestAnimationFrame(() => {
+      if (pendingPattern !== target) return;
+      pendingPattern = null;
+      if (pat() === target) store.emit('notes');
+    });
   }
 
   const drawCursor = installPianoCursor({ root, grid: scroller, store, S, notes, properties, invalidate });
   const keyboard = installPianoKeys({ app, win, keys: cKeys, grid: scroller, root, S, notes, pitchAt, invalidate });
   installNoteGestures({
     store, win, root, grid: scroller, S, chords: CHORDS, world, pitchAt, snap, notes, noteAt,
-    updateSpacer, emitNotes, invalidate, playPreview: keyboard.preview,
+    updateSpacer, emitNotes: queueNotes, invalidate, playPreview: keyboard.preview,
   });
 
   const wheelVelocity = installEventLane({
-    win, main, canvas: cVel, label: velLabel, root, grid: scroller, store, S, notes, emitNotes, invalidate,
+    win, main, canvas: cVel, label: velLabel, root, grid: scroller, store, S, notes, emitNotes: queueNotes, invalidate,
   });
 
   scroller.addEventListener('dblclick', (e) => {
