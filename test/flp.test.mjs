@@ -218,3 +218,16 @@ test('a failed conversion leaves the active project and sample bank intact', () 
   assert.throws(() => importFlp(store, flp));
   assert.equal(store.serialize(), before);
 });
+
+test('several FL Studio paths pointing at the same sample share one audio entry after import', () => {
+  const store = new Store();
+  const flp = parseFlp(buildFlp());
+  const data = new ArrayBuffer(256);
+  const samples = new Map(flpSamplePaths(flp).map((path) => [path, { name: 'Hit.wav', data }]));
+  importFlp(store, flp, { samples });
+  const samplerIds = store.project.channels.filter((c) => c.type === 'sampler').map((c) => c.sampleId);
+  samplerIds.push(...store.project.playlist.clips.filter((c) => c.type === 'audio').map((c) => c.sampleId));
+  assert.equal(samplerIds.length, 2);
+  assert.equal(samplerIds[0], samplerIds[1]);
+  assert.equal(store.samples.size, 1);
+});

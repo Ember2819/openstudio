@@ -391,8 +391,8 @@ export function importFlp(destination, flp, { name = '', samples = new Map() } =
     if (spec.type === 'sampler') {
       const file = samples.get(ch.sample);
       if (file) {
-        let id = sampleIds.get(ch.sample);
-        if (id == null) { id = store.addSample(file.name, file.data); sampleIds.set(ch.sample, id); }
+        let id = sampleIds.get(file.data);
+        if (id == null) { id = store.addSample(file.name, file.data); sampleIds.set(file.data, id); }
         opts.sampleId = id;
       } else if (spec.empty) {
         // keep it: an empty sampler, as in FL

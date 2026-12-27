@@ -21,9 +21,22 @@ async function readProject(res) {
 }
 
 /** One file after the other, so a project with hundreds of samples does not read them all at once. */
-async function readSamples(list) {
+async function readSamples(list, optional = false) {
   const out = [];
-  for (const { ref, name, path } of list) out.push({ ref, name, data: await call('file_read', { path }) });
+  // A native grant is single-use. Several references in an FLP may lead to the same
+  // local file, so retain the reference for each channel but read the bytes once.
+  const resolved = new Map();
+  for (const { ref, name, path } of list) {
+    if (!resolved.has(path)) {
+      try { resolved.set(path, await call('file_read', { path })); }
+      catch (err) {
+        if (!optional) throw err;
+        resolved.set(path, null); // importFlp includes the reference in its missing-samples report
+      }
+    }
+    const data = resolved.get(path);
+    if (data) out.push({ ref, name, data });
+  }
   return out;
 }
 
@@ -55,7 +68,7 @@ if (tauri) {
       clear: () => call('recent_clear'),
     },
     openSamples: () => call('sample_open').then(readSamples),
-    flpSamples: (paths) => call('flp_samples', { paths }).then(readSamples),
+    flpSamples: (paths) => call('flp_samples', { paths }).then((list) => readSamples(list, true)),
     writeFile: ({ data, ...meta }) => send('file_write', data, meta),
     pickFolder: (opts) => call('dir_pick', opts),
     exportBatch,
