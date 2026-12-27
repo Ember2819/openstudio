@@ -13,7 +13,7 @@ import { createPlaylistTime } from './playlisttime.js';
 import { uniqueSources, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { applyTiming } from '../audio/cliprange.js';
 import { compareTakes, takeCommands } from './takeeditor.js';
-import { audioClipEditor, routeAudioClips } from './audioclip.js';
+import { audioClipEditor, detectClipTempo, routeAudioClips } from './audioclip.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
 import { sizeCanvas, roundRect } from './draw.js';
@@ -994,6 +994,7 @@ export function createPlaylist(app) {
       items.push(
         ...takeCommands(app, c, sel(), selectClip),
         { label: 'Audio clip properties…', shortcut: 'Enter', action: () => audioClipEditor(app, c) },
+        { label: 'Detect tempo and fit…', action: () => detectClipTempo(app, c) },
         { label: audio.length > 1 ? 'Route selected audio clips…' : 'Audio clip output…',
           action: () => routeAudioClips(store, audio.length > 1 ? audio : [c]) },
         { label: 'Edit sample…', action: () => app.actions.editSample(c.sampleId, { kind: 'clip', clip: c.id }) },

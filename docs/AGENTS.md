@@ -183,7 +183,7 @@ referred to by id (channels and patterns also by unique name).
 | Project | `get_project`, `set_project` (name, tempo, time signature, swing, master pitch, pattern/song mode, loop, metronome), `new_project`, `inspect_flp`, `open_project` (also imports FL Studio `.flp` and zipped packages), `save_project`, `import_midi`, `export_midi`, `history` (undo/redo) |
 | Transport | `transport` (play, pause, stop, seek by step or bar, status including count-in, wait, punch and whether playback resumes held notes) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, factory and saved presets of the six built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
-| Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `save_preset`, `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `search_samples`, `import_sample`, `edit_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
+| Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `save_preset`, `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `search_samples`, `import_sample`, `detect_tempo`, `edit_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
 | Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `edit_takes` (stack, choose, unstack), `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `save_effect_preset`, `move_effect`, `set_send`, `reset_mixer` |
@@ -348,6 +348,20 @@ to keep working in steps.
 ```json
 {"clips":[{"id":24,"start":32,"stretch":{"mode":"stretch","bpm":92.5},"preserveSource":true}]}
 ```
+
+### Measure the tempo of a recording
+
+Use `detect_tempo` with a project sample ID or Playlist audio clip ID. For example, `{"clip":24,"near":125}`
+measures the first 90 seconds of the trimmed source, before stretching or reversing the audio.
+`near` favors a nearby tempo if several readings are close. The default is the project tempo.
+`from` and `to` mark the analyzed interval in source seconds. `truncated` reports a partial scan.
+The result includes the onset count, candidate strengths and the estimated duration in bars at the
+detected tempo. Half and double time can both fit. If there is no clear beat, `bpm` and `bars` are null.
+
+To fit a loop to an exact number of bars, compute its source tempo as
+`bars × barSteps × 15 / seconds` using the returned `seconds` and the project's meter. Apply
+`update_clips` with `stretch` and `preserveSource` as above. Pass the detection `revision` as
+`expectedRevision` to ensure that the source and its trims still match. Detection works in Inspect mode.
 
 ### Route audio clips
 

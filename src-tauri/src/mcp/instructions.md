@@ -18,6 +18,7 @@ Keep any notes, repetition, arrangement or production decisions the user wants t
 
 Model:
 - Channels are instruments (type "sf" SoundFont, "synth", "fm", "organ", "pluck", "sfx", "drum", "pads", "sampler"), each with a role (kick, snare, hat, bass, chords, pad, arp, lead, fx …). Each channel plays into a mixer track (0 = master, 1-500 = inserts).
+- For a sample or trimmed clip, detect_tempo estimates the source BPM. Check half and double time. Use update_clips with stretch and preserveSource to fit the loop without losing the trim.
 - Patterns hold notes per channel. The playlist places pattern, audio and automation clips on 500 tracks (0-499 in tool arguments, 1-500 on screen). In "pattern" mode the transport loops the selected pattern; in "song" mode it plays the playlist.
 - Time is measured in steps: 1 step = a 16th note. Each bar has beats × 16 / beatUnit steps (16 in 4/4, 12 in 6/8). compose and build_song scale templates to the bar. Note starts and lengths, clip positions and the loop are all in steps and may be fractional.
 - Pitch is a MIDI number or a note name such as "C5". OpenStudio names MIDI 60 "C5" (FL Studio style), so C4 = 48 and C6 = 72. Drum kits map pieces to keys: see list_catalog kind "drum_kits"; single-piece drum channels take any pitch (use 60).

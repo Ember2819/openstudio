@@ -8,6 +8,7 @@ export const COMMANDS = [
   ['play', 'Play / pause', 'Transport', ['Space']],
   ['to-start', 'Jump to the start', 'Transport', ['Home']],
   ['toggle-mode', 'Switch pattern / song mode', 'Transport', ['Ctrl+L']],
+  ['tap-tempo', 'Tap tempo', 'Transport', []],
   ['metronome', 'Metronome', 'Transport', ['Ctrl+M']],
   ['typing-piano', 'Typing keyboard to piano', 'Transport', ['Ctrl+T']],
   ['record', 'Record', 'Transport', []],

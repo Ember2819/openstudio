@@ -1,5 +1,6 @@
 import { clamp, gainToDb, h, rgba } from '../util.js';
 import { playlistDestinations } from './clipplacement.js';
+import { tempoDialog } from './tempodialog.js';
 import { openClipDraft } from '../clipdraft.js';
 import { formatDuration, formatPosition, readPosition } from '../musicaltime.js';
 import { audibleEnd, startAudioClip } from '../audio/cliptime.js';
@@ -42,6 +43,11 @@ export function routeAudioClips(store, clips) {
   });
 }
 
+export async function detectClipTempo(app, original) {
+  try { return await tempoDialog(app, await openClipDraft(app, original), true); }
+  catch (error) { showToast(error.message); }
+}
+
 export async function audioClipEditor(app, original) {
   const { store, engine } = app;
   let draft;
@@ -73,6 +79,15 @@ export async function audioClipEditor(app, original) {
   const reset = button('Reset', () => {
     stop(); errors.clear(); draft.reset(); refresh();
   }, 'undo', 'Undo all changes in this window');
+  const fit = button('Fit tempo…', async () => {
+    stop();
+    if (await tempoDialog(app, draft)) {
+      errors.delete('bpm');
+      errors.delete('mode');
+      refresh();
+    }
+  }, 'metronome', 'Detect the source tempo, tap it or fit the trimmed clip to an exact number of bars');
+  fit.classList.add('ac-fit-tempo');
   const full = button('Whole recording', () => change('fit'), 'fit', 'Remove both source trims and fit the whole recording');
   const cancel = button('Cancel', () => dialog.close());
   const apply = button('Apply', save);
@@ -87,7 +102,7 @@ export async function audioClipEditor(app, original) {
   const times = {};
   const content = h('div', { class: 'ac-body ex-form' },
     h('div', { class: 'ac-view' }, wave, pointer),
-    h('div', { class: 'ac-tools' }, play, duration, h('span', { class: 'se-flex' }), reverse, full),
+    h('div', { class: 'ac-tools' }, play, duration, h('span', { class: 'se-flex' }), reverse, fit, full),
     h('div', { class: 'ac-timing' },
       field('Start (bar:step)', inputs('start', h('input', { type: 'text', name: 'start' }))),
       select('track', 'Track', playlistDestinations(store)),
@@ -157,7 +172,7 @@ export async function audioClipEditor(app, original) {
     value('reverse', c.reverse);
     value('manualFades', c.manualFades);
     value('mode', c.stretch?.mode || '');
-    value('bpm', draft.bpm, except);
+    value('bpm', precise(draft.bpm), except);
     controls.bpm.disabled = !c.stretch;
     content.querySelector('.ac-mode-hint').textContent = c.stretch
       ? 'Follows project tempo. Changing source BPM keeps your trim.'

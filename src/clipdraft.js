@@ -51,6 +51,12 @@ export async function openClipDraft(app, original) {
     const next = { ...clip };
     if (field === 'start') return update(retimeAudio(clip, map, { start: value }));
     if (field === 'fit') return update(retimeAudio(clip, map, { fit: buffer.duration }));
+    if (field === 'tempoFit') {
+      const tempo = range(value.bpm, 20, 400, 'Source BPM');
+      update(retimeAudio(clip, map, { stretch: { mode: value.mode, bpm: tempo } }));
+      bpm = tempo;
+      return;
+    }
     if (field === 'mode' || field === 'bpm') {
       const mode = field === 'mode' ? value : clip.stretch?.mode;
       const tempo = field === 'bpm' ? range(value, 20, 400, 'Source BPM') : bpm;

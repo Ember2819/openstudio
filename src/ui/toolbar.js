@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 import { createKnob, hint, showAutomationMenu } from './knob.js';
 import { showMenu, showMenuBelow, closeMenus } from './menu.js';
 import { createSnapSelect } from './snapselect.js';
+import { showToast } from './toast.js';
 import { promptDialog } from './dialog.js';
 import { T, appearance } from '../theme.js';
 import { createScrub } from './scrub.js';
@@ -91,10 +92,6 @@ export function createToolbar(app) {
       { label: 'Redo', shortcut: keymap.label('redo'), disabled: !store.redoStack.length, action: actions.redo },
       { separator: true },
       { label: 'Clear current pattern', action: actions.clearPattern },
-      { separator: true },
-      { label: 'Recover played notes…', action: actions.scoreLog, shortcut: keymap.label('score-log') },
-      { label: 'Keep a 30-minute score log', checked: app.input.scoreLog.enabled, action: actions.toggleScoreLog,
-        hint: 'Only played notes are held in memory. Switching projects clears the log.' },
     ],
     ADD: () => [
       { label: 'Add channel', submenu: () => actions.channelMenuItems() },
@@ -167,6 +164,11 @@ export function createToolbar(app) {
       { separator: true },
       { label: 'Channel settings…', shortcut: keymap.label('channel-settings'), action: () => actions.openChannelSettings(store.selectedChannel?.id) },
       { label: 'Clear current pattern', action: actions.clearPattern },
+      { separator: true },
+      { label: 'Tap tempo…', shortcut: keymap.label('tap-tempo'), action: actions.tapTempo },
+      { label: 'Recover played notes…', action: actions.scoreLog, shortcut: keymap.label('score-log') },
+      { label: 'Keep a 30-minute score log', checked: app.input.scoreLog.enabled, action: actions.toggleScoreLog,
+        hint: 'Only played notes are held in memory. Switching projects clears the log.' },
       { separator: true },
       { label: 'Auto Mix…', action: actions.autoMix },
       { label: 'Reset mixer', action: actions.resetMixer },
@@ -256,10 +258,13 @@ export function createToolbar(app) {
 
   // tempo
   const tempoVal = h('span', { class: 'tempo-val' }, '130.000');
-  const tempoBox = h('div', { class: 'tempo-box', role: 'spinbutton', tabIndex: 0, 'aria-label': 'Tempo in beats per minute', 'aria-valuemin': 10, 'aria-valuemax': 522, 'data-hint': 'Tempo — drag, scroll or double-click to type (BPM); right-click to automate it' }, tempoVal, h('span', { class: 'tempo-unit' }, 'BPM'));
-  tempoBox.addEventListener('contextmenu', (e) => showAutomationMenu(e, { kind: 'tempo' }));
+  const tempoBox = h('div', { class: 'tempo-box', role: 'spinbutton', tabIndex: 0, 'aria-label': 'Tempo in beats per minute', 'aria-valuemin': 10, 'aria-valuemax': 522, 'data-hint': 'Tempo — drag, scroll or double-click to type (BPM); right-click to tap or automate' }, tempoVal, h('span', { class: 'tempo-unit' }, 'BPM'));
+  tempoBox.addEventListener('contextmenu', (e) => showAutomationMenu(e, { kind: 'tempo' }, [
+    { label: 'Tap tempo…', shortcut: keymap.label('tap-tempo'), action: actions.tapTempo },
+    { label: 'Type tempo…', action: typeTempo }, { separator: true },
+  ]));
   let tdrag = null;
-  let lastTempoEdit = -Infinity;
+  let lastTempoEdit = -Infinity, tempoUndo;
   const changeTempo = (bpm, coalesce = false) => {
     const next = Math.min(522, Math.max(10, Math.round(bpm * 1000) / 1000));
     if (!Number.isFinite(next) || next === store.project.bpm) return;
@@ -267,14 +272,18 @@ export function createToolbar(app) {
     if (tdrag) {
       if (!tdrag.changed) store.checkpoint();
       tdrag.changed = true;
-    } else if (!coalesce || now - lastTempoEdit > 600) store.checkpoint();
+    } else if (!coalesce || now - lastTempoEdit > 600 || tempoUndo !== store.undoStack.at(-1)) store.checkpoint();
+    tempoUndo = store.undoStack.at(-1);
     lastTempoEdit = coalesce ? now : -Infinity;
     transport.setBpm(next);
   };
   const typeTempo = async () => {
-    const session = store.session;
-    const v = await promptDialog('Tempo', String(store.project.bpm), 'Beats per minute (10–522)');
-    if (session === store.session && v?.trim() && Number.isFinite(Number(v))) changeTempo(Number(v));
+    const session = store.session, before = store.project.bpm;
+    const v = await promptDialog('Tempo', String(before), 'Beats per minute (10–522)');
+    if (v?.trim() && Number.isFinite(Number(v))) {
+      if (session !== store.session || store.project.bpm !== before) return showToast('Tempo changed. Check the current value before editing again.');
+      changeTempo(Number(v));
+    }
   };
   tempoBox.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;

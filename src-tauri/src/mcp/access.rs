@@ -43,7 +43,7 @@ impl Access {
             // another project from disk. Grant only these specific queries.
             Self::Inspect => match name {
                 "get_project" | "get_pattern" | "get_playlist" | "get_automation" | "get_selection" | "get_workspace" | "get_pads" | "get_mixer_track"
-                | "analyze_song" | "list_catalog" | "songwriting_guide" | "music_theory" => Ok(()),
+                | "analyze_song" | "detect_tempo" | "list_catalog" | "songwriting_guide" | "music_theory" => Ok(()),
                 "render_audio" if args.get("path").is_none() && args.get("audioPreview").is_none() => Ok(()),
                 _ => Err(INSPECT),
             },
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn inspect_separates_queries_and_measurements_from_files_audio_and_actions() {
-        for name in ["get_workspace", "get_project", "get_selection", "analyze_song", "render_audio", "list_catalog"] {
+        for name in ["get_workspace", "get_project", "get_selection", "analyze_song", "detect_tempo", "render_audio", "list_catalog"] {
             assert_eq!(Access::Inspect.check(name, &json!({})), Ok(()));
             assert_eq!(Access::Paused.check(name, &json!({})), Err(PAUSED));
         }

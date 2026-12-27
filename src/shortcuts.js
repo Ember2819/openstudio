@@ -29,6 +29,7 @@ export function installShortcuts(app) {
     'typing-piano': () => actions.toggleTypingPiano(),
     record: () => transport.setRecording(!transport.recording),
     'audio-input': actions.inputSetup,
+    'tap-tempo': actions.tapTempo,
     'score-log': actions.scoreLog,
     'count-in': () => transport.toggleCountIn(),
     'wait-input': () => transport.setWaitForInput(!transport.waitForInput),

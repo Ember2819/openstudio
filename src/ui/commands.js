@@ -20,6 +20,7 @@ const aliases = {
   open: 'load import FL Studio flp osp zip', backups: 'restore crash recover autosave history versions',
   'export-options': 'bounce render stems loop range tail sample rate dither wav flac mp3',
   'export-wav': 'render bounce audio', 'export-stems': 'render multitrack split tracks',
+  'tap-tempo': 'BPM tempo tapper speed',
   'score-log': 'MIDI history record dump score log capture retrospective keyboard',
   'toggle-mode': 'pat song', 'browser-search': 'find sample instrument sound preset',
   'channel-settings': 'edit instrument', 'new-pattern': 'create add', preferences: 'options theme keys',

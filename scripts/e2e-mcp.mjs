@@ -47,11 +47,14 @@ for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]
   process.once(signal, () => shutdown().finally(() => process.exit(code)));
 }
 
+// Keep the last application messages after startup as well. Otherwise a
+// disconnected desktop process looks like an unexplained client fetch error.
+let appLog = '';
 function serverUrl() {
   return new Promise((resolve, reject) => {
-    let log = '', stdout = '';
-    const timer = setTimeout(() => reject(new Error(`The app did not start the MCP server:\n${log}`)), 60000);
-    const remember = (d) => { log = (log + d).slice(-2000); };
+    let stdout = '';
+    const timer = setTimeout(() => reject(new Error(`The app did not start the MCP server:\n${appLog}`)), 60000);
+    const remember = (d) => { appLog = (appLog + d).slice(-3000); };
     child.stderr.on('data', remember);
     child.stdout.on('data', (d) => {
       remember(d);
@@ -65,7 +68,7 @@ function serverUrl() {
     child.once('error', (err) => { clearTimeout(timer); reject(err); });
     child.once('close', (code, signal) => {
       clearTimeout(timer);
-      reject(new Error(`The app exited early (${signal ?? code}):\n${log}`));
+      reject(new Error(`The app exited early (${signal ?? code}):\n${appLog}`));
     });
   });
 }
@@ -366,6 +369,9 @@ try {
   ok('sample search returns usable project IDs without importing new files', cached.samples.some((s) => s.id === imported.id && s.frames === quote.frames));
   ok('import_sample retains the rendered source rate, channel count and frames',
     imported.sampleRate === crop.sampleRate && imported.frames === quote.frames && imported.channels === 2);
+  const pulse = await must('detect_tempo', { sample: imported.id, expectedRevision: cached.revision });
+  ok('tempo detection reports the decoded source span without editing it', pulse.revision === cached.revision &&
+    pulse.from === 0 && Math.abs(pulse.to - quote.frames / crop.sampleRate) < 1e-6 && !pulse.truncated && Array.isArray(pulse.candidates));
   const take = { type: 'audio', sample: imported.id, track: 124, length: 3, stretch: { mode: 'resample', bpm: 120 } };
   const takeIds = [{ $ref: 'takes.added.0.id' }, { $ref: 'takes.added.1.id' }];
   const blend = [
@@ -593,6 +599,8 @@ try {
   failed = results.some((r) => !r);
 } catch (err) {
   console.error(err.stack || err);
+  if (err.cause) console.error('Caused by', err.cause);
+  if (appLog) console.error('Desktop log tail\n' + appLog);
 } finally {
   await client.close().catch(() => {});
   await shutdown();

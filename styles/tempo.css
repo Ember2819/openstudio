@@ -1,0 +1,29 @@
+.pulse-dialog { width: 466px; }
+.pulse-dialog .modal-body { gap: 13px; padding-bottom: 16px; }
+.pulse-dialog .modal-buttons { display: none; }
+.pulse-source, .pulse-detect, .pulse-tapping, .pulse-scale, .pulse-actions, .pulse-fields, .pulse-choices { display: flex; align-items: center; gap: 8px; }
+.pulse-dialog .btn { flex: none; height: 29px; min-width: 56px; padding-inline: 10px; }
+.pulse-source > div { display: grid; min-width: 0; gap: 2px; }
+.pulse-source strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-bright); }
+.pulse-source span, .pulse-count, .pulse-result, .pulse-read { color: var(--text-2); font-size: 12px; }
+.pulse-source .btn { min-width: 116px; height: 34px; gap: 7px; }
+.pulse-play .ico { height: 14px; width: 14px; }
+.pulse-play[aria-pressed=true] { color: var(--green); }
+.pulse-detect { min-height: 29px; justify-content: space-between; }
+.pulse-choices { gap: 4px; }
+.pulse-choices .btn { font-variant-numeric: tabular-nums; }
+.pulse-choices [aria-pressed=true] { background: var(--sel-fill); color: var(--accent); border-color: var(--accent-dim); }
+.pulse-tapping { padding-block: 12px; border-block: 1px solid var(--line-soft); gap: 14px; }
+.pulse-count { flex: 1; }
+.pulse-tap { display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 155px; height: 52px; background: var(--surface-2); border-radius: var(--radius); border: 1px solid var(--border-hover); color: var(--text-bright); font-size: 15px; font-weight: 600; touch-action: manipulation; }
+.pulse-tap .ico { color: var(--accent); height: 20px; width: 20px; }
+.pulse-tap kbd { font-size: 10px; color: var(--text-2); padding: 3px 5px; border-radius: 3px; font-family: inherit; font-weight: 400; background: var(--inset); }
+.pulse-tap.active { background: var(--accent); color: var(--accent-ink); }
+.pulse-tap.active .ico { color: inherit; }
+.pulse-fields { align-items: end; }
+.pulse-field { display: flex; flex-direction: column; min-width: 0; gap: 4px; flex: 1; color: var(--text-2); font-size: 12px; }
+.pulse-field input, .pulse-field select { height: 29px; min-width: 0; padding-left: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--inset); font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-bright); }
+.pulse-field .pulse-bpm { font-weight: 600; }
+.pulse-scale { flex: none; gap: 4px; }
+.pulse-actions { padding-top: 12px; border-top: 1px solid var(--line-soft); justify-content: flex-end; }
+.pulse-actions .btn { min-width: 81px; }

@@ -112,6 +112,10 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   Tab to the clip list and use the arrows to visit clips by time or track. **Shift** and arrows move a selection.
   **F2** edits placement and trim. **Enter** opens the source. Use **Ctrl+Shift+L** to set a precise ruler range,
   then **Ctrl+Insert** to insert space, **Ctrl+Delete** to close the gap or **Ctrl+Shift+B** to repeat the section.
+- **Fit tempo**. Right-click an audio clip and choose **Detect tempo and fit**, or use **Fit tempo**
+  inside clip properties. Compare pulse estimates from the first 90 seconds, tap along to the source
+  or type the intended length in bars. Choose whether pitch follows speed. Fitting preserves trims and
+  fades. The Playlist action can also set the base project tempo and leave the clip alone.
 - **Editing** in either timeline. Draw places one item, Paint repeats it, Shift-drag copies it, and a right-drag
   erases notes and regular clips along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
   to the selection. Use **Shift+4** to return to the previous view.
@@ -186,6 +190,8 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   SHA-256 verification; Linux AppImages ship a statically-linked runtime so they run without `libfuse2`.
 - **Transport** with keyboard tempo entry, playback status, a draggable song-position slider and stereo meters.
   Double-click the tempo to type a value or press **Shift+↑/↓** on it for tenths of a BPM.
+  Right-click for **Tap tempo**. Tap with the mouse or Space, adjust half or double time if needed,
+  then choose **Set tempo** to apply the result in one undo step.
 
 ## Screenshots
 

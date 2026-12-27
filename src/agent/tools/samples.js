@@ -1,3 +1,4 @@
+import { detectTempo, tempoRegion } from '../../audio/tempodetect.js';
 import { bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { channelOf, fail } from '../helpers.js';
 import { soundQuery } from '../../soundquery.js';
@@ -27,6 +28,35 @@ function destination(store, args) {
 }
 
 export const tools = [{
+  name: 'detect_tempo',
+  title: 'Detect sample tempo',
+  description: 'Measure a repeating pulse in the first 90 seconds of a project sample or trimmed audio clip. Provide exactly one ID. Returns bpm (null when uncertain), alternatives and relative strengths. Check half and double time. To fit a clip, pass the chosen source bpm with stretch and preserveSource to update_clips.',
+  inputSchema: obj({
+    sample: int('Project sample ID from get_project'),
+    clip: int('Playlist audio clip ID from get_playlist'),
+    near: num('Prefer this BPM when candidates are close. Defaults to project tempo.', { minimum: 10, maximum: 522 }),
+    expectedRevision: PAGE.expectedRevision,
+  }),
+  annotations: { readOnlyHint: true, openWorldHint: false, title: 'Detect sample tempo' },
+  async run(a, { store, engine, transport, signal }) {
+    if ((a.clip == null) === (a.sample == null)) fail('Pass either clip or sample.');
+    const revision = projectRevision(store);
+    if (a.expectedRevision != null && a.expectedRevision !== revision) fail('Project revision mismatch. Read the project again.');
+    const clip = a.clip == null ? null : store.project.playlist.clips.find((c) => c.type === 'audio' && c.id === a.clip);
+    if (a.clip != null && !clip) fail('Choose an audio clip from get_playlist.');
+    const id = clip ? clip.sampleId : a.sample;
+    const sample = store.samples.get(id) ?? fail('Choose a project sample from get_project.');
+    const buffer = sample.buffer ?? await engine.ensureSample(id);
+    signal?.throwIfAborted();
+    if (!buffer) fail('Could not decode the sample.');
+    if (revision !== projectRevision(store)) fail('The project changed while decoding the sample.');
+    const region = clip ? tempoRegion(clip, transport.songTempo, buffer) : { seconds: buffer.duration };
+    const result = await detectTempo(buffer, { ...region, near: a.near ?? store.project.bpm, signal });
+    if (revision !== projectRevision(store)) fail('The project changed during tempo detection.');
+    return { revision, sample: id, clip: clip?.id, seconds: region.seconds, ...result,
+      bars: result.bpm ? region.seconds * result.bpm / (15 * store.barSteps) : null };
+  },
+}, {
   name: 'search_samples',
   title: 'Search samples',
   description: 'Search project samples and folders added to the Browser, including subfolders. Project results have IDs ready to use. Folder results have paths for import_sample. Search never reads audio. Space-separated words all match across names and folders. Supports quoted phrases, *, OR and NOT. Default 50 results. Follow page.nextOffset with expectedRevision and expectedFolderRevision.',
