@@ -1,6 +1,7 @@
 import './native.js'; // first: defines window.studioAPI
 import { Emitter } from './util.js';
 import { Store } from './state.js';
+import { EffectPresets } from './effectpresets.js';
 import { InstrumentPresets } from './presets.js';
 import { Engine, loadSoundfont } from './audio/engine.js';
 import { snapSize } from './ui/snap.js';
@@ -63,6 +64,12 @@ splashSay('Building the interface…');
 const app = new Emitter();
 app.store = new Store();
 app.presets = new InstrumentPresets();
+app.effectPresets = new EffectPresets();
+window.addEventListener('storage', (e) => {
+  for (const library of [app.presets, app.effectPresets]) {
+    if (e.key == null || e.key === library.key) library.reload();
+  }
+});
 app.engine = new Engine(app.store);
 app.transport = new Transport(app.store, app.engine);
 app.wm = new WindowManager(document.getElementById('desktop'));

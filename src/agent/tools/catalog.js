@@ -2,6 +2,7 @@ import { choice, int, obj, str } from '../schema.js';
 import { fail } from '../helpers.js';
 import { paramReference } from '../describe.js';
 import { DRUM_KIT, PARAM_META, allEnginePresets } from '../../audio/instruments.js';
+import { effectPresetsFor } from '../../effectpresets.js';
 import { EFFECT_DEFS } from '../../audio/effects.js';
 import { MIXER_TRACKS } from '../../state.js';
 
@@ -26,17 +27,19 @@ export const tools = [
   {
     name: 'list_catalog',
     title: 'List catalog',
-    description: 'Look up what can be added or tuned. kind: "instruments" (General MIDI sounds for add_channel type "instrument"; filter with query/family), "drum_kits" (kits and their pieces; pass query to see the pieces of matching kits), "synth_presets", "drum_voices" (built-in synthesized drums), "effects" (mixer effects and their parameter ranges), "channel_params" (instrument parameters per channel type), "automation_targets" (target formats).',
+    description: 'Look up what can be added or tuned. kind: "instruments" (General MIDI sounds for add_channel type "instrument"; filter with query/family), "drum_kits" (kits and their pieces; pass query to see the pieces of matching kits), "synth_presets", "effect_presets", "drum_voices" (built-in synthesized drums), "effects" (mixer effects and their parameter ranges), "channel_params" (instrument parameters per channel type), "automation_targets" (target formats).',
     inputSchema: obj({
-      kind: choice(['instruments', 'drum_kits', 'synth_presets', 'drum_voices', 'effects', 'channel_params', 'automation_targets'], 'What to list'),
+      kind: choice(['instruments', 'drum_kits', 'synth_presets', 'effect_presets', 'drum_voices', 'effects', 'channel_params', 'automation_targets'], 'What to list'),
       query: str('Case-insensitive text to match in names'),
-      source: choice(['factory', 'saved'], 'synth_presets only. Default both.'),
+      source: choice(['factory', 'saved'], 'For synth_presets or effect_presets. Default both.'),
+      effect: choice(Object.keys(EFFECT_DEFS), 'Filter effect_presets by effect type'),
       family: str('For instruments: a family such as "Piano", "Strings", "Synth lead"'),
-      limit: int('Maximum rows for instruments (default 60) or synth_presets (default all)', { minimum: 1, maximum: 500 }),
+      limit: int('Maximum rows for instruments (default 60) or presets (default all)', { minimum: 1, maximum: 500 }),
     }, ['kind']),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'List catalog' },
     run(a, app) {
-      if (a.source && a.kind !== 'synth_presets') fail('source is only for synth_presets.');
+      if (a.source && !['synth_presets', 'effect_presets'].includes(a.kind)) fail('source is only for synth_presets or effect_presets.');
+      if (a.effect && a.kind !== 'effect_presets') fail('effect is only for effect_presets.');
       const q = a.query?.trim().toLowerCase();
       const has = (s) => !q || s.toLowerCase().includes(q);
       switch (a.kind) {
@@ -67,6 +70,15 @@ export const tools = [
             note: 'Use add_channel with type = engine and preset = name. update_channel preset switches an existing generator. Use save_preset to keep a new patch.',
             total: matches.length,
             presets: matches.slice(0, a.limit).map((p) => ({ engine: p.type, category: p.category, name: p.name, params: p.params, source: p.user ? 'saved' : 'factory' })),
+          };
+        }
+        case 'effect_presets': {
+          const matches = effectPresetsFor(app, a.effect).filter((p) =>
+            (!a.source || (a.source === 'saved') === !!p.user) && (has(p.name) || has(p.type) || has(EFFECT_DEFS[p.type].name)));
+          return {
+            note: 'Use set_effect with type and preset to load. Use save_effect_preset for a new local preset. Key inputs are preserved.',
+            total: matches.length,
+            presets: matches.slice(0, a.limit).map((p) => ({ type: p.type, name: p.name, params: p.params, source: p.user ? 'saved' : 'factory' })),
           };
         }
         case 'drum_voices':

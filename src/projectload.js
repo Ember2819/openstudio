@@ -1,3 +1,4 @@
+import { effectSettings } from './effectpresets.js';
 import { cleanShape } from './automationcurve.js';
 // Repair old project records on a temporary store before any live listener sees them.
 // Unknown instruments, ambiguous references and invalid connections require an explicit error.
@@ -76,6 +77,10 @@ function normalizeMixer(store, defaults, saved, oldEq) {
         if (upgradeEq(fx.params)) oldEq.add(fx);
       }
       fx.params = parameters(EFFECT_DEFS[fx.type].params, fx.params);
+      if (['A', 'B'].includes(fx.compare?.active) && record(fx.compare.other)) {
+        const params = parameters(EFFECT_DEFS[fx.type].params, fx.compare.other);
+        fx.compare = { active: fx.compare.active, other: effectSettings({ type: fx.type, params }) };
+      } else delete fx.compare;
       fx.on = fx.on !== false;
       if (Number.isFinite(fx.wet)) fx.wet = clamp(fx.wet, 0, 1);
       else delete fx.wet;

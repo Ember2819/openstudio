@@ -223,6 +223,16 @@
 .fxw-power.on::before { background: var(--green); }
 .fxw-bypass { color: var(--accent); }
 .fxw-bypass[hidden] { display: none; }
+.fx-programs, .fx-compare { display: flex; align-items: center; flex: none; }
+.fx-programs { gap: 2px; flex: 0 1 238px; min-width: 135px; margin-left: auto; }
+.fx-program { min-width: 0; flex: 1; height: 24px; padding: 0 7px; justify-content: space-between; gap: 5px; font-size: 11.5px; }
+.fx-program .ico { width: 11px; }
+.fx-compare .tbtn, .fx-programs .tbtn { width: 22px; height: 23px; }
+.fx-compare .ico, .fx-programs .tbtn .ico { width: 14px; height: 14px; }
+.fx-prev .ico, .fx-copy.reverse .ico { transform: rotate(180deg); }
+.fx-compare { gap: 1px; }
+.fx-compare .btn { height: 23px; width: 25px; padding: 0; font-weight: 600; font-size: 11.5px; }
+.fx-compare .btn[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent-line); }
 .fxw-graph-wrap { flex: 1 1 auto; min-height: 166px; position: relative; margin: 9px 10px 0; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
 .fxw-graph { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
 .spec-tools { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
@@ -273,6 +283,8 @@
 .fxw-select .dd { max-width: 100%; height: 27px; margin-top: 7px; align-self: center; }
 .fxw-select .dd .ico { width: 12px; height: 12px; }
 @container effect (width < 690px) {
+  .fxw-name { display: none; }
+  .fxw-track { flex: 1 1 auto; min-width: 0; }
   .eq-panel { grid-template-columns: 152px minmax(0, 3fr) minmax(0, 1fr); }
   .eq-mode { padding-right: 8px; }
   .eq-switches .btn { padding-inline: 4px; }
@@ -288,8 +300,11 @@
   .eq-bank { border-left: 0; }
   .fxw-head { padding: 0 6px; gap: 6px; }
 }
-@container effect (width < 470px) {
-  .fxw-name { display: none; }
+@container effect (width < 530px) {
+  .fxw-track { display: none; }
+  .fx-programs { flex: 1; min-width: 0; }
+  .fxw-head:has(.fxw-bypass:not([hidden])) .fxw-reset { display: none; }
+  .fxw-head:has(.fxw-bypass:not([hidden])) :is(.fx-save, .fx-prev, .fx-next) { display: none; }
   .fxw-head .fxw-btn { padding: 0 6px; }
 }
 

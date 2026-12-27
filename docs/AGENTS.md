@@ -121,11 +121,28 @@ referred to by id (channels and patterns also by unique name).
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `save_preset`, `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `search_samples`, `import_sample`, `edit_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
 | Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `edit_takes` (stack, choose, unstack), `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
-| Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
+| Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `save_effect_preset`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
 | Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `get_selection`, `set_selection` |
 
 ### Effect parameters
+
+Use `list_catalog` with `{"kind":"effect_presets","effect":"delay"}` to find factory and saved
+settings. Use `source` to request only `factory` or `saved` entries. A `preset` name in `set_effect`
+loads that processor's settings and keeps the slot's key input, bypass, blend and automation.
+
+For an A/B comparison in slot 0 of insert 2, first call `set_effect` with
+`{"track":2,"slot":0,"compare":"B","preset":"Dotted eighth","params":{"feedback":0.25}}`
+on an existing Delay. B starts as a copy of A on first use. The preset loads into B, then the
+parameter override applies. Switch back with `{"track":2,"slot":0,"compare":"A"}`.
+Use `compare` set to `"copy"` alone to overwrite the inactive bank with the active one.
+`get_mixer_track` returns the active settings and the inactive bank's differing values in
+`comparison.changes`. Both banks travel with the slot and are saved in the project.
+
+Use `save_effect_preset` with `{"track":2,"slot":0,"name":"Short echo"}` for a new local preset of the
+active bank. It never replaces a preset. Library changes are outside project undo and cannot be
+batched. Both effect writes accept `expectedRevision`. When batching `set_effect`, put the revision
+on the whole `apply_edits` call.
 
 Use `list_catalog` with `{"kind":"effects","query":"peq"}` for parameter names, choices and limits.
 Slot numbers start at zero. To put a 75 Hz low cut and a small bell cut on insert 2, use `set_effect`

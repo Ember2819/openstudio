@@ -2,6 +2,7 @@
 // their graph and transient audition state only while attached to this slot.
 import { stripId, stripIndex } from '../mixerorder.js';
 import { h, clamp } from '../util.js';
+import { effectPrograms } from './effectpresets.js';
 import { effectControl } from './effectcontrols.js';
 import { delayEditor } from './delay.js';
 import { equalizerEditor } from './equalizer.js';
@@ -18,7 +19,7 @@ export function createEffectWindow(app) {
 
   let cur = null; // { track, slot, type }
   let displayed = null, power, trackLabel, bypass;
-  let view;
+  let view, programs;
   const knobs = new Map(); // param key -> knob
   const root = h('div', { class: 'fxw-root' });
   win.body.append(root);
@@ -34,6 +35,7 @@ export function createEffectWindow(app) {
     store.dirty = true;
     knobs.get(key)?.setValue(v);
     view?.sync?.(key);
+    programs?.refresh();
     if (key === 'source') store.emit('mixer');
   }
 
@@ -59,7 +61,7 @@ export function createEffectWindow(app) {
   function render() {
     const band = view?.current?.();
     view?.dispose();
-    view = null;
+    view = programs = null;
     knobs.clear();
     root.replaceChildren();
     const slot = displayed = slotOf();
@@ -73,13 +75,22 @@ export function createEffectWindow(app) {
       engine.syncFx(cur.track);
       store.emit('mixer');
     });
-    const reset = h('button', { class: 'btn fxw-btn', 'data-hint': 'Restore the default settings and keep the key input' }, 'Reset');
-    reset.addEventListener('click', () => {
-      if (slotOf() !== slot) return;
+    const apply = (edit) => {
+      if (slotOf() !== slot || !programs?.presets.isConnected) return false;
+      view?.stop?.();
       store.transaction(() => {
-        for (const [k, v] of Object.entries(defaultEffectParams(slot.type))) if (k !== 'source') setParam(k, v);
+        edit();
+        engine.syncFx(cur.track);
+        store.emit('mixer');
       });
-    });
+      return true;
+    };
+    programs = effectPrograms(app, slot, apply);
+    const reset = h('button', { class: 'btn fxw-btn fxw-reset', 'data-hint': 'Reset the active bank and keep the key input',
+      onClick: () => apply(() => {
+        for (const [k, v] of Object.entries(defaultEffectParams(slot.type))) if (k !== 'source') slot.params[k] = v;
+      }),
+    }, 'Reset');
     bypass = h('button', {
       class: 'btn fxw-btn fxw-bypass', 'data-hint': 'The entire chain is bypassed · click to enable it',
       onClick: () => {
@@ -90,7 +101,7 @@ export function createEffectWindow(app) {
       },
     }, 'Chain bypassed');
     trackLabel = h('span', { class: 'fxw-track' });
-    root.append(h('div', { class: 'fxw-head' }, power, h('span', { class: 'fxw-name' }, def.name), trackLabel, bypass, reset));
+    root.append(h('div', { class: 'fxw-head' }, power, h('span', { class: 'fxw-name' }, def.name), trackLabel, bypass, programs.presets, programs.compare, reset));
     updateHeader(slot);
 
     if (def.view === 'eq') {
@@ -144,6 +155,7 @@ export function createEffectWindow(app) {
     updateHeader(slot);
     for (const [key, knob] of knobs) if (slot.params[key] !== undefined) knob.setValue(slot.params[key]);
     view?.sync?.();
+    programs?.refresh();
   };
   // undo / redo keep the window on its slot; opening or creating a project closes it
   store.on('project', (e) => {
@@ -155,9 +167,10 @@ export function createEffectWindow(app) {
     else resync();
   });
   store.on('mixer', resync);
+  app.effectPresets.on('change', () => programs?.refresh(true));
   function clear() {
     view?.dispose();
-    view = cur = displayed = null;
+    view = programs = cur = displayed = null;
     knobs.clear();
     root.replaceChildren();
     win.hide();

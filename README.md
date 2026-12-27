@@ -39,6 +39,11 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   delay (stereo, mono or ping-pong), chorus, phaser, flanger, tremolo, distortion, bitcrusher, filter, 3-band EQ, compressor,
   multiband compressor, sidechain compressor, volume shaper (tempo-synced pumps and gates), gate, limiter, stereo width,
   pitch shifter, pitch correction (key / scale, from natural to robot) and a 16-band vocoder.
+- **Effect presets and A/B**. Save a setting to **My presets** or browse the factory patches under
+  **Effect presets**. Drag one to an empty mixer slot to add it or to a matching effect to change
+  the active settings. The first switch to B copies A. Click A or B to compare. The arrow between
+  them copies the active settings over the other bank. Both stay in the project. Your slot blend,
+  bypass state, sidechain input and automation stay in place.
 - **Parametric EQ** starts flat. Drag any of seven numbered bands for frequency and gain. Hold Ctrl
   or Cmd to keep the frequency fixed, Alt to keep the gain fixed, or Shift to listen without editing.
   Scroll over a band for Q. Select its number to change filter shape, bypass it or choose a cut slope

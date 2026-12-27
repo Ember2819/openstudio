@@ -44,7 +44,7 @@ function resolveRefs(value, results, depth = 0) {
 }
 
 function checkAction(tool, args) {
-  if (['set_pads', 'remove_notes', 'transform_notes', 'edit_clips', 'update_clips', 'edit_automation', 'edit_takes', 'move_mixer_track', 'route_channels', 'route_mixer_tracks'].includes(tool) && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
+  if (['set_pads', 'set_effect', 'remove_notes', 'transform_notes', 'edit_clips', 'update_clips', 'edit_automation', 'edit_takes', 'move_mixer_track', 'route_channels', 'route_mixer_tracks'].includes(tool) && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
   if ((tool === 'add_channel' && args?.path !== undefined) ||
     (tool === 'set_zones' && Array.isArray(args?.zones) && args.zones.some((z) => z?.path !== undefined))) fail('Import the sample first, then use its sample id.');
   if (tool === 'edit_clips' && args?.action === 'render_to_audio') fail('Render clips in a separate call.');
@@ -65,7 +65,11 @@ function draftFor(app) {
     },
   };
   const actions = { catalog: () => app.actions.catalog(), resetMixer: () => store.resetMixer() };
-  return { staging: true, presets: app.presets && { entries: app.presets.entries }, store, engine, actions, transport: new Transport(store, engine), signal: app.signal };
+  return {
+    staging: true, store, engine, actions, transport: new Transport(store, engine), signal: app.signal,
+    presets: app.presets && { entries: app.presets.entries },
+    effectPresets: app.effectPresets && { entries: app.effectPresets.entries },
+  };
 }
 
 export function createEditTool(run) {
@@ -111,7 +115,9 @@ export function createEditTool(run) {
       }
       signal?.throwIfAborted();
       if (projectRevision(store) !== before) fail('The project changed while preparing the edits. No edits were applied. Call get_project before retrying.');
-      if (draft.presets?.entries !== app.presets?.entries) fail('The preset library changed while preparing edits. Check the latest sounds and retry.');
+      if (draft.presets?.entries !== app.presets?.entries || draft.effectPresets?.entries !== app.effectPresets?.entries) {
+        fail('The preset library changed while preparing edits. Check the latest sounds and retry.');
+      }
       const changed = draft.store.snapshot() !== store.snapshot();
       if (!a.dryRun && changed) {
         guardRecording(app);

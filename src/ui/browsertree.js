@@ -70,6 +70,7 @@ export function browserTree(tree, { expanded, toggle, load, starred, star, choos
     });
     if (drag) row.addEventListener('dragstart', (e) => {
       e.dataTransfer.setData('text/openstudio-' + drag[0], String(drag[1]));
+      if (node.dragEffectPreset) e.dataTransfer.setData('text/openstudio-preset-' + node.dragEffect, node.dragEffectPreset);
       e.dataTransfer.effectAllowed = 'copy';
     });
     paint(i, row);

@@ -3,6 +3,8 @@ import { automationName, describeTarget } from '../automation.js';
 import { icon } from './icons.js';
 import { ENGINES, DRUM_KIT, defaultParams } from '../audio/instruments.js';
 import { newSlot } from '../mixerroutes.js';
+import { effectPresetsFor } from '../effectpresets.js';
+import { deleteEffectPreset } from './effectpresets.js';
 import { EFFECT_DEFS, EFFECT_GROUPS } from '../audio/effects.js';
 import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
@@ -77,6 +79,28 @@ export function createBrowser(app) {
         ], e.clientX, e.clientY);
       },
     };
+  }
+
+  function effectFolders(saved) {
+    const folders = [];
+    for (const [type, def] of Object.entries(EFFECT_DEFS)) {
+      const mine = [], builtin = [];
+      for (const preset of effectPresetsFor(app, type)) {
+        const add = () => addEffect(type, preset);
+        (preset.user ? mine : builtin).push({
+          label: preset.name, icon: 'fx', dragEffect: type, dragEffectPreset: preset.name,
+          hint: 'Double-click to add ' + def.name + ' · Drop on an empty slot or an existing ' + def.name,
+          onDbl: add,
+          onContext: (e) => showMenu([
+            { label: 'Add ' + def.name + ' to selected insert', action: add },
+            ...(preset.user ? [{ separator: true }, { label: 'Delete saved preset…', action: () => deleteEffectPreset(app, preset) }] : []),
+          ], e.clientX, e.clientY),
+        });
+      }
+      if (mine.length) saved.push({ label: def.name, icon: 'fx', children: mine });
+      if (builtin.length) folders.push({ label: def.name, icon: 'fx', children: builtin });
+    }
+    return folders;
   }
 
   function generatorFolders() {
@@ -202,6 +226,7 @@ export function createBrowser(app) {
   function soundNodes() {
     if (sounds) return sounds;
     const { saved, factory } = generatorFolders();
+    const processors = effectFolders(saved);
     sounds = [
       ...(saved.length ? [{ label: 'My presets', icon: 'folder', children: saved }] : []),
       ...soundfontNodes(), ...factory,
@@ -236,6 +261,7 @@ export function createBrowser(app) {
           })),
         })),
       },
+      { label: 'Effect presets', icon: 'folder', children: processors },
     ];
     const index = (nodes, parent) => {
       for (const node of nodes) {
@@ -275,7 +301,8 @@ export function createBrowser(app) {
     ];
   }
 
-  function addEffect(type) {
+  function addEffect(type, preset) {
+    if (preset?.user && !app.effectPresets.entries.includes(preset)) { showToast('This preset has changed. Select it again.'); return; }
     const track = store.project.selected.mixer;
     const slots = store.project.mixer[track].fx;
     const free = slots.findIndex((s) => !s);
@@ -283,11 +310,13 @@ export function createBrowser(app) {
     let slot;
     try { slot = newSlot(store, track, type); }
     catch (err) { messageDialog('Effect input', err.message); return; }
+    if (preset) Object.assign(slot.params, preset.params);
     store.checkpoint();
     slots[free] = slot;
     engine.syncFx(track);
     store.emit('mixerSelection');
     wm.get('mixer').show();
+    if (preset) actions.openEffect(track, free);
     store.emit('mixer');
   }
 
@@ -370,6 +399,7 @@ export function createBrowser(app) {
   }
   store.on('soundfontReady', rebuildSounds);
   app.presets.on('change', rebuildSounds);
+  app.effectPresets.on('change', rebuildSounds);
   render();
 
   installDivider(root, splitter);

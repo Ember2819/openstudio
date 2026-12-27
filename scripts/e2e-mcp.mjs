@@ -499,6 +499,20 @@ try {
   ok('an unsupported slope rolls back the entire edit', badShape.error?.includes('slope3') &&
     (await must('get_mixer_track', { track: 4 })).effects[0].params.enabled2 === false);
 
+  const eqName = 'Thin out at 165';
+  const savedFx = await must('save_effect_preset', { ...eqSlot, name: eqName });
+  const eqPrograms = await must('list_catalog', { kind: 'effect_presets', source: 'saved', effect: 'peq' });
+  ok('the saved EQ is available to another slot', savedFx.params.f3 === 165 && eqPrograms.presets.some((x) => x.name === eqName));
+  const ab = await must('set_effect', { ...eqSlot, compare: 'B', preset: 'Vocal clarity' });
+  ok('the comparison preserves the prior band settings', ab.effects[0].comparison.active === 'B' &&
+    ab.effects[0].comparison.changes.f3 === 165 && ab.effects[0].params.f3 === 310);
+  const recall = await must('set_effect', { ...eqSlot, compare: 'A' });
+  ok('returning to A restores the original curve', recall.effects[0].params.f3 === 165 && recall.effects[0].params.enabled2 === false);
+  const division = await must('set_effect', { ...eqSlot, slot: 2, type: 'delay', preset: 'Dotted eighth' });
+  const echo = division.effects.find((s) => s.slot === 2);
+  ok('delay reports note division and base milliseconds', echo.params.sync === '1/8 dotted' &&
+    Math.abs(echo.delayMsAtProjectTempo - 45000 / (await must('get_project')).bpm) < 0.001);
+
   // the producer workflow, with real audio: setup, build, review, mix from stems, check
   await must('new_project', { force: true });
   const setup = await must('setup_song', { style: 'house', key: 'F minor' });

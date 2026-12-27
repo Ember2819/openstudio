@@ -38,7 +38,7 @@ function updateEffects(m, input, wanted) {
   for (const [type, prev] of Object.entries(effects)) {
     const k = prev?.slot;
     const fx = m.fx[k];
-    if (!Number.isInteger(k) || !fx?.auto || !fx.on || (fx.wet ?? 1) !== 1 || fx.type !== type ||
+    if (!Number.isInteger(k) || !fx?.auto || fx.compare || !fx.on || (fx.wet ?? 1) !== 1 || fx.type !== type ||
         input.slots.has(k) || JSON.stringify(fx.params) !== JSON.stringify(prev.params)) {
       pending.delete(type);
       continue;

@@ -7,6 +7,8 @@ import { mixerSources } from '../mixersources.js';
 import { pickTrack } from './trackpicker.js';
 import { trackLabel } from '../tracksearch.js';
 import { EFFECT_DEFS, effectMenu } from '../audio/effects.js';
+import { findEffectPreset } from '../effectpresets.js';
+import { saveEffectPreset } from './effectpresets.js';
 import { newSlot } from '../mixerroutes.js';
 import { feedbackDestinations, mixerRouting } from '../audio/routing.js';
 import { showToast } from './toast.js';
@@ -113,15 +115,19 @@ export function mixerRack(app, win, fxPanel, controls) {
 
   function renderFx(i, track, rows, levels) {
     const tr = () => mixer()[i];
-    const setSlot = (k, type) => {
+    const setSlot = (k, type, preset) => {
       if (track !== tr()) return false;
+      const current = tr().fx[k];
+      if (preset && current && current.type !== type) return false;
       let slot;
-      try { slot = newSlot(store, i, type); }
+      try { slot = preset && current ? current : newSlot(store, i, type); }
       catch (err) { showToast(err.message); return false; }
-      store.checkpoint();
-      store.replaceEffect(i, k, slot);
-      engine.syncFx(i);
-      store.emit('mixer');
+      store.transaction(() => {
+        if (preset) Object.assign(slot.params, preset.params);
+        if (slot !== current) store.replaceEffect(i, k, slot);
+        engine.syncFx(i);
+        store.emit('mixer');
+      });
       return true;
     };
     const power = h('button', {
@@ -176,7 +182,8 @@ export function mixerRack(app, win, fxPanel, controls) {
         button.addEventListener('dragend', () => { dragged = null; });
       }
       row.addEventListener('dragover', (e) => {
-        if (dragged === k || (dragged === null && (slot || !e.dataTransfer.types.includes('text/openstudio-effect')))) return;
+        const accepts = slot ? 'text/openstudio-preset-' + slot.type : 'text/openstudio-effect';
+        if (dragged === k || (dragged === null && !e.dataTransfer.types.includes(accepts))) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = dragged === null ? 'copy' : 'move';
         row.classList.add('drop');
@@ -185,10 +192,20 @@ export function mixerRack(app, win, fxPanel, controls) {
       row.addEventListener('drop', (e) => {
         row.classList.remove('drop');
         const type = e.dataTransfer.getData('text/openstudio-effect');
-        if (dragged === null && (tr().fx[k] || !Object.hasOwn(EFFECT_DEFS, type))) return;
+        if (dragged !== null) {
+          e.preventDefault(); e.stopPropagation();
+          swap(dragged, k);
+          return;
+        }
+        if (!Object.hasOwn(EFFECT_DEFS, type)) return;
+        const format = 'text/openstudio-preset-' + type;
+        const patch = e.dataTransfer.types.includes(format);
+        const target = tr().fx[k];
+        if (target && (!patch || target.type !== type)) return;
         e.preventDefault(); e.stopPropagation();
-        if (dragged === null) setSlot(k, type);
-        else swap(dragged, k);
+        const item = patch && findEffectPreset(app, type, e.dataTransfer.getData(format));
+        if (patch && !item) { showToast('This preset has changed. Select it again.'); return; }
+        setSlot(k, type, item);
       });
       button.addEventListener('click', () => {
         if (!slot) {
@@ -206,6 +223,10 @@ export function mixerRack(app, win, fxPanel, controls) {
         showMenu([
           ...(slot ? [
             { label: 'Open editor', action: () => { app.actions.openEffect(i, k); syncFx(); } },
+            { label: 'Save preset as…', action: () => {
+              const current = tr().fx[k];
+              if (current) saveEffectPreset(app, current);
+            } },
             { label: 'Remove effect', action: () => { store.checkpoint(); store.replaceEffect(i, k, null); engine.syncFx(i); store.emit('mixer'); } },
             { label: 'Move up', disabled: k === 0, action: () => moveSlot(i, k, -1) },
             { label: 'Move down', disabled: k === track.fx.length - 1, action: () => moveSlot(i, k, 1) },

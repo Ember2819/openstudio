@@ -1,4 +1,5 @@
 // Read-only views of the project for agents: compact, named, and without the empty mixer/playlist tracks.
+import { comparison } from '../effectpresets.js';
 import { delayMs } from '../audio/delay.js';
 import { mixerSources } from '../mixersources.js';
 import { padName, padNumber } from '../audio/pads.js';
@@ -91,6 +92,7 @@ export function mixerTrackInfo(store, i, inputs = mixerSources(store.project)) {
   if (m.group) out.group = m.group;
   out.effects = m.fx.flatMap((slot, k) => slot ? [{
     slot: k, type: slot.type, on: slot.on, wet: slot.wet ?? 1, params: slot.params,
+    ...(slot.compare ? { comparison: comparison(slot) } : {}),
     ...(slot.type === 'delay' ? { delayMsAtProjectTempo: round(delayMs(slot.params, store.project.bpm)) } : {}),
   }] : []);
   out.sends = Object.entries(m.sends).map(([to, level]) => ({ to: Number(to), level: round(level), levelDb: volumeDb(level) }));

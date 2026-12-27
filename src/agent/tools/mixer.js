@@ -1,6 +1,7 @@
 import { COLOR, arr, bool, choice, int, maybe, num, obj, ref, str } from '../schema.js';
 import { channelOf, checkParam, edit, fail, guardRecording, mixerTrackOf } from '../helpers.js';
 import { mixerTrackInfo } from '../describe.js';
+import { compareEffect, findEffectPreset } from '../../effectpresets.js';
 import { EFFECT_DEFS } from '../../audio/effects.js';
 import { feedbackSources } from '../../audio/routing.js';
 import { routeChannels } from '../../channelbatch.js';
@@ -119,20 +120,44 @@ export const tools = [
     },
   },
   {
+    name: 'save_effect_preset',
+    title: 'Save effect preset',
+    description: 'Save the active settings of a mixer effect to a new local Browser preset. Leaves out the key input, slot blend, bypass and A/B comparison. Persists across projects outside Undo. Never overwrites.',
+    inputSchema: obj({
+      track: TRACK, slot: int('Source effect slot 0-9', { minimum: 0, maximum: SLOTS - 1 }),
+      name: str('New preset name, unique within this effect type', { minLength: 1, maxLength: 80 }),
+      expectedRevision: REVISION,
+    }, ['track', 'slot', 'name']),
+    annotations: { ...WRITE, title: 'Save effect preset' },
+    run(a, app) {
+      if (!app.effectPresets?.save) fail('The effect preset library is unavailable.');
+      checkRevision(app.store, a);
+      const slot = mixerTrackOf(app.store, a.track).fx[a.slot] ?? fail('Choose a slot containing an effect.');
+      try {
+        const { type, name, params } = app.effectPresets.save(slot, a.name);
+        return { type, name, params };
+      } catch (err) { fail(err.message); }
+    },
+  },
+  {
     name: 'set_effect',
     title: 'Set effect',
-    description: 'Add, change or remove a mixer effect. Each track has 10 slots processed in order. With `type` the slot gets that effect (a new one starts from defaults; omit slot to use the first free one); with only `params` / `on` the effect already in the slot is adjusted (on: false bypasses it); type null removes it. Removing or changing the effect type also removes its automation and MIDI links. For delay set sync to a note division or "free" to use time in ms. See list_catalog kind "effects".',
+    description: 'Add, change or remove a mixer effect. Slots 0–9 run in order. With type and no slot use the first free slot. Omit type to edit an existing slot. Changing type or setting it to null removes its automation and MIDI links. Switch A/B first, then load a preset, then apply params. For delay set sync to a note division or "free" to use time in ms. See list_catalog kinds "effects" and "effect_presets".',
     inputSchema: obj({
       track: TRACK,
       slot: int('Effect slot 0-9', { minimum: 0, maximum: SLOTS - 1 }),
       type: { type: ['string', 'null'], enum: [...Object.keys(EFFECT_DEFS), null], description: 'Effect type, or null to remove the effect in the slot' },
+      compare: choice(['A', 'B', 'copy'], 'Recall A or B. First switch copies the active settings. Use copy alone to overwrite the inactive bank with the active settings.'),
+      preset: str('Load a name from list_catalog effect_presets. Preserves key input, slot blend and bypass.', { minLength: 1, maxLength: 80 }),
       params: EFFECT_PARAMS,
+      expectedRevision: REVISION,
       on: bool('false bypasses the effect'),
       wet: num('Slot blend from 0 (unaltered input) to 1 (effect output, default). Separate from params.mix.', { minimum: 0, maximum: 1 }),
     }, ['track']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Set effect' },
     run(a, app) {
       const { store, engine } = app;
+      checkRevision(store, a);
       const m = mixerTrackOf(store, a.track);
       let slot = a.slot;
       if (slot === undefined) {
@@ -141,14 +166,20 @@ export const tools = [
         if (slot < 0) fail('All 10 effect slots on this track are in use');
       }
       slotOf(slot);
-      if (a.type === null && (a.on !== undefined || a.wet !== undefined || a.params)) fail('Remove an effect or update it in a separate call.');
+      if (a.type === null && (a.on !== undefined || a.wet !== undefined || a.params || a.compare || a.preset)) fail('Remove an effect or update it in a separate call.');
+      if (a.compare === 'copy' && (a.params || a.preset || a.type !== undefined || a.wet !== undefined || a.on !== undefined)) fail('Copy the active bank separately from other effect edits.');
+      const type = a.type ?? m.fx[slot]?.type;
+      if (a.type === undefined && !type) fail(`Slot ${slot} is empty — pass type to add an effect`);
+      const preset = a.preset && (findEffectPreset(app, type, a.preset) ?? fail('Unknown preset for this effect. See list_catalog effect_presets.'));
       const blocked = a.params?.source != null ? feedbackSources(store.project.mixer, a.track) : null;
       edit(store, () => {
         if (a.type === null) {
           store.replaceEffect(a.track, slot, null);
         } else {
           if (a.type !== undefined && m.fx[slot]?.type !== a.type) store.replaceEffect(a.track, slot, newSlot(store, a.track, a.type, a.params?.source));
-          const fx = m.fx[slot] ?? fail(`Slot ${slot} is empty — pass type to add an effect`);
+          const fx = m.fx[slot];
+          if (a.compare) compareEffect(fx, a.compare);
+          if (preset) Object.assign(fx.params, preset.params);
           const meta = EFFECT_DEFS[fx.type].params;
           for (const [key, value] of Object.entries(a.params || {})) fx.params[key] = checkParam(meta, key, value, EFFECT_DEFS[fx.type].name);
           if (blocked?.has(fx.params.source)) fail('That key input would create a feedback loop.');
