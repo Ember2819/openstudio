@@ -26,6 +26,9 @@
   await settle();
   ok('the empty clip list is keyboard focusable', grid === document.activeElement && grid.getAttribute('role') === 'listbox' &&
     !active() && win.el.querySelector('.pl-status').textContent.includes('No clips'));
+  ok('the list exposes its instructions without a second blank option',
+    document.getElementById(grid.getAttribute('aria-describedby'))?.textContent.includes('Space selects') &&
+    grid.querySelector('.pr-spacer').getAttribute('aria-hidden') === 'true');
   key('Insert');
   await settle();
   fill('start', '1:17');

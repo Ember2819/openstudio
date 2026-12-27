@@ -1,3 +1,4 @@
+import { canvasList } from './accessibility.js';
 import { clamp, h, MAX_PITCH, noteName } from '../util.js';
 import { noteFields } from '../pianoedit.js';
 import { centeredPitch } from './pianoview.js';
@@ -15,11 +16,7 @@ export function revealNote(grid, note, scale, row) {
  * and only keyboard exploration needs a sorted index of the notes. */
 export function installPianoCursor({ root, grid, store, S, notes, properties, invalidate }) {
   const option = h('div', { id: 'pr-current-note', role: 'option', class: 'pr-note-cursor' });
-  grid.append(option);
-  grid.tabIndex = 0;
-  grid.setAttribute('role', 'listbox');
-  grid.setAttribute('aria-multiselectable', 'true');
-  grid.setAttribute('aria-description', 'Left or right visits notes. Up or down visits chord voices. Space selects. Enter edits. Insert adds. Escape returns to playback.');
+  canvasList(root, grid, option, 'Left or right visits notes. Up or down visits chord voices. Space selects. Enter edits. Insert adds. Escape returns to playback.');
   grid.dataset.hint = 'Arrow keys to browse notes · Space to select · Enter to edit · Insert to add · Escape to return to playback';
   const focused = () => document.activeElement === grid;
   let sorted, index = 0, current = null;

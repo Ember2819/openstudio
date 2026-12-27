@@ -1,3 +1,4 @@
+import { instructions } from './accessibility.js';
 import { keymap } from '../keymap.js';
 import { h, fmtDb, faderToGain } from '../util.js';
 import { icon } from './icons.js';
@@ -285,12 +286,13 @@ export function createToolbar(app) {
   const timeSmall = h('span', { class: 'time-small' }, '.00');
   const timeBox = h('button', { class: 'time-box' },
     h('div', { class: 'time-head' }, stateLabel, timeLabel), h('div', { class: 'time-digits' }, timeBig, timeSmall));
+  const clockHelp = instructions(timeBox);
   const labelClock = () => {
     timeLabel.textContent = timeMode === 'ms' ? 'Time' : 'Bars';
     timeBox.dataset.mode = timeMode;
     const flip = timeMode === 'ms' ? 'Show bars, beats and ticks' : 'Show minutes, seconds and hundredths';
     timeBox.dataset.hint = flip;
-    timeBox.setAttribute('aria-description', flip);
+    clockHelp.textContent = flip;
   };
   labelClock();
   timeBox.addEventListener('click', () => {
@@ -416,7 +418,7 @@ export function createToolbar(app) {
     h('div', { class: 'pat-group', role: 'group', 'aria-label': 'Current pattern' }, patPrev, patBox, patNext, patAdd),
     h('nav', { class: 'tb-group toggles', 'aria-label': 'Studio windows' }, toggles.map((t) => t.button)));
 
-  root.append(row1, row2);
+  root.append(row1, row2, clockHelp);
 
   // global hint wiring
   root.parentElement.addEventListener('mouseover', (e) => {

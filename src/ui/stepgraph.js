@@ -1,3 +1,4 @@
+import { instructions } from './accessibility.js';
 import { clamp, h, MAX_PITCH, noteName, ROOT_NOTE } from '../util.js';
 import { noteStep } from '../stepedit.js';
 import { STEP_LANES as LANES, graphStroke, columnValue, setColumn, stepBuckets } from '../stepproperties.js';
@@ -19,10 +20,10 @@ export function installStepGraph(store, win, scroll, footer, viewport) {
   const help = h('span', { class: 'cr-graph-help' }, 'Ctrl drag all · Right drag ramp · Alt reset');
   const bars = h('div', {
     class: 'cr-pads cr-bars', role: 'slider', tabIndex: 0, 'aria-orientation': 'vertical',
-    'aria-description': 'Left and right move between hits. Up and down change the value. Delete resets it.',
   });
   const graph = h('div', { class: 'cr-graph', hidden: true },
     h('div', { class: 'cr-left' }, name, h('span', { class: 'select-field' }, select), readout, help), bars);
+  graph.append(instructions(bars, 'Left and right move between hits. Up and down change the value. Delete resets it.'));
   scroll.insertBefore(graph, footer);
   let drag = null, buckets = new Map(), layout = '', active = 0, highlighted = null;
   let range = LANES.v;

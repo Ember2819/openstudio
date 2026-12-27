@@ -1,3 +1,4 @@
+import { canvasList } from './accessibility.js';
 import { h, clamp } from '../util.js';
 import { formatPosition } from '../musicaltime.js';
 import { groupOf } from '../playlistops.js';
@@ -31,11 +32,7 @@ export function adjacentClip(list, index, direction) {
 export function installPlaylistCursor({ store, root, grid, state, height, snap, look, open, edit, menu, invalidate }) {
   const active = () => document.activeElement === grid;
   const option = h('div', { role: 'option', class: 'pr-note-cursor pl-clip-cursor', hidden: true });
-  grid.tabIndex = 0;
-  grid.setAttribute('role', 'listbox');
-  grid.setAttribute('aria-multiselectable', 'true');
-  grid.setAttribute('aria-description', 'Left and right visit clips in time order. Up and down change track. Space selects. Shift and arrows move. Enter opens. F2 edits placement. Insert adds a pattern. Escape returns to playback.');
-  grid.append(option);
+  canvasList(root, grid, option, 'Left and right visit clips in time order. Up and down change track. Space selects. Shift and arrows move. Enter opens. F2 edits placement. Insert adds a pattern. Escape returns to playback.');
   let sorted, index = 0, id = null;
   const clips = () => store.project.playlist.clips;
   const list = () => sorted ??= [...clips()].sort(clipOrder);

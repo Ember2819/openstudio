@@ -1,3 +1,4 @@
+import { instructions } from './accessibility.js';
 import { h, COLORS, clamp } from '../util.js';
 import { noteStep } from '../stepedit.js';
 import { MAX_EDIT_NOTES } from '../notetools.js';
@@ -59,13 +60,13 @@ export function createChannelRack(app) {
   const header = h('div', { class: 'cr-header' }, h('div', { class: 'cr-left cr-left-head' }, ['Pan', 'Vol', 'FX', 'Channel'].map((text) => h('span', {}, text))), ledsEl);
   const rowsEl = h('div', {
     class: 'cr-rows', tabIndex: 0, role: 'grid', 'aria-label': 'Channel rack steps',
-    'aria-description': 'Use the arrow keys to move, Space to toggle a step, Enter to edit notes and Escape to return to playback shortcuts.',
   });
   const addBtn = h('button', { class: 'cr-add', 'data-hint': 'Add channel' }, icon('plus'), 'Add channel');
   addBtn.addEventListener('click', () => showMenuBelow(addBtn, actions.channelMenuItems()));
   const footer = h('div', { class: 'cr-footer' });
   const scroll = h('div', { class: 'cr-scroll' }, header, rowsEl, footer);
-  win.body.append(scroll);
+  win.body.append(scroll, instructions(rowsEl,
+    'Use the arrow keys to move, Space to toggle a step, Enter to edit notes and Escape to return to playback shortcuts.'));
   overlayScrollbars(scroll, { host: win.body });
   win.body.classList.add('cr-body');
   scroll.style.setProperty('--pad-width', `${PAD_WIDTH}px`);

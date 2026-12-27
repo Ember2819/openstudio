@@ -1,3 +1,4 @@
+import { instructions } from './accessibility.js';
 import { clamp, h, noteName } from '../util.js';
 import { STEP_LANES, stepValue } from '../stepproperties.js';
 import { pickEvent, relativeEvents, eventBrush, eventRamp, eventWriter } from '../pianoevents.js';
@@ -96,7 +97,7 @@ export function installEventLane({ win, main, canvas, label, root, grid, store, 
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'slider');
   canvas.setAttribute('aria-orientation', 'vertical');
-  canvas.setAttribute('aria-description', 'Left and right visit notes. Up and down adjust the value. Delete resets it.');
+  root.append(instructions(canvas, 'Left and right visit notes. Up and down adjust the value. Delete resets it.'));
   let active = null, drag = null, wheel = null;
   const lane = () => STEP_LANES[S.lane];
 
