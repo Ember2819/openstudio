@@ -2,7 +2,7 @@
 // End-to-end test of the MCP server: launches the real app (headless via xvfb when there is no display),
 // connects with the official MCP client over HTTP and drives a small production through the tools.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -237,6 +237,26 @@ try {
   ok('a measured edit publishes a float WAV and connects a new sampler to that copy',
     withSampler.samples.find((s) => s.id === processed.sample)?.bytes === 44 + 8000 * 4 &&
     withSampler.channels.find((c) => c.id === processed.channel)?.sampleId === processed.sample);
+  const tagged = join(work, 'Layer_A4+KC2-B4+V1-64.wav');
+  copyFileSync(cropped, tagged);
+  const mapped = await must('set_zones', { channel: processed.channel, zones: [
+    { path: tagged }, { sample: imported.id, lo: 'C5', hi: 'G10', root: 'D5' },
+  ] });
+  ok('file-based mapping reads studio notes, explicit limits and velocity tags',
+    mapped.zones[0].root === 'A4' && mapped.zones[0].keys === 'C2-B4' &&
+    mapped.zones[0].velocity[1] === 64 / 127 && mapped.zones[1].keys === 'C5-G10');
+  const remap = [
+    { tool: 'set_zones', arguments: { channel: processed.channel, clear: true } },
+    { tool: 'slice_sample', arguments: { channel: processed.channel, mode: 'equal', count: 6, toPattern: true, bars: 3 } },
+  ];
+  const trySlices = await must('apply_edits', { edits: remap, dryRun: true });
+  const sequenced = await must('apply_edits', { edits: remap, expectedRevision: trySlices.revision });
+  ok('preview and commit agree on a three-bar slice map',
+    trySlices.results[1].value.notesWritten === 6 && sequenced.applied &&
+    JSON.stringify(trySlices.results) === JSON.stringify(sequenced.results));
+  await must('history', { action: 'undo' });
+  await must('history', { action: 'undo' });
+  ok('undoing the two sampler edits restores the original library', (await must('get_project')).samples.length === 2);
   await must('history', { action: 'undo' });
   ok('one undo removes the processed recording and keeps the source', (await must('get_project')).samples.length === 1);
   await must('history', { action: 'undo' });

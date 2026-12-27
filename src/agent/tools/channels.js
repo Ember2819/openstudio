@@ -287,6 +287,7 @@ export const tools = [
       count: int('equal: number of slices', { minimum: 1, maximum: 128 }),
       slices: arr(num('', { minimum: 0, maximum: 1 }), 'set: slice starts as fractions of the sample'),
       toPattern: bool('Write the slices into the current pattern'),
+      bars: int('With toPattern: force an exact loop length in bars. Omit to estimate from duration and tempo.', { minimum: 1, maximum: 256 }),
     }, ['channel', 'mode']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Slice sample' },
     async run(a, app) {
@@ -294,6 +295,8 @@ export const tools = [
       const ch = channelOf(store, a.channel);
       if (ch.type !== 'sampler' || ch.sampleId == null) fail('Only sampler channels with a sample can be sliced');
       const { project } = store;
+      if (a.toPattern && a.mode === 'clear') fail('Clear removes the slices. Choose a slicing mode to write a pattern.');
+      if (a.bars != null && !a.toPattern) fail('bars requires toPattern.');
       if (ch.zones?.length && a.mode !== 'clear') fail('This channel has sample zones. Clear them with set_zones before slicing.');
       const unchanged = watchProject(store, { selection: !!a.toPattern });
       const root = a.root == null ? undefined : parsePitch(a.root);
@@ -310,17 +313,23 @@ export const tools = [
         if (list.some((x, i) => x >= 1 || (i && x <= list[i - 1]))) fail('slices must be distinct fractions below 1');
         slices = list;
       }
-      if (a.toPattern && slices && !store.samples.get(ch.sampleId)?.buffer) await app.engine.ensureSample(ch.sampleId);
+      if (a.toPattern && slices && a.bars == null && !store.samples.get(ch.sampleId)?.buffer) await app.engine.ensureSample(ch.sampleId);
       checkProject(app, project);
       if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
       if (!unchanged()) fail('The sampler or its target changed during decoding. Check the project and retry.');
+      let pattern;
       edit(store, () => {
         try { assignSlices(ch, slices, root); } catch (err) { fail(err.message); }
-        if (a.toPattern && slices && !app.actions.slicesToPattern(ch.id)) fail('Could not write the slices into the pattern (is the sample decoded?)');
+        if (a.toPattern && slices) {
+          pattern = store.slicesToPattern(ch.id, a.bars);
+          if (!pattern) fail('Could not write the slices into the pattern. Check the sample or provide bars.');
+        }
         store.emit('channelParams', ch.id);
         store.emit('channels');
       });
-      return { channel: ch.id, slices: ch.slices?.slice() ?? [], root: ch.rootPitch, keys: ch.slices ? `${noteName(ch.rootPitch ?? 60)} and up` : null };
+      return { channel: ch.id, slices: ch.slices?.slice() ?? [], root: ch.rootPitch,
+        keys: ch.slices ? `${noteName(ch.rootPitch ?? 60)} and up` : null,
+        ...(pattern ? { pattern: pattern.id, notesWritten: pattern.notes[ch.id].length, patternBars: pattern.bars } : {}) };
     },
   },
   {

@@ -65,6 +65,26 @@
   await drop(first, true);
   ok('Shift-drop keeps the existing source in the generated keyboard map', ch.zones?.length === 2 && store.samples.size === 2 &&
     ch.zones.some((z) => z.sampleId === first) && ch.zones.some((z) => z.sampleId === second));
+  delete ch.zones;
+  ch.slices = [0, 0.25, 0.5, 0.75];
+  store.emit('channels');
+  const write = () => {
+    [...win.body.querySelectorAll('.cs-sampler-tools .dd')].find((el) => el.textContent.includes('slices')).click();
+    [...document.querySelectorAll('.menu-item')].find((el) => el.textContent.includes('Write slices')).click();
+    document.querySelector('.modal-body input[name=bars]').value = '3';
+  };
+  const commit = () => document.querySelector('.modal-buttons .btn.primary').click();
+  write();
+  const pat = store.currentPattern;
+  pat.notes[ch.id] = [{ p: 50, s: 0, l: 1, v: 0.8 }];
+  commit();
+  await wait(5);
+  ok('a slice dialog cannot replace notes edited while it was open', pat.notes[ch.id][0].p === 50);
+  write();
+  commit();
+  await wait(5);
+  ok('explicit three-bar slicing writes all four hits', pat.bars === 3 && pat.notes[ch.id].length === 4 &&
+    pat.notes[ch.id][3].s === store.barSteps * 2.25);
   const synth = actions.addChannel('synth');
   actions.openChannelSettings(synth.id);
   const knob = q('[data-param=cutoff] .knob');

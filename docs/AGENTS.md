@@ -166,7 +166,12 @@ fractions in playback order, including when the sample is reversed. `root` accep
 number or note name for the first key. If you omit it, the root moves down as needed
 to fit all keys and returns when you clear the slices. An explicit root has to fit.
 The result includes the actual root and exact slice starts. Use `toPattern: true` to
-replace that channel's notes in the selected pattern in the same undo step.
+replace that channel's notes in the selected pattern in the same undo step. Supply
+`bars` (1–256) for an exact length, including loops of three or five bars. Otherwise
+the duration and project tempo determine the closest power of two in bars.
+
+Both `slice_sample` and `set_zones` work in a revision-checked `apply_edits` preview
+or commit. Import any new files before the batch and refer to their sample IDs.
 
 ### Map a sampled instrument
 

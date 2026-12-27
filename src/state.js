@@ -1,6 +1,7 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
 import { checkClipTime, checkTimeline } from './timeline.js';
 import { makePads, checkPads, defaultPadKey } from './audio/pads.js';
+import { guessBars, slicesToNotes } from './audio/slicing.js';
 import { paintSteps } from './stepedit.js';
 import { pruneGroups } from './playlistops.js';
 import { loadProjectData } from './projectload.js';
@@ -436,6 +437,28 @@ export class Store extends Emitter {
     // Only this note can extend the pattern. Rescanning it on every insertion made paste and MIDI drops quadratic.
     pat.bars = Math.max(pat.bars, 1, Math.ceil((n.s + n.l) / this.barSteps - 1e-6));
     return n;
+  }
+
+  /** Sequence the sampler in the target meter, including non-power-of-two loops of a known length. */
+  slicesToPattern(chId, bars) {
+    const ch = this.channel(chId);
+    const sample = ch && this.samples.get(ch.sampleId);
+    if (!ch?.slices?.length || !sample || ch.slices.length + (ch.rootPitch ?? 60) > 128) return null;
+    if (bars == null) {
+      if (!sample.buffer?.duration) return null;
+      bars = guessBars(sample.buffer.duration, this.project.bpm, this.barSteps / 4);
+    }
+    if (!Number.isInteger(bars) || bars < 1) return null;
+    const pat = this.currentPattern;
+    const notes = slicesToNotes(ch.slices, bars * this.barSteps, ch.rootPitch ?? 60);
+    this.checkpoint();
+    pat.notes[chId] = notes;
+    pat.bars = Math.max(pat.bars, bars);
+    this.normalizePattern(pat);
+    this.selectChannel(chId);
+    this.emit('notes');
+    this.emit('patterns');
+    return pat;
   }
 
   toggleStep(pat, chId, step, on) {

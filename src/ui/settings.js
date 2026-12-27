@@ -1,7 +1,8 @@
 import { h, noteName } from '../util.js';
 import { acceptsAudio, droppedAudio } from '../samples.js';
+import { formDialog } from './dialog.js';
 import { showToast } from './toast.js';
-import { assignSlices, sampleOnsets, equalSlices } from '../audio/slicing.js';
+import { assignSlices, sampleOnsets, equalSlices, guessBars } from '../audio/slicing.js';
 import { appendZones, spreadZones, zoneReader } from '../audio/zones.js';
 import { icon } from './icons.js';
 import { createDrumPads } from './drumpads.js';
@@ -195,7 +196,7 @@ export function createSettings(app) {
         { label: 'Auto-slice (fewer slices)', disabled: !ready, action: () => sliceAuto(ch, 0.2) },
         { label: 'Equal slices', disabled: !ready, submenu: [2, 4, 8, 16, 32, 64, 128].map((n) => ({ label: `${n}`, action: () => setSlices(ch, equalSlices(n)) })) },
         { separator: true },
-        { label: 'Slices → pattern (plays the loop in time)', disabled: !ch.slices?.length, action: () => actions.slicesToPattern(ch.id) },
+        { label: 'Write slices to pattern…', disabled: !ch.slices?.length, action: () => writeSlices(ch) },
         { label: 'Clear slices', disabled: !ch.slices?.length, action: () => setSlices(ch, null) },
       ], r.left, r.bottom);
     });
@@ -285,6 +286,24 @@ export function createSettings(app) {
       assignSlices(ch, null);
       setZones(ch, appendZones(ch.zones ?? [], added));
     });
+  }
+
+  async function writeSlices(ch) {
+    const pat = store.currentPattern;
+    const before = () => JSON.stringify([ch.slices, ch.sampleId, ch.rootPitch, pat.notes[ch.id], store.barSteps]);
+    const original = before();
+    const duration = store.samples.get(ch.sampleId)?.buffer?.duration;
+    const estimate = duration ? guessBars(duration, store.project.bpm, store.barSteps / 4) : 1;
+    const result = await formDialog('Write slices to pattern', [
+      { key: 'bars', label: 'Loop length in bars', min: 1, max: 256, value: Math.min(estimate, 256), step: 1 },
+    ], 'Write notes', `Place ${ch.slices.length} slices in “${pat.name}”. This replaces ${pat.notes[ch.id]?.length ?? 0} notes on “${ch.name}”.`);
+    if (!result) return;
+    if (store.channel(ch.id) !== ch || store.currentPattern !== pat || original !== before()) {
+      showToast('The sampler or pattern changed. Check the target and try again.');
+      return;
+    }
+    const bars = Math.round(result.bars);
+    if (actions.slicesToPattern(ch.id, bars)) showToast(`Wrote ${ch.slices.length} slices across ${bars} ${bars === 1 ? 'bar' : 'bars'}.`);
   }
 
   function setSlices(ch, slices) {

@@ -286,10 +286,11 @@ test('slice_sample slices a sampler channel and writes the slices as notes', asy
   const app = makeApp();
   const id = app.store.addSample('loop.wav', new ArrayBuffer(8));
   const ch = app.store._addChannel({ name: 'Loop', type: 'sampler', sampleId: id });
-  app.actions.slicesToPattern = (chId) => { app.calls.push(['slicesToPattern', chId]); return app.store.currentPattern; };
+  app.store.samples.get(id).buffer = { duration: 2 };
   let r = await call(app, 'slice_sample', { channel: ch.id, mode: 'equal', count: 4, toPattern: true });
   assert.deepEqual(r.slices, [0, 0.25, 0.5, 0.75]);
-  assert.ok(app.calls.some((c) => c[0] === 'slicesToPattern' && c[1] === ch.id));
+  assert.deepEqual(app.store.currentPattern.notes[ch.id].map((n) => n.p), [60, 61, 62, 63]);
+  assert.equal(r.pattern, app.store.currentPattern.id);
   r = await call(app, 'slice_sample', { channel: ch.id, mode: 'set', slices: [0.5, 0.25] });
   assert.deepEqual(r.slices, [0, 0.25, 0.5]);
   await call(app, 'slice_sample', { channel: ch.id, mode: 'clear' });

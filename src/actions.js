@@ -20,7 +20,7 @@ import { buildCatalog } from './audio/catalog.js';
 import { buildMidi } from './midifile.js';
 import { parseMidi, importMidiClip } from './midiimport.js';
 import { parseFlp, importFlp, flpSamplePaths } from './flp.js';
-import { assignSlices, guessBars, slicesToNotes } from './audio/slicing.js';
+import { assignSlices } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
 import { STYLES } from './agent/music/styles.js';
 import { describeTarget, readTarget, valueToNorm } from './automation.js';
@@ -559,26 +559,11 @@ export function createActions(app) {
 
     /**
      * Write a sliced sampler's slices into the current pattern as notes that play the loop back in time (FL's Slicex
-     * "dump score"). The loop's length in bars is guessed from the sample's duration at the project tempo.
+     * "dump score"). Omit bars to estimate the loop length from duration and project tempo.
      */
-    slicesToPattern(chId) {
-      const ch = store.channel(chId);
-      const s = ch && store.samples.get(ch.sampleId);
-      if (!ch?.slices?.length || !s?.buffer) return null;
-      if (ch.slices.length + (ch.rootPitch ?? 60) > 128) {
-        messageDialog('Slices to pattern', 'Use fewer slices or a lower root to fit all the notes on the keyboard.');
-        return null;
-      }
-      const beatsPerBar = store.barSteps / 4;
-      const bars = guessBars(s.buffer.duration, store.project.bpm, beatsPerBar);
-      const pat = store.currentPattern;
-      store.checkpoint();
-      pat.notes[ch.id] = slicesToNotes(ch.slices, bars * store.barSteps, ch.rootPitch ?? 60);
-      pat.bars = Math.max(pat.bars, bars);
-      store.normalizePattern(pat);
-      store.selectChannel(ch.id);
-      store.emit('notes');
-      store.emit('patterns');
+    slicesToPattern(chId, bars) {
+      const pat = store.slicesToPattern(chId, bars);
+      if (!pat) messageDialog('Slices to pattern', 'Check that the sample is ready and all slices fit on the keyboard.');
       return pat;
     },
 
