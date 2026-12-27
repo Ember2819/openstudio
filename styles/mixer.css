@@ -256,3 +256,27 @@
   .fxw-name { display: none; }
   .fxw-head .fxw-btn { padding: 0 6px; }
 }
+
+/* Mixer destination search */
+.mx-chooser.cmd-dialog { width: min(420px, 94vw); }
+.mx-choice-heading {
+  display: flex; align-items: center; gap: 16px; padding: 10px 14px; color: var(--text-bright);
+  font-size: 12px; border-bottom: 1px solid var(--line-soft);
+}
+.mx-choice-heading b { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mx-choice-heading span { color: var(--text-dim); font-size: 11px; }
+.mx-chooser .cmd-search { padding: 5px 13px; }
+.mx-choices { max-height: min(324px, 55vh); overflow: auto; }
+.mx-choices-space { position: relative; }
+.mx-choice {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 0 12px 0 6px;
+  border-left: 3px solid var(--tc); gap: 10px; cursor: pointer; color: var(--text); font-size: 13px;
+}
+.mx-choice.free { color: var(--text-dim); }
+.mx-choice:hover { background: var(--hover); }
+.mx-choice[aria-selected=true] { background: var(--sel-fill); color: var(--text-bright); }
+.mx-choice-no { flex: 0 0 32px; text-align: right; color: var(--text-2); font: 12px var(--font-mono); }
+.mx-choice-check { flex: 0 0 12px; color: var(--accent); }
+.mx-choice-name, .mx-choice-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-choice-name { flex: 1; }
+.mx-choice-detail { max-width: 44%; font-size: 11px; color: var(--text-dim); }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom, fakeWindowManager, FakeEvent, counters, resetCounters, runFrames, runIdle, pending } from './mixer-fakedom.mjs';
 import { faderToGain } from '../src/util.js';
 import {
-  dbToFader, undoGate, fedTracks, faderDrag, sendMenu, meterState, stepMeter, meterFrame, meterQuiet, METER_FRAME,
+  dbToFader, undoGate, fedTracks, faderDrag, meterState, stepMeter, meterFrame, meterQuiet, METER_FRAME,
 } from '../src/ui/mixerlogic.js';
 
 // ------------------------------------------------------------------ the pure parts
@@ -78,15 +78,6 @@ test('fader drag: Shift is fine control and changing it mid-drag never jumps', (
   anchor = r.anchor;
   r = faderDrag(anchor, 150, false, 0.85); // Shift released
   assert.ok(Math.abs(r.vol - 0.85) < 1e-12);
-});
-
-test('send menu: every destination stays reachable', () => {
-  const items = Array.from({ length: 124 }, (_, k) => ({ d: k + 2, label: `Insert ${k + 2}` }));
-  const menu = sendMenu(items);
-  assert.equal(menu.length, 5);
-  assert.equal(menu[0].label, 'Inserts 2–26');
-  assert.deepEqual(menu.flatMap((m) => m.submenu.map((x) => x.d)), items.map((x) => x.d));
-  assert.equal(sendMenu(items.slice(0, 12)).length, 12, 'a short list stays flat');
 });
 
 test('meter ballistics: attack, release, peak hold, clip latch; equal frames are skipped', () => {

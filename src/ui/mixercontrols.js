@@ -6,7 +6,8 @@ import { feedbackSources } from '../audio/routing.js';
 import { icon } from './icons.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { renameInsert } from './mixerfields.js';
-import { mixerRouteItems } from './routemenu.js';
+import { pickTrack } from './trackpicker.js';
+import { trackLabel } from '../tracksearch.js';
 import { showToast } from './toast.js';
 
 const setting = (key, value) => {
@@ -182,7 +183,8 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
       const next = new Set(inserts.filter((k) => !used || used.has(k)));
       if (next.size) setSelection(next.has(i) ? i : [...next][0], next);
       focus();
-    } else if (ctrl && !e.altKey && e.key.toLowerCase() === 'l') { if (!e.repeat) assign(i, e.shiftKey); }
+    } else if (ctrl && !e.altKey && e.key.toLowerCase() === 'g') { if (!e.repeat) jump(); }
+    else if (ctrl && !e.altKey && e.key.toLowerCase() === 'l') { if (!e.repeat) assign(i, e.shiftKey); }
     else if (e.altKey && !ctrl && e.key.toLowerCase() === 'l') app.rackSelection.routedTo(i);
     else if (e.key === 'F2') rename(i);
     else if (e.key === 'Escape' && selection.size > 1) { select(i); focus(); }
@@ -215,17 +217,12 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
   }
 
   const pickName = h('span', { class: 'mx-pick-name' });
-  const pick = h('button', { class: 'btn mx-pick', 'data-hint': 'Jump to a mixer track' }, pickName, icon('chevronDown'));
-  pick.addEventListener('click', () => {
-    const names = mixer().map((m) => m.name);
-    const jump = (i) => { select(i); reveal(); focus(); };
-    const items = [...store.usedMixerTracks()].filter((i) => i > 0 && mixer()[i]).sort((a, b) => a - b)
-      .map((i) => ({ label: `${i} · ${names[i]}`, swatch: mixer()[i].color, checked: i === active(), action: () => jump(i) }));
-    showMenuBelow(pick, [
-      ...(items.length ? [{ label: 'In use', submenu: items }, { separator: true }] : []),
-      ...mixerRouteItems(names, active(), jump),
-    ]);
+  const jump = () => pickTrack(store, 'Jump to mixer track', { current: active(), monitor: app.recorder?.monitorTrack }, (i) => {
+    select(i);
+    reveal();
+    focus();
   });
+  const pick = h('button', { class: 'btn mx-pick', 'aria-haspopup': 'dialog', 'data-hint': 'Jump to a mixer track · Ctrl+G', onClick: jump }, pickName, icon('chevronDown'));
   const more = h('button', { class: 'tbtn mx-more', 'aria-label': 'Track options', 'data-hint': 'Track options' }, icon('more'));
   more.addEventListener('click', () => showMenuBelow(more, options(active())));
   function toggle(label, hint, key, initial, set) {
@@ -251,7 +248,7 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
   let text, wasCompact, wasHidden;
   function sync() {
     syncSelection();
-    const i = active(), label = selection.size > 1 ? selection.size + ' selected' : (i ? i + ' · ' : '') + mixer()[i].name;
+    const i = active(), label = selection.size > 1 ? selection.size + ' selected' : trackLabel(i, mixer()[i].name);
     if (label !== text) { text = label; pickName.textContent = label; }
     if (wasCompact !== compact) { wasCompact = compact; win.body.classList.toggle('compact', !!compact); }
     if (wasHidden !== hidden) { wasHidden = hidden; win.body.classList.toggle('rack-hidden', hidden); }

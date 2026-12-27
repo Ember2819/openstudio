@@ -80,7 +80,9 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   erases notes and regular clips along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
   to the selection. Use **Shift+4** to return to the previous view.
 - **Mixer** with 500 inserts, ten effect slots each, and stereo meters with resettable peaks. Filter to
-  **Used** or choose **Compact** to fit more strips. Click a level for exact dB entry. Shift-select a range
+  **Used** or choose **Compact** to fit more strips. **Ctrl+G** finds an insert by number, name, input or
+  effect. The same search is available when choosing destinations for channels, audio tracks, pads, sends
+  and sidechains. Click a level for exact dB entry. Shift-select a range
   or Ctrl-click individual headers to move faders together. Alt isolates one control. **F2** renames and colors
   tracks. **Alt+←/→** reorders them with all their routing. Eight fader groups are saved with the project.
 - **Routing**. Select the source and click **Send** below the destination. Shift-click for that destination

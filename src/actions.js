@@ -139,6 +139,7 @@ const SHORTCUTS = [
     ['*', 'Star or unstar the selected sound or effect'],
   ]],
   ['Mixer', [
+    ['Ctrl+G', 'Find a track by number, name, input or effect'],
     ['← / →', 'Select the previous or next insert from a track header'],
     ['Shift+Click', 'Select a range of inserts'],
     ['Ctrl+Click', 'Add or remove one insert from the selection'],

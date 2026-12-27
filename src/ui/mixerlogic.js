@@ -71,20 +71,6 @@ export function faderDrag(anchor, y, fine, vol) {
   return { anchor, vol: anchor.vol + ((anchor.y - y) / anchor.h) * (fine ? 0.2 : 1) };
 }
 
-/**
- * The "Add send" menu: every free destination (items carry their track as `d`). A long list is split into submenus of
- * 25, so inserts past the first screenful stay reachable.
- */
-export function sendMenu(items, { flat = 30, size = 25 } = {}) {
-  if (items.length <= flat) return items;
-  const out = [];
-  for (let k = 0; k < items.length; k += size) {
-    const part = items.slice(k, k + size);
-    out.push({ label: `Inserts ${part[0].d}–${part[part.length - 1].d}`, submenu: part });
-  }
-  return out;
-}
-
 // ------------------------------------------------------------------ meters
 export const METER_HOLD_MS = 1500;
 export const meterState = () => ({ level: [0, 0], hold: [0, 0], holdAt: [0, 0], clip: false, peak: 0 });

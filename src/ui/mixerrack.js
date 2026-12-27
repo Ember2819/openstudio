@@ -4,12 +4,13 @@ import { createKnob } from './knob.js';
 import { showMenu } from './menu.js';
 import { mixerValue } from './mixerfields.js';
 import { mixerSources } from '../mixersources.js';
-import { MIXER_TRACKS } from '../state.js';
+import { pickTrack } from './trackpicker.js';
+import { trackLabel } from '../tracksearch.js';
 import { EFFECT_DEFS, effectMenu } from '../audio/effects.js';
 import { newSlot } from '../mixerroutes.js';
-import { feedbackSources, mixerRouting } from '../audio/routing.js';
+import { feedbackDestinations, mixerRouting } from '../audio/routing.js';
 import { showToast } from './toast.js';
-import { undoGate, sendMenu } from './mixerlogic.js';
+import { undoGate } from './mixerlogic.js';
 
 export function mixerRack(app, win, fxPanel, controls) {
   const { store, engine } = app;
@@ -127,7 +128,7 @@ export function mixerRack(app, win, fxPanel, controls) {
       class: 'mx-chain', 'aria-pressed': String(!!track.bypass), disabled: !track.bypass && !track.fx.some(Boolean),
       'data-hint': 'Bypass all effects without changing individual switches', onClick: () => controls.bypass(i, true),
     }, track.bypass ? 'Bypassed' : 'Bypass');
-    const title = (i ? i + ' · ' : '') + track.name;
+    const title = trackLabel(i, track.name);
     fxPanel.replaceChildren(h('div', { class: 'mx-fx-title' }, icon('fx'), h('span', { title }, title), power));
     const list = h('div', { class: 'mx-slots' + (track.bypass ? ' bypassed' : '') });
     const firstEmpty = track.fx.findIndex((f) => !f);
@@ -272,15 +273,13 @@ export function mixerRack(app, win, fxPanel, controls) {
       box.append(h('div', { class: 'mx-send' }, jump(d), control, remove));
     }
     if (!toMaster && !Object.keys(track.sends).length) box.append(h('div', { class: 'mx-warning' }, 'No audible output'));
-    const add = h('button', { class: 'mx-send-add' }, icon('plus'), 'Add send');
+    const add = h('button', { class: 'mx-send-add', 'aria-haspopup': 'dialog' }, icon('plus'), 'Add send');
     add.addEventListener('click', () => {
-      const r = add.getBoundingClientRect();
-      const items = [], keys = mixerRouting(mixer()).keys;
-      for (let d = 1; d < MIXER_TRACKS; d++) {
-        if (track.sends[d] != null || feedbackSources(mixer(), d, keys).has(i)) continue;
-        items.push({ d, label: d + ' · ' + mixer()[d].name, action: () => controls.route(d, 'add', [i]) });
-      }
-      showMenu(items.length ? sendMenu(items) : [{ label: 'No available destinations', disabled: true }], r.left, r.bottom);
+      const blocked = feedbackDestinations(mixer(), i);
+      pickTrack(store, 'Send from ' + trackLabel(i, track.name), {
+        monitor: app.recorder?.monitorTrack,
+        include: (d) => d > 0 && track.sends[d] == null && !blocked.has(d),
+      }, (d) => controls.route(d, 'add', [i]));
     });
     title.append(add);
     return box;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blankProject } from '../src/state.js';
-import { mixerRouting } from '../src/audio/routing.js';
+import { feedbackSources, feedbackDestinations, mixerRouting } from '../src/audio/routing.js';
 
 const key = (source) => ({ type: 'sidechain', on: true, params: { source } });
 
@@ -33,4 +33,21 @@ test('solo follows nested upstream sends, return effects and keys without enabli
   const { inputs, outputs } = mixerRouting(m).solo;
   assert.deepEqual(inputs, new Set([1, 2, 6, 7, 8, 9]));
   assert.deepEqual(outputs, new Set([2, 3, 4, 9]));
+});
+
+test('the add-send picker excludes every route back through sends and live keys', () => {
+  const { mixer } = blankProject();
+  mixer[405].sends[4] = 0.5;
+  mixer[400].sends[4] = 0.9;
+  mixer[500].fx[4] = key(4);
+  mixer[175].sends[500] = 0.6;
+  mixer[500].sends[2] = 0.7;
+  const { keys } = mixerRouting(mixer);
+  const blocked = feedbackDestinations(mixer, 500, keys);
+  assert.deepEqual(blocked, new Set([500, 175, 4, 405, 400]));
+  for (let i = 1; i <= 500; i++) {
+    assert.equal(blocked.has(i), feedbackSources(mixer, i, keys).has(500));
+  }
+  mixer[500].bypass = true;
+  assert.deepEqual(feedbackDestinations(mixer, 500), new Set([500, 175]));
 });

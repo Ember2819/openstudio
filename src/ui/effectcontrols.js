@@ -4,7 +4,9 @@ import { createKnob } from './knob.js';
 import { icon } from './icons.js';
 import { showMenuBelow } from './menu.js';
 import { enterParameter } from './parameterentry.js';
-import { sendMenu, undoGate } from './mixerlogic.js';
+import { pickTrack } from './trackpicker.js';
+import { trackLabel } from '../tracksearch.js';
+import { undoGate } from './mixerlogic.js';
 
 export function effectControl(app, cur, meta, size, setParam, knobs) {
   const { store } = app;
@@ -19,23 +21,17 @@ export function effectControl(app, cur, meta, size, setParam, knobs) {
     setParam(key, value);
   };
   if (meta.type === 'track' || meta.type === 'select') {
-    const name = (v) => meta.type === 'track' ? `${v} · ${store.project.mixer[v]?.name ?? ''}` : v;
+    const name = (v) => meta.type === 'track' ? trackLabel(v, store.project.mixer[v]?.name ?? '') : v;
     const text = h('span');
-    const sel = h('button', { class: 'dd', 'aria-haspopup': 'menu' }, text, icon('chevronDown'));
+    const sel = h('button', { class: 'dd', 'aria-haspopup': meta.type === 'track' ? 'dialog' : 'menu' }, text, icon('chevronDown'));
     sel.addEventListener('click', () => {
       const make = (v) => ({ label: name(v), checked: read() === v, action: () => set(v) });
       if (meta.type === 'select') { showMenuBelow(sel, meta.options.map(make)); return; }
-      const used = store.usedMixerTracks();
-      if (app.recorder?.monitorTrack) used.add(app.recorder.monitorTrack);
       const blocked = feedbackSources(store.project.mixer, track);
-      const main = [], rest = [];
-      for (let v = meta.min; v <= meta.max; v++) {
-        if (v === track || blocked.has(v)) continue;
-        (used.has(v) ? main : rest).push({ ...make(v), d: v });
-      }
-      const items = sendMenu(main);
-      if (rest.length) items.push({ label: 'Unused inserts', submenu: sendMenu(rest) });
-      showMenuBelow(sel, items.length ? items : [{ label: 'No available inputs', disabled: true }]);
+      pickTrack(store, label + ' for ' + trackLabel(track, store.project.mixer[track].name), {
+        current: read(), monitor: app.recorder?.monitorTrack,
+        include: (v) => v >= meta.min && v <= meta.max && !blocked.has(v),
+      }, set);
     });
     knobs.set(key, {
       setValue(v) {

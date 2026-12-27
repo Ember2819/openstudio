@@ -5,7 +5,8 @@ import { createKnob } from './knob.js';
 import { formDialog } from './dialog.js';
 import { icon } from './icons.js';
 import { showMenuBelow } from './menu.js';
-import { mixerRouteItems } from './routemenu.js';
+import { pickTrack } from './trackpicker.js';
+import { trackLabel } from '../tracksearch.js';
 
 const mix = [
   { key: 'gain', label: 'Gain', min: 0, max: 2, def: 1, fmt: (v) => fmtDb(v) + ' dB' },
@@ -46,12 +47,12 @@ const dials = (store, item, patch) => h('div', { class: 'dp-knobs' },
 export function padControls({ store, ch, pad, change, sourceItems, learn }) {
   const layer = pad.layers[0];
   const set = (key) => (v) => change({ [key]: v });
-  const output = pad.mixer == null ? 'Kit · ' + store.project.mixer[ch.mixer].name : store.project.mixer[pad.mixer].name;
-  const routes = () => [
-    { label: 'Follow kit', checked: pad.mixer == null, action: () => change({ mixer: null }) },
-    { separator: true },
-    ...mixerRouteItems(store.project.mixer.map((m) => m.name), pad.mixer, set('mixer')),
-  ];
+  const follow = trackLabel(ch.mixer, store.project.mixer[ch.mixer].name);
+  const output = pad.mixer == null ? 'Kit · ' + follow : trackLabel(pad.mixer, store.project.mixer[pad.mixer].name);
+  const destination = h('button', {
+    class: 'dd dp-wide', 'data-field': 'mixer', 'aria-haspopup': 'dialog',
+    onClick: () => pickTrack(store, 'Pad output', { current: pad.mixer ?? null, follow }, set('mixer')),
+  }, h('span', {}, output), icon('chevronDown'));
   const sound = !layer ? 'Load sound…' : pad.layers.length > 1 ? pad.layers.length + ' layers' : nameOf(store, layer);
   return [
     field('Sound', menuButton('sound', sound, () => sourceItems(false))),
@@ -61,7 +62,7 @@ export function padControls({ store, ch, pad, change, sourceItems, learn }) {
     field('Trigger', select('gate', 'Trigger', [[0, 'One shot'], [1, 'Hold to play']], +pad.gate, (v) => change({ gate: !!v }))),
     strip(field('Cut', select('cut', 'Cut group', groups, pad.cut, set('cut'), 'This pad stops sounds with the same Cut by group')),
       field('Cut by', select('cutBy', 'Cut by group', groups, pad.cutBy, set('cutBy'), 'Stop this sound when a pad with the matching Cut group plays'))),
-    field('Output', menuButton('mixer', output, routes)),
+    field('Output', destination),
   ];
 }
 

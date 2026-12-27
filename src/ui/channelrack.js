@@ -15,6 +15,7 @@ import { previewGrid, rackOffset, rackRange, PAD_WIDTH, PAD_GAP, BEAT_GAP } from
 import { rackSelection } from './rackselection.js';
 import { installRackCursor } from './rackcursor.js';
 import { installStepGraph } from './stepgraph.js';
+import { pickTrack } from './trackpicker.js';
 import { mixerRouteItems as routeMenuItems } from './routemenu.js';
 
 const TYPE_ICON = { pads: 'drum', drum: 'drum', synth: 'synth', fm: 'synth', organ: 'keys', pluck: 'wave', sfx: 'wave', sampler: 'sampler', sf: 'piano' };
@@ -250,7 +251,18 @@ export function createChannelRack(app) {
     });
 
     const mix = h('button', { class: 'cr-mix', 'data-hint': 'Mixer track — click to route, scroll to change' }, ch.mixer === 0 ? '—' : String(ch.mixer));
-    mix.addEventListener('click', () => showMenuBelow(mix, mixerRouteItems(ch)));
+    mix.setAttribute('aria-haspopup', 'dialog');
+    mix.addEventListener('click', () => {
+      const ids = selection.list(ch);
+      const common = ids.every((id) => store.channel(id)?.mixer === ch.mixer);
+      const label = ids.length === 1 ? ch.name : ids.length + ' channels';
+      pickTrack(store, 'Route ' + label, { current: common ? ch.mixer : -1 }, (i) => selection.route('together', i, ch));
+    });
+    mix.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showMenu(mixerRouteItems(ch), e.clientX, e.clientY);
+    });
     // one undo entry per wheel gesture, like the knobs
     let lastWheelRoute = -Infinity;
     mix.addEventListener('wheel', (e) => {

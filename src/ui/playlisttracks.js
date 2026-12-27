@@ -3,6 +3,7 @@ import { playlistSolo } from '../timeline.js';
 import { icon } from './icons.js';
 import { promptDialog } from './dialog.js';
 import { showMenu, showMenuBelow } from './menu.js';
+import { pickTrack } from './trackpicker.js';
 import { mixerRouteItems } from './routemenu.js';
 
 const TRACK_COLORS = ['#7d3672', '#6a7b8b', '#638a6d', '#547b78', '#7c5769', '#8e7068', '#6c4f85', '#628986', '#8b7464'];
@@ -34,9 +35,10 @@ export function createTrackHeaders(store, host, { select, reveal }) {
       const name = (await promptDialog('Rename track', t.name))?.trim();
       if (name && track() === t && name !== t.name) change((t) => { t.name = name; });
     };
-    const routes = () => mixerRouteItems(store.project.mixer.map((m) => m.name), track().mixer || 0, (destination) => {
+    const setOutput = (destination) => {
       if ((track().mixer || 0) !== destination) change((t) => { t.mixer = destination; });
-    });
+    };
+    const routes = () => mixerRouteItems(store.project.mixer.map((m) => m.name), track().mixer || 0, setOutput);
     const toggleMute = () => change((t) => { t.mute = !t.mute; });
     const toggleSolo = (exclusive) => change((t) => {
       if (exclusive) for (const other of lanes()) other.solo = other === t;
@@ -72,7 +74,10 @@ export function createTrackHeaders(store, host, { select, reveal }) {
     title.addEventListener('dblclick', rename);
     const mute = button('pl-mute', 'Mute track', 'M', toggleMute);
     const solo = button('pl-solo', 'Solo track · Shift-click to hear only this track', 'S', (e) => toggleSolo(e.shiftKey));
-    const route = button('pl-route', 'Audio clip output', '', () => showMenuBelow(route, routes()));
+    const route = button('pl-route', 'Audio clip output', '', () => {
+      pickTrack(store, 'Audio output for ' + track().name, { current: track().mixer }, setOutput);
+    });
+    route.setAttribute('aria-haspopup', 'dialog');
     const more = button('pl-more', 'Track options', icon('more'), () => showMenuBelow(more, menu()));
     const el = h('div', { class: 'pl-head', dataset: { track: index }, role: 'group' },
       title, h('div', { class: 'pl-track-buttons' }, mute, solo, route, more));
