@@ -79,9 +79,10 @@ export const tools = [
   {
     name: 'add_channel',
     title: 'Add channel',
-    description: 'Add an instrument channel to the rack (like ADD → One more channel). type "instrument": a General MIDI sound (give instrument name, or program/bank). "drum_kit": a SoundFont drum kit (kit name or program), optionally one piece (name or key) to make a single-drum channel. Built-in generators, each with presets (list_catalog synth_presets): "synth" (subtractive: basses, leads, pads, stabs), "fm" (electric pianos, bells, mallets, bass), "organ" (drawbar organ), "pluck" (guitar, harp, koto, banjo, bass strings), "sfx" (risers, impacts, sweeps, textures). "drum": a synthesized drum voice (list_catalog drum_voices). "sampler": plays a sample (a sample id from import_sample, or a file path). Returns the new channel; its id is used everywhere else. The new channel becomes selected. To get a whole set of instruments for a style at once use setup_song.',
+    description: 'Add an instrument channel to the rack (like ADD → One more channel). type "instrument": a General MIDI sound (give instrument name, or program/bank). "drum_kit": a SoundFont drum kit (kit name or program), optionally one piece (name or key) to make a single-drum channel. Built-in generators, each with presets (list_catalog synth_presets): "synth" (subtractive: basses, leads, pads, stabs), "fm" (electric pianos, bells, mallets, bass), "organ" (drawbar organ), "pluck" (guitar, harp, koto, banjo, bass strings), "sfx" (risers, impacts, sweeps, textures). "drum": a synthesized drum voice (list_catalog drum_voices). "pads": two banks of 16 configurable drum pads. Use get_pads and set_pads for layers and routing. "sampler": plays a sample (a sample id from import_sample, or a file path). Returns the new channel; its id is used everywhere else. The new channel becomes selected. To get a whole set of instruments for a style at once use setup_song.',
     inputSchema: obj({
-      type: choice(['instrument', 'drum_kit', 'synth', 'fm', 'organ', 'pluck', 'sfx', 'wavetable', 'drum', 'sampler'], 'Kind of channel'),
+      type: choice(['instrument', 'drum_kit', 'synth', 'fm', 'organ', 'pluck', 'sfx', 'wavetable', 'drum', 'sampler', 'pads'], 'Kind of channel'),
+      emptyPads: bool('pads only: start with both banks empty instead of loading the starter kit'),
       name: str('Channel name (defaults to the instrument / piece / preset name)'),
       instrument: str('instrument: General MIDI sound name, e.g. "Grand Piano" (see list_catalog)'),
       bank: int('instrument: SoundFont bank (default 0)', { minimum: 0, maximum: 127 }),
@@ -103,12 +104,16 @@ export const tools = [
     async run(a, app) {
       const { store } = app;
       let spec, imported;
+      if (a.emptyPads != null && a.type !== 'pads') fail('emptyPads is for type "pads".');
       switch (a.type) {
         case 'instrument': {
           const p = resolveInstrument(app, a);
           spec = { name: p.name.replace(/ \(variation \d+\)$/, ''), type: 'sf', bank: p.bank, program: p.program };
           break;
         }
+        case 'pads':
+          spec = { name: 'Drum pads', type: 'pads', emptyPads: a.emptyPads };
+          break;
         case 'drum_kit': {
           if (a.kit === undefined) fail('drum_kit needs kit (a name or program number)');
           const kit = resolveKit(app, a.kit);
@@ -253,14 +258,14 @@ export const tools = [
     description: 'Audition one or more notes on a channel through the speakers right now (like clicking a piano key). Does not change the project.',
     inputSchema: obj({
       channel: ref('Channel'),
-      pitches: arr(PITCH, 'Notes to play together (a chord); default C5', { minItems: 1, maxItems: 16 }),
+      pitches: arr(PITCH, 'Notes to play together (default channel root)', { minItems: 1, maxItems: 16 }),
       velocity: num('0-1 (default 0.8)', { minimum: 0, maximum: 1 }),
       seconds: num('Length in seconds (default 0.6)', { minimum: 0.05, maximum: 10 }),
     }, ['channel']),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Preview notes' },
     run(a, app) {
       const ch = channelOf(app.store, a.channel);
-      const pitches = (a.pitches ?? [60]).map(parsePitch);
+      const pitches = (a.pitches ?? [ch.rootPitch ?? 60]).map(parsePitch);
       for (const p of pitches) app.engine.preview(ch, p, a.velocity ?? 0.8, a.seconds ?? 0.6);
       return { played: pitches, channel: ch.id };
     },

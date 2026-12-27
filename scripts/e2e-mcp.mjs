@@ -135,6 +135,21 @@ try {
   const reverted = await must('get_project');
   ok('one undo restores the original pattern and clip lists', reverted.patterns.length === beforeBatch.patterns.length && !reverted.playlist.clipCount);
 
+  const kit = await must('apply_edits', { edits: [
+    { tool: 'add_channel', as: 'kit', arguments: { type: 'pads', emptyPads: true } },
+    { tool: 'set_pads', arguments: { channel: { $ref: 'kit.id' }, pads: [
+      { pad: 'B2', key: 'E3', mixer: 9, spread: true, layers: [{ voice: 'rim' }, { voice: 'kick' }] },
+    ] } },
+    { tool: 'set_steps', arguments: { channel: { $ref: 'kit.id' }, grid: 'X...x...', pitch: 'E3' } },
+  ] });
+  const id = kit.results[0].value.id;
+  const pad = (await must('get_pads', { channel: id, pad: 'B2' })).pads[0];
+  const hits = await must('render_audio', { scope: 'pattern', channel: id, tail: 0, range: { start: 0, end: 8 } });
+  ok('agent pad edits reach an audible kit with two velocity layers', pad.key === 40 && pad.mixer === 9 &&
+    pad.layers[0].max === 64 && pad.layers[1].min === 65 && !hits.silent);
+  await must('history', { action: 'undo' });
+  ok('undoing a kit setup removes the channel and its pattern notes', (await must('get_project')).counts.channels === reverted.counts.channels);
+
   // compose a short piece
   await must('set_project', { name: 'MCP demo', bpm: 120, mode: 'song' });
   const piano = await must('add_channel', { type: 'instrument', instrument: 'Grand Piano', mixer: 6 });

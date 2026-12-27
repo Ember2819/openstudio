@@ -8,6 +8,7 @@ import { ToolError } from './helpers.js';
 import { validate } from './schema.js';
 import { tools as projectTools } from './tools/project.js';
 import { tools as catalogTools } from './tools/catalog.js';
+import { tools as padTools } from './tools/pads.js';
 import { tools as channelTools } from './tools/channels.js';
 import { tools as patternTools } from './tools/patterns.js';
 import { tools as playlistTools } from './tools/playlist.js';
@@ -20,7 +21,7 @@ import { tools as composeTools } from './tools/compose.js';
 import { tools as produceTools } from './tools/produce.js';
 
 export const TOOLS = [
-  createEditTool(runTool), ...theoryTools, ...produceTools, ...composeTools, ...projectTools, ...catalogTools, ...channelTools, ...patternTools, ...playlistTools, ...mixerTools, ...automationTools, ...renderTools, ...uiTools,
+  createEditTool(runTool), ...theoryTools, ...produceTools, ...composeTools, ...projectTools, ...catalogTools, ...channelTools, ...padTools, ...patternTools, ...playlistTools, ...mixerTools, ...automationTools, ...renderTools, ...uiTools,
 ];
 
 /** What clients see in tools/list. */

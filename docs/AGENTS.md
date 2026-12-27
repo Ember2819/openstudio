@@ -139,6 +139,35 @@ Every channel is one of:
 | `drum` | 26 synthesized drum voices (808 / punchy / acoustic-style kicks and snares, claps, snaps, rimshots, hats, toms, congas, bongos, cowbell, wood block, triangle, cabasa, shakers, cymbals) |
 | `sampler` | Plays an audio file |
 
+### Build and edit a drum kit
+
+`add_channel` with `{"type":"pads"}` loads synthesized drums on A1–A16 and leaves B1–B16
+empty. Use `emptyPads: true` to start with both banks empty. `get_pads` returns exact settings
+for a channel, bank or individual pad. Send the properties to change through `set_pads`.
+For example, this edit uses two different snare voices and pairs two hi-hats.
+
+```json
+{
+  "channel": "Drum pads",
+  "pads": [
+    { "pad": "A3", "name": "Snare", "mixer": 8, "spread": true,
+      "layers": [{ "voice": "snare" }, { "voice": "snarefat" }] },
+    { "pad": "A7", "cut": 1, "cutBy": 1 },
+    { "pad": "A11", "cut": 1, "cutBy": 1 }
+  ]
+}
+```
+
+- Trigger the returned `key` with `set_notes`. Assigning a key that's already used swaps the mappings.
+- Import audio with `import_sample`, then pass a `sample` ID instead of a `voice` in a layer.
+  `layers` replaces the sound on that pad. Pass `[]` to clear it. Omit the field to keep it.
+- Layer `min` and `max` are inclusive MIDI velocities (1–127). `spread` distributes layers
+  across the range. Overlaps can stack, cycle, or play in random order without immediate repeats.
+- Set `mixer` to `null` to follow the channel again. A pad with `cut` set to a group number stops
+  sounding pads with a matching `cutBy` in the same kit. The group 0 disables this behavior.
+- Use `expectedRevision` from `get_pads` to protect an edit, or put it on the outer `apply_edits`
+  call to preview or commit a pad setup and its pattern together.
+
 ### Reading a large project
 
 `get_project` defaults to full settings. Request `{"detail":"summary"}` to check the current selection,

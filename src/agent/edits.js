@@ -7,7 +7,7 @@ import { arr, bool, choice, obj, str } from './schema.js';
 import { projectRevision } from './revision.js';
 
 const editable = [
-  'set_project', 'add_channel', 'update_channel', 'manage_channel',
+  'set_project', 'add_channel', 'update_channel', 'set_pads', 'manage_channel',
   'add_pattern', 'update_pattern', 'pattern_action', 'set_notes', 'add_notes',
   'set_steps', 'edit_steps', 'remove_notes', 'transform_notes', 'markers', 'add_clips',
   'update_clips', 'edit_clips', 'update_playlist_track', 'create_automation',
@@ -44,6 +44,7 @@ function resolveRefs(value, results, depth = 0) {
 }
 
 function checkAction(tool, args) {
+  if (tool === 'set_pads' && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
   if (tool === 'add_channel' && args?.path !== undefined) fail('Import the sample first, then use its sample id.');
   if (tool === 'edit_clips' && args?.action === 'render_to_audio') fail('Render clips in a separate call.');
   if (tool === 'set_project' && (args?.metronome != null || args?.loopEnabled != null)) fail('Change playback controls in a separate call.');

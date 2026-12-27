@@ -1,4 +1,5 @@
 // Read-only views of the project for agents: compact, named, and without the 125 empty mixer/playlist tracks.
+import { padName, padNumber } from '../audio/pads.js';
 import { PARAM_META } from '../audio/instruments.js';
 import { noteName } from '../util.js';
 import { MIXER_TRACKS } from '../state.js';
@@ -19,6 +20,13 @@ export function channelInfo(app, ch) {
       ? cat?.kits.find((k) => k.program === ch.program)?.name
       : cat?.families.flatMap((f) => f.presets).find((p) => p.bank === ch.bank && p.program === ch.program)?.name;
     if (name) out.instrument = name;
+  }
+  if (ch.type === 'pads') {
+    out.rootPitch = ch.rootPitch;
+    out.pads = ch.pads.flatMap((pad, i) => pad.layers.length ? [{
+      pad: padNumber(i), key: pad.key, name: padName(app.store, pad), layers: pad.layers.length,
+      mixer: pad.mixer ?? ch.mixer, mute: pad.mute, solo: pad.solo,
+    }] : []);
   }
   if (ch.type === 'sampler') {
     out.sampleId = ch.sampleId;
@@ -72,6 +80,9 @@ export function mixerTrackInfo(store, i) {
     if (t.mixer === i && (i > 0 || audioTracks.has(k))) out.playlistTracks.push(k);
   });
   out.channels = store.project.channels.filter((c) => c.mixer === i).map((c) => c.id);
+  const pads = store.project.channels.flatMap((ch) =>
+    ch.pads?.flatMap((pad, k) => pad.mixer === i ? [{ channel: ch.id, pad: padNumber(k) }] : []) ?? []);
+  if (pads.length) out.pads = pads;
   return out;
 }
 
