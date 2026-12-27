@@ -255,6 +255,7 @@ fn main() {
             updater::update_restart,
             updater::update_open_release,
             bridge::agent_info,
+            bridge::agent_set_access,
             bridge::agent_register,
             bridge::agent_result,
             bridge::agent_read_file,

@@ -20,6 +20,13 @@
 .hint-panel.save-warning .ico, .hint-panel.save-warning .hint-title { color: var(--red); }
 .save-warning .unsaved-dot { display: block; background: var(--red); }
 .audio-status { font-size: 11px; color: var(--text-dim); padding-right: 6px; font-variant-numeric: tabular-nums; }
+.tb-agent { display: inline-flex; align-items: center; gap: 5px; height: 25px; padding: 0 5px; border: 0; border-radius: var(--radius); font-size: 11px; font-weight: 600; color: var(--text-dim); background: transparent; }
+.tb-agent[hidden] { display: none; }
+.tb-agent:hover { background: var(--hover); color: var(--text-bright); }
+.tb-agent::before { content: ""; width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
+.tb-agent[data-state=busy]::before { background: var(--green); border-color: var(--green); }
+.tb-agent[data-state=inspect]::before { border-color: var(--accent); }
+.tb-agent[data-state=paused]::before { border-width: 0 2px; height: 8px; border-radius: 0; }
 .update-pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 1px solid var(--accent-dim); border-radius: var(--radius); background: transparent; color: var(--accent); font-size: 11px; font-weight: 600; }
 .update-pill[hidden] { display: none; }
 .update-pill:hover { background: var(--accent-dim); color: var(--text-bright); }

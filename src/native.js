@@ -105,10 +105,13 @@ if (tauri) {
     // MCP (src/agent): the native side hosts the server, the page owns the project and runs the tools
     agent: {
       info: () => call('agent_info'),
-      register: (tools, handler) => {
+      setAccess: (access) => call('agent_set_access', { access }),
+      register: (tools, handler, activity) => {
         const jobs = new Map();
-        const onCall = listen(async ({ type, id, name, args }) => {
+        const onCall = listen(async ({ type, id, name, args, status }) => {
+          if (type === 'activity') { activity({ id, name, status }); return; }
           if (type === 'cancel') { jobs.get(id)?.abort(); return; }
+          if (type !== 'run') return;
           const controller = new AbortController();
           jobs.set(id, controller);
           let result;

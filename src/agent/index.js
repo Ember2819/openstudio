@@ -1,8 +1,8 @@
 // MCP tool layer. The native side hosts the actual MCP server (src-tauri/src/mcp/); this module defines the tools it
 // exposes, runs them against the live project, and reports back. Every tool works through the same Store /
-// Transport / Engine the UI uses, so whatever an agent does shows up in the windows immediately and lands on
-// the undo stack.
-import { Emitter, arrayBufferToBase64 } from '../util.js';
+// Transport / Engine the UI uses. The native bridge enforces the user's current access mode.
+import { arrayBufferToBase64 } from '../util.js';
+import { AgentSession } from './session.js';
 import { createEditTool } from './edits.js';
 import { AudioResult, ToolError } from './helpers.js';
 import { validate } from './schema.js';
@@ -79,25 +79,22 @@ export async function installAgent(app) {
   if (!info) return null;
 
   app.files = fileAccess(api);
-  const agent = Object.assign(new Emitter(), { url: info.url, port: info.port, calls: 0 });
+  const agent = new AgentSession(info, api);
 
   // one call at a time: tools edit shared state and some (render) are async
   let queue = Promise.resolve();
-  app.agent = agent;
   await api.register(describeTools(), (name, args, signal) => {
     const session = app.store.session;
     const job = queue.then(async () => {
       if (signal?.aborted) return { ok: false, error: 'Request cancelled' };
       if (session !== app.store.session) return { ok: false, error: 'The project changed while this request was queued. Read the current project and try again.' };
       const context = Object.assign(Object.create(app), { signal, files: fileAccess(api, signal) });
-      agent.emit('activity', { name, running: true });
-      const res = await runTool(context, name, args);
-      agent.calls++;
-      agent.emit('activity', { name, running: false, ok: res.ok });
-      return res;
+      return runTool(context, name, args);
     });
     queue = job.catch(() => {});
     return job;
-  });
+  }, (event) => agent.activity(event));
+  app.agent = agent;
+  app.emit?.('agent', agent);
   return agent;
 }

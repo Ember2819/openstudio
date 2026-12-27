@@ -423,13 +423,30 @@ export function createToolbar(app) {
 
   const statusEl = h('div', { class: 'audio-status', 'data-hint': 'Audio device sample rate and output latency' });
 
+  // Give a connected client a stable place in the toolbar after the first
+  // request, so the user can check recent actions or pause access mid-render.
+  const agentBtn = h('button', { class: 'tb-agent', hidden: true, onClick: actions.showAgents }, 'MCP');
+  app.on('agent', (agent) => {
+    const sync = () => {
+      const active = agent.active.size;
+      agentBtn.hidden = !active && !agent.calls && agent.access === 'edit';
+      agentBtn.dataset.state = active ? 'busy' : agent.access;
+      const state = active ? `${active} running` : { inspect: 'Inspect only', paused: 'Paused', edit: 'Editing allowed' }[agent.access];
+      agentBtn.dataset.hint = `MCP · ${state} — Manage access and recent activity`;
+      agentBtn.setAttribute('aria-label', `MCP access and activity, ${state}`);
+    };
+    agent.on('access', sync);
+    agent.on('activity', sync);
+    sync();
+  });
+
   const scrub = createScrub(app);
 
   const row1 = h('div', { class: 'tb-row tb-row1' },
     h('div', { class: 'brand' }, icon('studio'), 'OpenStudio'),
     h('div', { class: 'menubar', role: 'menubar', 'aria-label': 'Main menu' }, menuButtons),
     h('div', { class: 'tb-sep' }), hintPanel,
-    h('div', { class: 'tb-flex' }), statusEl, updateBtn, findBtn,
+    h('div', { class: 'tb-flex' }), statusEl, agentBtn, updateBtn, findBtn,
     h('div', { class: 'tb-group utilities' }, undoBtn, redoBtn, h('div', { class: 'tb-sep' }), saveBtn, exportBtn, helpBtn, prefsBtn));
 
   const row2 = h('div', { class: 'tb-row tb-row2' },

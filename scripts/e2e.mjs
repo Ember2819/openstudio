@@ -44,7 +44,7 @@ function launch(name, source, work) {
     return (\n${source}\n);
   })()`;
   const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`,
-    '--no-mcp', `--screenshot=${join(work, 'screenshot.png')}`, '--wait=2500', `--eval=${script}`, '--after=300',
+    name.startsWith('agentpanel.js') ? '--mcp-port=0' : '--no-mcp', `--screenshot=${join(work, 'screenshot.png')}`, '--wait=2500', `--eval=${script}`, '--after=300',
     '--fake-audio-input']); // a test tone instead of a microphone, for the audio-recording test
   const res = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', timeout: 600000 });
   if (res.error) return [res.error.message];

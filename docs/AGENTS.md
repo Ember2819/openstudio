@@ -61,6 +61,27 @@ Help → *Agents (MCP server)…* (Settings → Agents) shows the live endpoint.
 | Another port (0 = any free one) | `--mcp-port=N` or `OPENSTUDIO_MCP_PORT=N` (the port is printed on start-up: `[mcp] listening on …`) |
 | Another URL for the stdio bridge | `--url …` or `OPENSTUDIO_MCP_URL` |
 
+### Control access
+
+Use **Settings → Agents** or **Help → Agents (MCP server)**. After the first request, the **MCP**
+button in the toolbar opens the same controls. These settings apply to every client of this app
+instance, including stdio clients that use the bridge.
+
+| Mode | What a connected client can do |
+| --- | --- |
+| Edit (default) | Read and edit the project, control playback, take screenshots and use file tools. Connect trusted clients only. |
+| Inspect | Read project data, selections, editor locations, catalogs and presets. Analyse the song and measure the mix with `render_audio` without `path` or `audioPreview`. No playback, edits, screenshots, file tools or audio attachments. |
+| Paused | Connect, list tools and resources, and request static prompts. All tool calls and live resource reads are blocked. |
+
+Changing mode cancels outstanding requests. An edit or disk write that already took effect may remain.
+The app remembers the mode in `mcp-access.json` in the local settings folder. An unreadable or invalid
+setting pauses access. If saving fails, the panel shows a warning and the change lasts for this session.
+To stop listening entirely, launch with `--no-mcp`.
+
+**Recent activity** keeps up to 24 calls in memory. It shows the tool name, time, duration and outcome.
+Resource reads appear under the corresponding query tool. Arguments and results stay out of this list.
+Clear removes finished calls. Active calls remain visible until they finish or are cancelled.
+
 ### Protocol compatibility
 
 The same endpoint accepts [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
