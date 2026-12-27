@@ -1,6 +1,6 @@
-import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64, base64ToArrayBuffer } from './util.js';
+import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
 import { pruneGroups } from './playlistops.js';
-import { validZones } from './audio/zones.js';
+import { loadProjectData } from './projectload.js';
 import { defaultParams } from './audio/instruments.js';
 
 export const STEPS_PER_BEAT = 4;
@@ -193,102 +193,14 @@ export class Store extends Emitter {
   load(text, filePath = null, opts = {}) {
     const raw = JSON.parse(text);
     if (!raw || !Array.isArray(raw.channels) || !Array.isArray(raw.patterns)) throw new Error('Not an OpenStudio project');
-    const { samples = {}, ...project } = raw;
-    const list = opts.samples
-      ? opts.samples.map((s) => [Number(s.id), s.name, s.data])
-      : Object.entries(samples).map(([id, s]) => [Number(id), s.name, base64ToArrayBuffer(s.data)]);
     // Normalize off to the side. A failure must leave the current session and its undo history intact.
     const next = new Store();
-    const base = blankProject();
-    next.project = { ...base, ...project, mixer: this._mergeMixer(base.mixer, project.mixer) };
-    next._normalizeLoaded(base, list.map(([id]) => id));
-    for (const [id, name, data] of list) next.samples.set(id, { name, data, buffer: null });
+    if (!validTimeSig(raw.timeSig)) raw.timeSig = [4, 4];
+    loadProjectData(next, blankProject(), raw, opts.samples);
     this.project = next.project;
     this.samples = next.samples;
     this.filePath = filePath;
     this.finishLoad();
-  }
-
-  /** Fill in anything an older or hand-edited file is missing so the rest of the app can rely on it. */
-  _normalizeLoaded(base, sampleIds = []) {
-    const p = this.project;
-    p.selected = { ...base.selected, ...(p.selected || {}) };
-    p.automations = Array.isArray(p.automations) ? p.automations : [];
-    p.controllerLinks = (Array.isArray(p.controllerLinks) ? p.controllerLinks : []).filter((l) => l && Number.isInteger(l.cc) && l.target && typeof l.target.kind === 'string');
-    p.markers = (Array.isArray(p.markers) ? p.markers : []).filter((m) => m && Number.isFinite(m.step) && m.step >= 0)
-      .map((m) => ({ id: m.id, step: m.step, name: String(m.name ?? 'Marker') }));
-    const pl = p.playlist && typeof p.playlist === 'object' ? p.playlist : {};
-    const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
-    p.playlist = {
-      tracks: base.playlist.tracks.map((t, i) => ({ ...t, ...(tracks[i] || {}), mixer: tracks[i]?.mixer ?? 0 })),
-      clips: (Array.isArray(pl.clips) ? pl.clips : []).filter((c) => c && Number.isFinite(c.start) && Number.isFinite(c.len) && c.len > 0),
-    };
-    for (const c of p.playlist.clips) {
-      c.type ||= 'pattern';
-      c.offset ??= 0;
-      c.track = Math.min(Math.max(0, c.track | 0), PLAYLIST_TRACKS - 1);
-    }
-    for (const a of p.automations) {
-      if (!a?.target || !Array.isArray(a.points) || a.points.some((pt) => !Number.isFinite(pt?.x) || !Number.isFinite(pt.y))) {
-        throw new Error('Invalid automation curve');
-      }
-    }
-    for (const pat of p.patterns) {
-      if (!pat || typeof pat !== 'object' || Array.isArray(pat)) throw new Error('Invalid pattern');
-      pat.notes ??= {};
-      if (typeof pat.notes !== 'object' || Array.isArray(pat.notes)) throw new Error('Invalid pattern notes');
-      for (const list of Object.values(pat.notes)) {
-        if (!Array.isArray(list) || list.some((n) => !Number.isInteger(n?.p) || !Number.isFinite(n.s) || !(n.l > 0 && Number.isFinite(n.l)))) {
-          throw new Error(`Invalid notes in ${pat.name || 'pattern'}`);
-        }
-      }
-      pat.bars = Math.max(1, pat.bars | 0);
-    }
-    for (const ch of p.channels) {
-      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) throw new Error('Invalid channel');
-      ch.params = { ...defaultParams(ch.type, ch.voice), ...(ch.params || {}) };
-      if (!Number.isFinite(ch.vol)) ch.vol = 0.78;
-      if (!Number.isFinite(ch.pan)) ch.pan = 0;
-      ch.color ||= COLORS[(ch.id * 5) % COLORS.length];
-      ch.rootPitch ??= ROOT_NOTE;
-      if (!(ch.mixer >= 0 && ch.mixer < MIXER_TRACKS)) ch.mixer = 0;
-      // sampler slices: sorted fractions starting at 0
-      if (ch.zones !== undefined && !(validZones(ch.zones) && ch.zones.every((z) => sampleIds.includes(z.sampleId)))) delete ch.zones;
-      if (ch.slices !== undefined && !(Array.isArray(ch.slices) && ch.slices.length && ch.slices.every((x, i) => Number.isFinite(x) && x >= 0 && x < 1 && (i === 0 || x > ch.slices[i - 1])))) delete ch.slices;
-    }
-    if (!p.patterns.length) this._addPattern();
-    if (!this.pattern(p.selected.pattern)) p.selected.pattern = p.patterns[0].id;
-    if (!this.channel(p.selected.channel)) p.selected.channel = p.channels[0]?.id ?? null;
-    if (!(p.selected.mixer >= 0 && p.selected.mixer < MIXER_TRACKS)) p.selected.mixer = 0;
-    // ids must stay unique even if nextId was lost
-    let maxId = 0;
-    const seen = (id) => { if (Number.isFinite(id)) maxId = Math.max(maxId, id); };
-    p.channels.forEach((c) => seen(c.id));
-    p.patterns.forEach((x) => seen(x.id));
-    p.playlist.clips.forEach((c) => {
-      seen(c.id);
-      if (/^g[0-9]{1,15}$/.test(c.group)) seen(Number(c.group.slice(1)));
-    });
-    p.automations.forEach((a) => seen(a.id));
-    p.markers.forEach((m) => seen(m.id));
-    sampleIds.forEach(seen);
-    p.nextId = Math.max(p.nextId || 1, maxId + 1);
-    for (const m of p.markers) if (!Number.isFinite(m.id)) m.id = p.nextId++;
-    if (!Number.isFinite(p.bpm) || p.bpm <= 0) p.bpm = base.bpm;
-    if (!validTimeSig(p.timeSig)) p.timeSig = [4, 4];
-  }
-
-  _mergeMixer(base, saved) {
-    if (!Array.isArray(saved)) return base;
-    return base.map((b, i) => {
-      const m = saved[i];
-      if (!m) return b;
-      const out = { ...b, ...m, fx: b.fx.map((_, k) => m.fx?.[k] ?? null), sends: m.sends ?? {} };
-      if (!Number.isFinite(out.vol)) out.vol = b.vol;
-      if (!Number.isFinite(out.pan)) out.pan = b.pan;
-      if (out.group !== undefined && !(i > 0 && Number.isInteger(out.group) && out.group >= 1 && out.group <= 8)) delete out.group;
-      return out;
-    });
   }
 
   // ---------- accessors ----------

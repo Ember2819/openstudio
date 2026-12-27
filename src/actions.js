@@ -9,6 +9,7 @@ import { encodeMp3 } from './audio/mp3.js';
 import { STEPS_PER_BAR, validTimeSig } from './state.js';
 import { ENGINES, ENGINE_PRESETS, SYNTH_PRESETS } from './audio/instruments.js';
 import { getSoundfont } from './audio/engine.js';
+import { defaultEffectParams } from './audio/effects.js';
 import { buildCatalog } from './audio/catalog.js';
 import { buildMidi } from './midifile.js';
 import { parseMidi, importMidiClip } from './midiimport.js';
@@ -712,8 +713,8 @@ function loadDemo(store, transport) {
   const lead = store._addChannel({ name: 'Vibraphone', type: 'sf', bank: 0, program: 11, mixer: 7, color: '#92a95c' });
   ['Kick', 'Clap', 'Hat', 'Snare', 'Bass', 'Keys', 'Lead'].forEach((n, i) => { p.mixer[i + 1].name = n; });
   p.mixer[3].vol = 0.7;
-  p.mixer[6].fx[0] = { type: 'reverb', params: { size: 2.6, damp: 0.5, mix: 0.28 }, on: true };
-  p.mixer[7].fx[0] = { type: 'delay', params: { time: 363, feedback: 0.42, tone: 4200, mix: 0.3 }, on: true };
+  p.mixer[6].fx[0] = { type: 'reverb', params: { ...defaultEffectParams('reverb'), size: 2.6, damp: 0.5, mix: 0.28 }, on: true };
+  p.mixer[7].fx[0] = { type: 'delay', params: { ...defaultEffectParams('delay'), time: 363, feedback: 0.42, tone: 4200, mix: 0.3 }, on: true };
 
   const drums = p.patterns[0];
   drums.name = 'Drums';
