@@ -629,10 +629,10 @@ export class Engine {
     for (const v of this.voices) if (v.audio && !v.preview && v.end > when) fadeVoice(v, when, fade);
   }
 
-  cutPlaylist(ids, when, fade = 0.005) {
+  cutPlaylist(ids, when, keepPlaying) {
     for (const v of this.voices) {
-      if (v.end <= when || !ids.has(v.clipId)) continue;
-      fadeVoice(v, when, fade);
+      if (v.end <= when || !ids.has(v.clipId) || (v.t0 < when && keepPlaying?.has(v.clipId))) continue;
+      fadeVoice(v, when, 0.005);
       // A loop cut in the look-ahead window can still be superseded by
       // an earlier mute, stop or edit before the scheduled pass plays.
       if (when <= this.ctx.currentTime) this.voices.delete(v);

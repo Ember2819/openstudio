@@ -87,7 +87,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   const over = opts.from != null ? clamp01(opts.from - step) : 0; // how much of `step` is already behind us
   const stepEnd = opts.to != null ? Math.min(step + 1, opts.to) : step + 1;
   if (opts.metronome && step % beatSteps(proj) === 0 && over < 1e-6) engine.click(time, step % barSteps(proj) === 0);
-  if (engine.stepped?.size) engine.stepEffects(step, time, sd);
+  if (!opts.refill && engine.stepped?.size) engine.stepEffects(step, time, sd);
 
   const anySolo = proj.channels.some((c) => c.solo);
   const swing = proj.swing || 0;
@@ -141,6 +141,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         const n = notes[hits[h]];
         const into = (n.s >= local - 1e-6 ? n.s : n.s + len) - local;
         const at = when + into * sd + (Math.floor(n.s + 1e-6) % 2 === 1 ? swing * sd * 0.5 : 0);
+        if (opts.refill && at < opts.now) continue;
         // slide notes bend what is sounding, so they go after the notes that start with them
         let duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
         if (opts.until != null) {
@@ -167,12 +168,12 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   }
 
   lanes = automationLanes(store, gen, engine.preMaster);
-  scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
+  if (!opts.refill) scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
 
   const solo = playlistSolo(proj);
   for (const original of proj.playlist.clips) {
     const clip = opts.joins?.has(original) ? opts.joins.get(original) : original;
-    if (!clip) continue;
+    if (!clip || (opts.refill && !opts.refill.has(clip.id))) continue;
     // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
     const lo = Math.max(step + over, clip.start);
     const hi = Math.min(stepEnd, clip.start + clip.len);
@@ -494,6 +495,14 @@ export class Transport extends Emitter {
     }
     const cutoff = this.ctx.currentTime - 1;
     while (this.queue.length > 2 && this.queue[1].time < cutoff) this.queue.shift();
+  }
+
+  /** Replace just the changed pattern clips in a span that the clock
+   * already scheduled. Keep the original beat, offset and swing timing. */
+  refillNotes(q, ids, now, lengths) {
+    scheduleStep(this.store, this.engine, Math.floor(q.step + 1e-6), q.time, q.dur, {
+      refill: ids, now, from: q.step, to: q.to, lengths, tempo: this.tempo,
+    });
   }
 
   _scheduleStep(step, time, dur, to = null) {

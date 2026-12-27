@@ -9,14 +9,18 @@ import { clipSource, startAudioClip } from './cliptime.js';
 export function playlistSources(store) {
   const p = store.project;
   const solo = playlistSolo(p);
-  const audio = new Map(), notes = new Set();
-  if (!p.playlist.clips.length) notes.add(0); // empty-song pattern preview
+  const audio = new Map(), notes = new Map();
+  if (!p.playlist.clips.length) notes.set(0, { pat: p.selected.pattern }); // empty-song pattern preview
   const joins = playbackClips(store);
   for (const original of p.playlist.clips) {
     const clip = joins.has(original) ? joins.get(original) : original;
     if (!clip) continue;
     if (clip.type === 'auto' || clipMuted(p, clip, solo)) continue;
-    if (clip.type !== 'audio') { notes.add(clip.id); continue; }
+    if (clip.type !== 'audio') {
+      const { id, pat, start, offset = 0, len } = clip;
+      notes.set(id, { pat, start, offset, len });
+      continue;
+    }
     const sample = store.samples.get(clip.sampleId);
     if (!sample?.buffer) continue;
     const mixer = p.playlist.tracks[clip.track]?.mixer ?? 0;
@@ -53,7 +57,19 @@ export function refreshPlaylist(transport) {
   const next = playlistSources(store);
   transport.playlist = next;
   const cut = new Set(), restart = new Set();
-  for (const id of playlist.notes) if (!next.notes.has(id)) cut.add(id);
+  const patterns = new Set(), keepPlaying = new Set();
+  for (const id of playlist.notes.keys()) if (!next.notes.has(id)) cut.add(id);
+  for (const [id, part] of next.notes) {
+    const old = playlist.notes.get(id);
+    if (old && old.pat === part.pat && old.start === part.start && old.offset === part.offset) {
+      if (old.len === part.len) continue;
+      // A split or right trim revises the *future* onsets. Let a note
+      // already played at its original time ring out as it would offline.
+      keepPlaying.add(id);
+    }
+    if (old) cut.add(id);
+    patterns.add(id);
+  }
   for (const id of playlist.audio.keys()) if (!next.audio.has(id)) cut.add(id);
   for (const [id, source] of next.audio) {
     const prior = playlist.audio.get(id);
@@ -62,17 +78,21 @@ export function refreshPlaylist(transport) {
     restart.add(id);
   }
   const now = transport.ctx.currentTime;
-  if (cut.size) engine.cutPlaylist(cut, now);
-  if (!restart.size) return;
+  if (cut.size) engine.cutPlaylist(cut, now, keepPlaying);
+  if (!restart.size && !patterns.size) return;
 
   // Refill the audio already scheduled in the look-ahead window, including
   // any loop boundary. The next ordinary tick takes over after the last span.
   const tempo = transport.tempo.varies ? transport.tempo : null;
+  const lengths = new Map();
   let first = true;
   for (const q of queue) {
+    // An odd sixteenth may have swung into the next scheduling span.
+    if (patterns.size && q.time + (q.to - q.step + (store.project.swing || 0) / 2) * q.dur >= now)
+      transport.refillNotes(q, patterns, now, lengths);
     const from = q.step + Math.max(0, now - q.time) / q.dur;
     if (from >= q.to - 1e-6) continue;
-    if (!first && q.jump) engine.cutPlaylist(restart, q.time);
+    if (restart.size && !first && q.jump) engine.cutPlaylist(restart, q.time);
     for (const id of restart) {
       const { clip, sample, mixer } = next.audio.get(id);
       if (!first && !q.jump && clip.start < q.step - 1e-6) continue;

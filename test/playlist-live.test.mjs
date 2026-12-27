@@ -175,3 +175,99 @@ test('the transport timestamps playback only after the first cold stretch is rea
   assert.equal(preparations.length, 2);
   assert.equal(t.nextTime, engine.ctx.currentTime + 0.03);
 });
+
+test('moving a pattern while playing replaces only its pending notes, including across undo', (ctx) => {
+  const { store, t, engine, part, channel, scheduled, stopped } = fixture();
+  ctx.after(() => t.stop());
+  store.addNote(store.currentPattern, channel.id, { p: 62, s: 0.5, l: 2, v: 0.6 });
+  const other = store.addClip({ ...part, track: 4 });
+  t.play();
+  const hit = (id) => scheduled.filter((v) => v.clipId === id);
+  const keys = engine.playNote(channel, 72, 1, 0.07, 3);
+  engine.ctx.currentTime = 0.08;
+  assert.deepEqual(hit(part.id).map((v) => v.pitch), [60, 62]);
+  const live = [hit(other.id)[0], hit(other.id)[1], scheduled[0], keys];
+  store.checkpoint();
+  part.start = 0.5;
+  store.emit('playlist');
+  assert.deepEqual(stopped.map(([v]) => v.pitch), [60, 62]);
+  assert.equal(hit(part.id).length, 3);
+  assert.equal(hit(part.id)[2].pitch, 60);
+  assert.equal(hit(part.id)[2].t0, 0.1125);
+  store.undo();
+  assert.equal(hit(part.id).length, 4);
+  assert.equal(hit(part.id)[3].pitch, 62);
+  assert.equal(hit(part.id)[3].t0, 0.1125);
+  assert.equal(hit(other.id).length, 2);
+  assert.ok(live.every((v) => engine.voices.has(v)));
+});
+
+test('replacing, muting and unmuting a pattern refill the current scheduling window just once', (ctx) => {
+  const { store, t, engine, part, channel, scheduled, stopped } = fixture();
+  ctx.after(() => t.stop());
+  const pat = store.addPattern();
+  store.addNote(pat, channel.id, { p: 71, s: 0.5, l: 1, v: 0.75 });
+  t.play();
+  engine.ctx.currentTime = 0.0625;
+  part.pat = pat.id;
+  store.emit('playlist');
+  assert.equal(scheduled.at(-1).pitch, 71);
+  assert.equal(stopped.at(-1)[0].pitch, 60);
+  part.mute = true;
+  store.emit('playlist');
+  assert.equal(stopped.at(-1)[0].pitch, 71);
+  part.mute = false;
+  store.emit('playlist');
+  store.emit('playlist');
+  assert.equal(scheduled.filter((v) => v.pitch === 71).length, 2);
+  assert.equal(scheduled.at(-1).t0, 0.1125);
+  assert.equal(scheduled.filter((v) => v.audio).length, 1);
+});
+
+test('trimming a future edge or splitting a pattern cannot choke a sustained note in the unchanged part', (ctx) => {
+  const { store, t, engine, part, scheduled, stopped } = fixture();
+  ctx.after(() => t.stop());
+  t.play();
+  engine.ctx.currentTime = 0.08;
+  part.len = 8;
+  store.emit('playlist');
+  sliceClip(store, part, 4);
+  store.emit('playlist');
+  assert.equal(stopped.length, 0);
+  assert.equal(scheduled.length, 2);
+});
+
+test('unmuting in a queued loop schedules each future fractional onset without repeating the past', (ctx) => {
+  const { store, t, engine, channel, part, scheduled } = fixture();
+  ctx.after(() => t.stop());
+  store.addNote(store.currentPattern, channel.id, { p: 66, s: 0.375, l: 0.125, v: 0.7 });
+  store.project.loop = { start: 0.25, end: 0.5 };
+  t.setLoop(true);
+  t.seek(0.25);
+  part.mute = true;
+  t.play();
+  engine.ctx.currentTime = 0.07;
+  part.mute = false;
+  store.emit('playlist');
+  const onsets = t.queue.map((q) => q.time + 0.125 * q.dur).filter((t) => t >= engine.ctx.currentTime);
+  assert.ok(onsets.length > 1);
+  assert.deepEqual(scheduled.filter((v) => v.clipId === part.id).map((v) => v.t0), onsets);
+});
+
+test('a swung onset still ahead of the clock is recovered after its grid span has passed', (ctx) => {
+  const { store, t, engine, channel, part, scheduled } = fixture();
+  ctx.after(() => t.stop());
+  store.project.swing = 1;
+  store.addNote(store.currentPattern, channel.id, { p: 66, s: 1.875, l: 0.5, v: 0.7 });
+  part.mute = true;
+  t.seek(1.8);
+  t.play();
+  engine.ctx.currentTime = 0.09;
+  assert.ok(t.position() > 2);
+  part.mute = false;
+  store.emit('playlist');
+  const hits = scheduled.filter((v) => v.clipId === part.id);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].pitch, 66);
+  assert.ok(Math.abs(hits[0].t0 - 0.121875) < 1e-9);
+});
