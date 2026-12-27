@@ -1,4 +1,5 @@
 import { promptDialog, confirmDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
+import { saveSnapshot, watchProject } from './projectio.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps, renderStems } from './audio/render.js';
 import { encodeWav } from './audio/wav.js';
@@ -86,6 +87,12 @@ export function createActions(app) {
 
   const confirmDiscard = async () => !store.dirty || confirmDialog('Unsaved changes', 'Discard the current project?', 'Discard');
 
+  function canOpen(unchanged) {
+    if (unchanged()) return true;
+    messageDialog('Open project', 'The current project changed while opening the file. Your latest changes are still here. Try opening the file again.');
+    return false;
+  }
+
   /** First playlist track with nothing in [start, start + len). */
   const firstFreeTrack = (start, len) => {
     const clips = store.project.playlist.clips;
@@ -134,8 +141,10 @@ export function createActions(app) {
 
     async openProject(recentPath = null) {
       if (!(await confirmDiscard())) return;
+      const unchanged = watchProject(store);
       const res = await tryFile('Could not open project', () => (recentPath ? window.studioAPI.recent.open(recentPath) : window.studioAPI.openProject()));
       if (!res) { if (res === null && recentPath) messageDialog('Could not open project', `${recentPath} is no longer there.`); return; }
+      if (!canOpen(unchanged)) return;
       if (res.kind === 'flp') await a.importFlpData(res.data, res.path);
       else a.loadProjectText(res.text, res.path);
     },
@@ -143,8 +152,12 @@ export function createActions(app) {
     /** Open a project dropped on the window. The page only gets its contents, not where it is: Save asks for a place. */
     async openDroppedProject(file) {
       if (!(await confirmDiscard())) return;
-      if (/\.flp$/i.test(file.name)) await a.importFlpData(await file.arrayBuffer(), file.name, { dropped: true });
-      else a.loadProjectText(await file.text(), null, file.name);
+      const unchanged = watchProject(store);
+      const flp = /\.flp$/i.test(file.name);
+      const data = await tryFile('Could not open project', () => flp ? file.arrayBuffer() : file.text());
+      if (data === undefined || !canOpen(unchanged)) return;
+      if (flp) await a.importFlpData(data, file.name, { dropped: true });
+      else a.loadProjectText(data, null, file.name);
     },
 
     loadProjectText(text, path, fileName = path) {
@@ -170,13 +183,17 @@ export function createActions(app) {
         messageDialog('Could not open FL Studio project', err.message);
         return null;
       }
+      const unchanged = watchProject(store);
       const refs = flpSamplePaths(flp);
       // where a dropped project came from is unknown, so its samples can't be looked up
       const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
+      if (!canOpen(unchanged)) return null;
       const samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
       transport.stop();
       const fileName = baseName(path).replace(/\.flp$/i, '');
-      const report = importFlp(store, flp, { name: fileName, samples });
+      let report;
+      try { report = importFlp(store, flp, { name: fileName, samples }); }
+      catch (err) { messageDialog('Could not open FL Studio project', err.message); return null; }
       store.filePath = null; // saving writes an .osp beside it, never over the .flp
       store.finishLoad();
       store.dirty = true;
@@ -191,27 +208,12 @@ export function createActions(app) {
       return report;
     },
 
-    async saveProject(forceDialog) {
+    async saveProject(forceDialog = false) {
       const { session } = store;
-      const saved = store.snapshot();
-      const path = await tryFile('The project was not saved', () => window.studioAPI.saveProject({
-        suggestedName: `${store.project.name}.osp`,
-        text: store.serialize(),
-        forceDialog,
-        knownPath: store.filePath,
-      }));
-      if (!path) return;
-      const base = baseName(path).replace(/\.osp$/i, '');
-      // another project may have been opened, or this one edited, while the dialog was up
-      if (store.session !== session) return;
-      const changed = store.snapshot() !== saved;
-      store.filePath = path;
-      store.project.name = base;
-      if (changed) { app.toolbar?.refreshProject?.(); return; }
-      store.dirty = false;
-      store.emit('project-saved');
-      store.emit('patterns'); // refresh toolbar title
-      window.studioAPI.setTitle(`${base} — OpenStudio`);
+      const path = await tryFile('The project was not saved', () => saveSnapshot(app, (text) => window.studioAPI.saveProject({
+        suggestedName: `${store.project.name}.osp`, text, forceDialog, knownPath: store.filePath,
+      })));
+      return !!path && store.session === session && !store.dirty;
     },
 
     /** Add a generator channel: 'drum' (preset = { name, voice }) or any engine in ENGINES (preset = { name, params }). */

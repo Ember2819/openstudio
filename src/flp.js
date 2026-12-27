@@ -5,7 +5,7 @@
 // blob (text or binary). Which object an event belongs to is implied by order: a "new channel" event starts a
 // channel and everything up to the next one describes it, the same for patterns, arrangements and mixer inserts.
 // This reader was written from observing files saved by FL Studio 11-21; anything it does not understand is skipped.
-import { STEPS_PER_BEAT, PLAYLIST_TRACKS, MIXER_TRACKS, blankProject, validTimeSig } from './state.js';
+import { STEPS_PER_BEAT, PLAYLIST_TRACKS, MIXER_TRACKS, Store, blankProject, validTimeSig } from './state.js';
 import { defaultEffectParams } from './audio/effects.js';
 import { ENGINE_PRESETS } from './audio/instruments.js';
 
@@ -338,10 +338,11 @@ export const flpSamplePaths = (flp) => [...new Set(flp.channels.map((c) => c.sam
  * `samples`: Map(path as written in the .flp -> { name, data: ArrayBuffer }) of the sample files that could be found.
  * Returns a report { channels, patterns, clips, missingSamples[], substituted[], skipped[] }.
  */
-export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
+export function importFlp(destination, flp, { name = '', samples = new Map() } = {}) {
+  // Commit the import only once every channel, pattern and clip has been converted.
+  const store = new Store();
   const report = { channels: 0, patterns: 0, clips: 0, missingSamples: [], substituted: [], skipped: [] };
   store.project = blankProject();
-  store.samples.clear();
   const proj = store.project;
   proj.name = flp.title || name || 'FL Studio project';
   proj.bpm = Math.min(522, Math.max(10, Math.round(flp.bpm * 1000) / 1000));
@@ -509,6 +510,8 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
   }
   if (!proj.channels.length) store._addChannel({ name: 'Kick', type: 'drum', voice: 'kick' });
   proj.selected = { channel: proj.channels[0].id, pattern: proj.patterns[0].id, mixer: 0 };
+  destination.project = store.project;
+  destination.samples = store.samples;
   return report;
 }
 

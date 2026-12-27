@@ -207,3 +207,14 @@ test('channel and effect mapping', () => {
   assert.equal(mapEffect('Fruity Wrapper', 'Valhalla VintageVerb'), 'reverb');
   assert.equal(mapEffect('Fruity NoteBook 2'), null);
 });
+
+test('a failed conversion leaves the active project and sample bank intact', () => {
+  const store = new Store();
+  store.addPattern('Active work');
+  store.addSample('recording.wav', new ArrayBuffer(16));
+  const before = store.serialize();
+  const flp = parseFlp(buildFlp());
+  flp.inserts.push(null);
+  assert.throws(() => importFlp(store, flp));
+  assert.equal(store.serialize(), before);
+});

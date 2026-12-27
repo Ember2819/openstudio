@@ -74,6 +74,7 @@ export class Store extends Emitter {
 
   // ---------- project lifecycle ----------
   resetToDefault() {
+    this.filePath = null;
     this.project = blankProject();
     this.samples.clear();
     const kit = [
@@ -141,10 +142,10 @@ export class Store extends Emitter {
     return true;
   }
 
-  serialize() {
+  serialize(name = this.project.name) {
     const samples = {};
     for (const [id, s] of this.samples) samples[id] = { name: s.name, data: arrayBufferToBase64(s.data) };
-    return JSON.stringify({ ...this.project, samples });
+    return JSON.stringify({ ...this.project, name, samples });
   }
 
   /**
@@ -158,11 +159,14 @@ export class Store extends Emitter {
     const list = opts.samples
       ? opts.samples.map((s) => [Number(s.id), s.name, s.data])
       : Object.entries(samples).map(([id, s]) => [Number(id), s.name, base64ToArrayBuffer(s.data)]);
+    // Normalize off to the side. A failure must leave the current session and its undo history intact.
+    const next = new Store();
     const base = blankProject();
-    this.project = { ...base, ...project, mixer: this._mergeMixer(base.mixer, project.mixer) };
-    this._normalizeLoaded(base, list.map(([id]) => id));
-    this.samples.clear();
-    for (const [id, name, data] of list) this.samples.set(id, { name, data, buffer: null });
+    next.project = { ...base, ...project, mixer: this._mergeMixer(base.mixer, project.mixer) };
+    next._normalizeLoaded(base, list.map(([id]) => id));
+    for (const [id, name, data] of list) next.samples.set(id, { name, data, buffer: null });
+    this.project = next.project;
+    this.samples = next.samples;
     this.filePath = filePath;
     this.finishLoad();
   }
@@ -186,11 +190,24 @@ export class Store extends Emitter {
       c.offset ??= 0;
       c.track = Math.min(Math.max(0, c.track | 0), PLAYLIST_TRACKS - 1);
     }
+    for (const a of p.automations) {
+      if (!a?.target || !Array.isArray(a.points) || a.points.some((pt) => !Number.isFinite(pt?.x) || !Number.isFinite(pt.y))) {
+        throw new Error('Invalid automation curve');
+      }
+    }
     for (const pat of p.patterns) {
-      pat.notes ||= {};
+      if (!pat || typeof pat !== 'object' || Array.isArray(pat)) throw new Error('Invalid pattern');
+      pat.notes ??= {};
+      if (typeof pat.notes !== 'object' || Array.isArray(pat.notes)) throw new Error('Invalid pattern notes');
+      for (const list of Object.values(pat.notes)) {
+        if (!Array.isArray(list) || list.some((n) => !Number.isInteger(n?.p) || !Number.isFinite(n.s) || !(n.l > 0 && Number.isFinite(n.l)))) {
+          throw new Error(`Invalid notes in ${pat.name || 'pattern'}`);
+        }
+      }
       pat.bars = Math.max(1, pat.bars | 0);
     }
     for (const ch of p.channels) {
+      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) throw new Error('Invalid channel');
       ch.params = { ...defaultParams(ch.type, ch.voice), ...(ch.params || {}) };
       if (!Number.isFinite(ch.vol)) ch.vol = 0.78;
       if (!Number.isFinite(ch.pan)) ch.pan = 0;

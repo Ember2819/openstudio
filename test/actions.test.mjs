@@ -92,3 +92,40 @@ test('saving the demo does not overwrite the project that was open', () => {
   assert.equal(app.store.filePath, null);
   assert.equal(app.store.project.name, 'Demo beat');
 });
+
+test('a project picked while the current project changes does not overwrite the edit', async () => {
+  const app = setup();
+  const text = app.store.serialize();
+  globalThis.window.studioAPI.openProject = async () => {
+    app.store.addPattern('New work');
+    return { kind: 'osp', path: '/music/other.osp', text };
+  };
+  await app.actions.openProject();
+  assert.equal(app.store.currentPattern.name, 'New work');
+  assert.equal(app.store.dirty, true);
+  assert.match(dialogs.join(), /changed/);
+});
+
+test('a cancelled or overlapping save never gives permission to close the window', async () => {
+  let finish;
+  const app = setup({ saveProject: () => new Promise((resolve) => { finish = resolve; }) });
+  app.store.addPattern('Work');
+  const first = app.actions.saveProject();
+  assert.equal(await app.actions.saveProject(), false);
+  assert.match(dialogs.join(), /already in progress/);
+  finish(null);
+  assert.equal(await first, false);
+  assert.equal(app.store.dirty, true);
+  globalThis.window.studioAPI.saveProject = async () => '/music/Work.osp';
+  assert.equal(await app.actions.saveProject(), true);
+});
+
+test('a change of selection during a save leaves the file clean', async () => {
+  const app = setup({ saveProject: async () => {
+    app.store.selectChannel(app.store.project.channels[2].id);
+    return '/music/Work.osp';
+  } });
+  app.store.addPattern('Work');
+  assert.equal(await app.actions.saveProject(), true);
+  assert.equal(app.store.dirty, false);
+});

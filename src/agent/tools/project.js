@@ -4,6 +4,7 @@ import { summarize, transportInfo } from '../describe.js';
 import { importMidi, parseMidi } from '../../midiimport.js';
 import { buildMidi } from '../../midifile.js';
 import { parseFlp, importFlp, flpSamplePaths } from '../../flp.js';
+import { saveSnapshot, watchProject } from '../../projectio.js';
 import { validTimeSig } from '../../state.js';
 
 const RO = { readOnlyHint: true, openWorldHint: false };
@@ -16,27 +17,11 @@ function guardUnsaved(store, force, what) {
 
 const setTitle = (app) => globalThis.window?.studioAPI?.setTitle(`${app.store.dirty ? '*' : ''}${app.store.project.name} — OpenStudio`);
 
-async function writeProject(app, path) {
-  const { store } = app;
-  // the file carries the name it is saved under, so it reopens with the same name
-  const previous = store.project.name;
-  store.project.name = path.split(/[\\/]/).pop().replace(/\.osp$/i, '');
-  let saved;
-  try {
-    saved = await app.files.write(path, store.serialize());
-  } catch (err) {
-    store.project.name = previous;
-    throw err;
-  }
-  store.filePath = saved;
-  store.dirty = false;
-  store.emit('project-saved');
-  store.emit('patterns'); // refreshes the toolbar title
-  setTitle(app);
-  return saved;
+function checkOpen(unchanged) {
+  if (!unchanged()) fail('The project changed while opening the file. Review the current project and try again.');
 }
 
-async function openFlp(app, path) {
+async function openFlp(app, path, unchanged) {
   let flp;
   try { flp = parseFlp(await app.files.read(path)); } catch (err) { fail(`Could not open ${path}: ${err.message}`); }
   const dir = path.replace(/[\\/][^\\/]*$/, '');
@@ -48,6 +33,7 @@ async function openFlp(app, path) {
       try { samples.set(ref, { name: base, data: await app.files.read(candidate) }); break; } catch { /* try the next place */ }
     }
   }
+  checkOpen(unchanged);
   app.transport.stop();
   const report = importFlp(app.store, flp, { name: path.split(/[\\/]/).pop().replace(/\.flp$/i, ''), samples });
   app.store.filePath = null;
@@ -132,8 +118,10 @@ export const tools = [
     annotations: { ...WRITE, destructiveHint: true, title: 'Open project' },
     async run(a, app) {
       guardUnsaved(app.store, a.force, 'open another project');
-      if (/\.flp$/i.test(a.path)) return openFlp(app, a.path);
+      const unchanged = watchProject(app.store);
+      if (/\.flp$/i.test(a.path)) return openFlp(app, a.path, unchanged);
       const text = new TextDecoder().decode(await app.files.read(a.path));
+      checkOpen(unchanged);
       app.transport.stop();
       try { app.store.load(text, a.path); } catch (err) { fail(`Could not open ${a.path}: ${err.message}`); }
       app.autosave?.discard();
@@ -149,7 +137,9 @@ export const tools = [
     annotations: { ...WRITE, idempotentHint: true, openWorldHint: false, title: 'Save project' },
     async run(a, app) {
       const target = a.path ?? app.store.filePath ?? fail('This project has no file yet — pass a path');
-      const path = await writeProject(app, /\.osp$/i.test(target) ? target : `${target}.osp`);
+      const file = /\.osp$/i.test(target) ? target : `${target}.osp`;
+      const name = file.split(/[\\/]/).pop().replace(/\.osp$/i, '');
+      const path = await saveSnapshot(app, (text) => app.files.write(file, text), name);
       return { path };
     },
   },
