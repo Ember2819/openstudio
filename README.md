@@ -44,6 +44,11 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   for the selection and fades. Compare the original with the edit, loop it, trim silence, change channels,
   reverse, remove DC offset or normalize. **Create copy** saves a 32-bit float WAV in the project and can point
   one clip, sampler or layer at it. Other uses of the source stay unchanged.
+- **Zone map**. Shift-drop samples on the sampler waveform or choose **Zones → Add samples as zones**.
+  Select **Map** to adjust key and velocity ranges, or right-click a layer on the keyboard strip.
+  Drag a rectangle or its edges. Right-click a key to set the root. Choose **Play layer** to isolate
+  a sample and **Play map** to hear the stack. **Split velocities** divides a stack from soft to hard
+  in list order. The map supports [tagged library filenames and WAV instrument fields](docs/AGENTS.md#map-a-sampled-instrument).
 - **Drum editor**. Hit higher on a pad for more velocity or turn on **Full velocity**. In **Layers**, use
   **Spread** to split the velocity range, or overlap ranges and play them together, round robin or at random.
   **Learn** assigns one MIDI note. **Kit → Learn bank** takes 16 distinct notes as one undoable change.

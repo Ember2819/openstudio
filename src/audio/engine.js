@@ -807,6 +807,11 @@ export class Engine {
     return this.playNote(ch, pitch, vel, this.ctx.currentTime, dur);
   }
 
+  /** Cut only this audition, including ungated samples and stacked voices. */
+  stopPreview(voice) {
+    if (voice && this.voices.has(voice)) fadeVoice(voice, this.ctx.currentTime, 0.012);
+  }
+
   /** Audition an arbitrary channel spec that isn't in the project (browser preview). */
   previewSpec(spec, pitch = ROOT_NOTE) {
     this.ensure();
