@@ -135,6 +135,30 @@ try {
   const reverted = await must('get_project');
   ok('one undo restores the original pattern and clip lists', reverted.patterns.length === beforeBatch.patterns.length && !reverted.playlist.clipCount);
 
+  const routes = [
+    { tool: 'route_mixer_tracks', arguments: { from: [1, 2], to: 7, action: 'only' } },
+    { tool: 'route_mixer_tracks', arguments: { from: [3], to: 7, action: 'sidechain' } },
+    { tool: 'set_effect', arguments: { track: 7, slot: 0, wet: 0.45 } },
+    { tool: 'set_send', arguments: { from: 1, to: 7, levelDb: -4 } },
+    { tool: 'create_automation', arguments: { target: { kind: 'send', track: 1, to: 7 } } },
+    { tool: 'create_automation', arguments: { target: { kind: 'slotMix', track: 7, slot: 0 } } },
+    { tool: 'move_mixer_track', arguments: { from: 7, to: 1 } },
+  ];
+  const wiring = await must('apply_edits', { edits: routes, dryRun: true });
+  await must('apply_edits', { edits: routes, expectedRevision: wiring.revision });
+  const bus = await must('get_mixer_track', { track: 1 });
+  const kick = await must('get_mixer_track', { track: 2 });
+  const bindings = (await must('get_project')).automations.map((a) => a.target);
+  ok('bus move carries key input, wet amount, faders and both automation targets',
+    bus.receives.length === 2 && bus.keyInputs[0].source === 4 && bus.effects[0].wet === 0.45 &&
+    !kick.toMaster && kick.sends[0].levelDb === -4 && kick.sends[0].to === 1 &&
+    bindings[0].track === 2 && bindings[0].to === 1 && bindings[1].track === 1);
+  const feedback = await run('route_mixer_tracks', { from: [5, 1], to: 4, action: 'only' });
+  ok('a group route cannot break an existing sidechain', feedback.error?.includes('feedback') && (await must('get_mixer_track', { track: 5 })).toMaster);
+  await must('history', { action: 'undo' });
+  ok('the whole routing preview commits as a single undo step', !(await must('get_project')).automations.length &&
+    (await must('get_mixer_track', { track: 1 })).toMaster);
+
   const kit = await must('apply_edits', { edits: [
     { tool: 'add_channel', as: 'kit', arguments: { type: 'pads', emptyPads: true } },
     { tool: 'set_pads', arguments: { channel: { $ref: 'kit.id' }, pads: [
