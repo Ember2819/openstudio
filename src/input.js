@@ -18,10 +18,13 @@ export function createInput(app) {
     pitch = inputPitch(app.ui?.noteScale, ch, source, pitch);
     engine.ensure();
     const voice = engine.playNote(ch, pitch, vel, engine.ctx.currentTime, Infinity);
-    const h = { ch, pitch, voice, source, order: ++sequence };
+    // A pedal-held note can overlap a fresh strike of the same key.
+    // Its eventual release must not shorten the newer recording.
+    const recordKey = pedals.has(source) ? Symbol() : key;
+    const h = { ch, pitch, voice, source, order: ++sequence, recordKey };
     held.set(key, h);
     if (voice?.legato && ch.params.mono) lead.set(voice, h);
-    transport.recordNoteOn(ch, pitch, vel, key);
+    transport.recordNoteOn(ch, pitch, vel, recordKey);
     app.emit('keyboardNote', { pitch, on: true });
   }
 
@@ -55,14 +58,18 @@ export function createInput(app) {
     return false;
   }
 
+  function finishNote(h) {
+    transport.recordNoteOff(h.ch, h.pitch, h.recordKey);
+  }
+
   function noteOff(key) {
     const h = held.get(key);
     if (!h) return;
     held.delete(key);
     const pedal = pedals.get(h.source);
-    if (pedal && h.voice) pedal.push(h);
+    if (pedal) pedal.push(h);
+    else finishNote(h);
     if (!pedal || lead.has(h.voice)) release(h);
-    transport.recordNoteOff(h.ch, h.pitch, key);
     if (!pressed(h.pitch)) app.emit('keyboardNote', { pitch: h.pitch, on: false });
   }
 
@@ -74,7 +81,7 @@ export function createInput(app) {
     }
     const queue = pedals.get(source);
     pedals.delete(source);
-    for (const h of queue ?? []) release(h);
+    for (const h of queue ?? []) { finishNote(h); release(h); }
   }
 
   function allOff(source) {

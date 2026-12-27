@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createInput } from '../src/input.js';
 import { makeApp } from './agent-fixture.mjs';
 import { recordTiming } from '../src/audio/record-notes.js';
 import { clipMuted } from '../src/timeline.js';
@@ -157,4 +158,34 @@ test('a sustained overdub does not change the boundaries of an existing repeated
   release();
   assert.equal(clip.len, 4);
   assert.equal(pat.notes[ch.id].at(-1).l, 5);
+});
+
+test('recorded note lengths include the sustain pedal, even on a repeated key or a silent channel', (t) => {
+  const app = makeApp();
+  const { store, engine, transport } = app;
+  const input = createInput(app);
+  const ch = store.addChannel({ type: 'synth', name: 'Keys' });
+  const source = 'midi:keys:0';
+  store.project.bpm = 120;
+  store.project.mode = 'pattern';
+  transport.setRecording(true);
+  transport.play();
+  t.after(() => transport.stop());
+  const at = (steps) => { engine.ctx.currentTime = 0.05 + steps * 0.125; };
+  at(1);
+  input.noteOn('A', 60, 0.6, source);
+  input.setSustain(true, source);
+  at(2);
+  input.noteOff('A');
+  at(3);
+  input.noteOn('A', 60, 0.8, source);
+  at(4);
+  input.setSustain(false, 'midi:keys:1');
+  at(5);
+  input.setSustain(false, source);
+  at(6);
+  input.noteOff('A');
+  const notes = store.currentPattern.notes[ch.id];
+  assert.deepEqual(notes.map(({ s, l }) => [s, l]), [[1, 4], [3, 3]]);
+  assert.equal(store.undoStack.length, 2, 'one channel, one performance');
 });
