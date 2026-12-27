@@ -1,5 +1,6 @@
 // Synth engines. Each play function: (ctx, dest, pitch, t, dur, vel, semis, params) -> voice
 //   voice = { nodes: AudioScheduledSourceNode[], out: GainNode, end, release(t) }   dur === Infinity -> held until release()
+import { pitchRamp } from './portamento.js';
 import { approach, attackDecay, attackRamp } from './voice-envelope.js';
 import { hashSeed, rng } from '../random.js';
 import { midiToFreq } from '../util.js';
@@ -35,8 +36,9 @@ export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null, 
   // pitch bend shared by every oscillator: glides are ramps of it, in cents
   const bend = ctx.createConstantSource();
   const glideTime = Math.max(0.005, p.glide || 0);
-  bend.offset.setValueAtTime(from != null && p.glide > 0 ? (from - (pitch + semis)) * 100 : 0, t);
-  if (from != null && p.glide > 0) bend.offset.linearRampToValueAtTime(0, t + glideTime);
+  const initial = from != null && p.glide > 0 ? (from - (pitch + semis)) * 100 : 0;
+  const glideTo = pitchRamp(bend.offset, initial, t);
+  if (initial) glideTo(0, t, glideTime);
   const out = ctx.createGain();
   const peak = 0.22 * (0.25 + vel * 0.75);
   const sus = Math.max(p.sustain, 0.0001);
@@ -142,19 +144,25 @@ export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null, 
   const voice = heldVoice(ctx, t, out, sources, p.release);
   voice.pitchParams = [bend.offset]; // slide notes bend every oscillator through the shared bend
   sources.forEach((o) => o.start(t));
-  let bendTarget = 0;
-  // mono / legato: glide the sounding voice to a new note and hold it until that note ends
-  voice.legato = (absPitch, at, newDur, glide) => {
-    const cents = (absPitch - (pitch + semis)) * 100;
-    bend.offset.cancelScheduledValues(at);
-    bend.offset.setValueAtTime(bendTarget, at);
-    bend.offset.linearRampToValueAtTime(cents, at + Math.max(0.005, glide));
-    bendTarget = cents;
+  voice.legato = (absPitch, at, newDur, glide, past = 0) => {
+    const length = Math.max(0.005, glide);
+    glideTo((absPitch - (pitch + semis)) * 100, at, length, past);
+    // A slide belongs to the note it bent, not every future pitch
+    // sharing these oscillators.
+    if (voice.slideTo && voice.bend) {
+      voice.slideTo(0, at, length, past);
+      voice.bend = 0;
+    }
+    voice.holdUntil(at + newDur, at);
+  };
+  voice.holdUntil = (end, at) => {
+    if (!Number.isFinite(end) || Math.abs(end - voice.noteEnd) <= 1e-9) return;
+    // Move only the release. A legato change during a slow attack
+    // must keep following the original envelope, even if we sought in.
     out.gain.cancelAndHoldAtTime(at);
-    out.gain.setTargetAtTime(Math.max(peak * sus, 0.0001), at, 0.02);
+    attackDecay(out.gain, at, elapsed + at - t, 0.0001, peak, Math.max(peak * sus, 0.0001), p.attack, p.decay);
     voice.released = false;
-    voice.end = Infinity;
-    if (Number.isFinite(newDur)) voice.release(at + newDur);
+    voice.release(end);
   };
   voice.cut = (at) => {
     out.gain.cancelAndHoldAtTime(at);

@@ -1,5 +1,7 @@
 import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample, playWavetable, reversed, PARAM_META } from './instruments.js';
 import { decodeWave } from './wave-reader.js';
+import { pitchRamp } from './portamento.js';
+import { MonoQueue } from './mono.js';
 import { canResume } from './note-chase.js';
 import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
@@ -124,6 +126,7 @@ export class Engine {
     this.presetCache = new Map();
     this.fxInstances = new Map(); // `${track}:${slot}` -> {type, fx}
     this.sendNodes = new Map(); // `${from}:${to}` -> GainNode
+    this.mono = new MonoQueue();
     this.lastNote = new Map(); // separate glide histories for playback, held keys and auditions
     this.stepped = new Map(); // effects that follow the song step by step (volume shaper): slot key -> instance
     this.meterBuf = new Float32Array(512);
@@ -744,6 +747,7 @@ export class Engine {
   /** A transport wrap should not stack up the previous pass's sustains.
    * Let release tails ring and leave live keyboard or MIDI input alone. */
   cutHeld(when) {
+    this.mono?.clear();
     for (const v of this.voices) {
       if (v.clipId == null || v.audio || !(v.noteEnd > when)) continue;
       if (v.t0 >= when || v.sustained) fadeVoice(v, when, 0.005);
@@ -751,6 +755,7 @@ export class Engine {
   }
 
   cutPlaylist(ids, when, keepPlaying, channels) {
+    this.mono?.cut(this, ids, when, keepPlaying, channels);
     for (const v of this.voices) {
       if (v.end <= when || v.clipId == null) continue;
       const instrumentEdit = v.t0 >= when && channels?.has(v.channelId);
@@ -822,7 +827,7 @@ export class Engine {
       // live voice, however, already has an irrevocable source stop.
       if (p.mono && !note?.preview && last?.mono && last.until > t + 0.002 && last.voice.end > t &&
           last.voice.cutAt == null && !(live && last.voice.released)) {
-        last.voice.legato(abs, t, dur, p.glide || 0);
+        last.voice.legato(abs, t, dur, p.glide || 0, elapsed);
         last.voice.noteEnd = t + dur;
         last.voice.pitchAbs = abs;
         last.pitch = abs;
@@ -891,11 +896,20 @@ export class Engine {
 
   /** Reuse the held voice without recording a second key press. */
   resumeMono(ch, voice, pitch) {
-    const last = this.lastNote.get(`held:${ch.id}`);
-    if (last?.voice !== voice || voice.released || voice.cutAt != null) return;
-    const abs = pitch + (this.store.project.masterPitch || 0);
-    voice.legato(abs, this.ctx.currentTime, Infinity, ch.params.glide || 0);
-    last.pitch = voice.pitchAbs = abs;
+    if (voice.released) return;
+    this.retargetMono(`held:${ch.id}`, voice, pitch + (this.store.project.masterPitch || 0),
+      this.ctx.currentTime, ch.params.glide || 0);
+  }
+
+  retargetMono(key, voice, pitch, time, glide, end = voice.noteEnd) {
+    const last = this.lastNote.get(key);
+    if (last?.voice !== voice || voice.cutAt != null) return;
+    const t = Math.max(this.ctx.currentTime, time);
+    if (t >= end) return;
+    if (voice.pitchAbs !== pitch || voice.bend) voice.legato(pitch, t, end - t, glide, t - time);
+    else voice.holdUntil(end, t);
+    last.pitch = voice.pitchAbs = pitch;
+    last.until = voice.noteEnd = end;
   }
 
   /**
@@ -915,12 +929,10 @@ export class Engine {
     if (!latest) return null;
     const delta = target - (latest.pitchAbs + (latest.bend || 0));
     const length = Math.max(0.005, Number.isFinite(dur) ? dur : 0.1);
-    const progress = Math.min(1, elapsed / length);
-    const end = t + Math.max(0, length - elapsed);
     for (const v of active) {
       if (!v.bendSrc) {
         const src = this.ctx.createConstantSource();
-        src.offset.value = 0;
+        v.slideTo = pitchRamp(src.offset, 0, t);
         for (const param of v.pitchParams) src.connect(param);
         src.start(t);
         v.bendSrc = src;
@@ -931,11 +943,8 @@ export class Engine {
         v.release = (when) => { release(when); stop(); };
         if (v.kill) { const kill = v.kill; v.kill = (when) => { kill(when); stop(); }; }
       }
-      const from = v.bend * 100;
       v.bend += delta;
-      if (elapsed) v.bendSrc.offset.cancelScheduledValues(t);
-      v.bendSrc.offset.setValueAtTime(from + delta * 100 * progress, t);
-      if (progress < 1) v.bendSrc.offset.linearRampToValueAtTime(v.bend * 100, end);
+      v.slideTo(v.bend * 100, t, length, elapsed);
     }
     return latest;
   }
@@ -1001,6 +1010,7 @@ export class Engine {
     for (const click of this.clicks) click.stop(now);
     this.clicks.clear();
     this.lastNote.clear();
+    this.mono?.clear();
     this.exclusive.clear();
     this.padHistory = new WeakMap();
     for (const inst of this.stepped.values()) inst.fx.reset?.();

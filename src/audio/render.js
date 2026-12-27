@@ -117,6 +117,7 @@ export async function renderSteps(store, steps, {
           first: next === first, carry: plan.carry, from: pos, to: steps, tempo, lengths, only, until, joins,
         });
       }
+      if (next >= steps) engine.mono.flush(engine, Infinity); // include returns and swung hits in the tail
       if (next < steps) {
         const when = at(next);
         enqueue(when - 0.01, () => {

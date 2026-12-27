@@ -1,4 +1,5 @@
 import { clipMuted, playlistSolo } from '../timeline.js';
+import { scheduleNote } from './mono.js';
 import { channelAt } from './automation-playback.js';
 import { secondsBetween } from './cliptime.js';
 
@@ -102,12 +103,12 @@ export function resumeNotes(store, engine, lanes, events, time, until) {
     const at = time + Math.max(0, delay);
     if (until != null && at >= until) continue;
     if (n.sl) {
-      engine.playNote(ch, n.p, n.v, at, duration, n, elapsed);
+      scheduleNote(engine, ch, n, at, duration, clipId, elapsed);
       continue;
     }
     const remaining = Math.min(duration - elapsed, (until ?? Infinity) - at);
     if (remaining <= 0) continue;
-    const voice = engine.playNote(channelAt(store, lanes, ch, onset), n.p, n.v, at, remaining, n, elapsed);
-    if (voice && typeof voice === 'object' && store.project.mode === 'song') voice.clipId = clipId;
+    scheduleNote(engine, channelAt(store, lanes, ch, onset), n, at, remaining,
+      store.project.mode === 'song' ? clipId : undefined, elapsed);
   }
 }

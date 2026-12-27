@@ -55,5 +55,42 @@
   const end = cut.end;
   input.allOff();
   ok('releasing a key after Stop cannot postpone the cut', cut.end === end && cut.cutAt != null);
+  const { renderSteps } = await import('./src/audio/render.js');
+  store.project.mode = 'pattern';
+  store.project.masterPitch = 0;
+  store.project.bpm = 120;
+  for (const ch of store.project.channels) ch.mute = ch !== synth;
+  synth.params.glide = 0.125;
+  synth.params.release = 0.03;
+  async function render(notes, from = 0) {
+    store.currentPattern.notes = { [synth.id]: notes.map(([p, s, l, sl]) => ({ p, s, l, v: 0.9, sl })) };
+    store.emit('notes');
+    const out = await renderSteps(store, 16, { from, tail: 0 });
+    const data = out.getChannelData(0);
+    return (start, end, expected, tolerance = 8) => {
+      let count = 0, peak = 0;
+      for (let i = Math.round(start * out.sampleRate) + 1; i < Math.round(end * out.sampleRate); i++) {
+        if (data[i - 1] < 0 && data[i] >= 0) count++;
+        peak = Math.max(peak, Math.abs(data[i]));
+      }
+      return peak > 0.005 && Math.abs(count / (end - start) - expected) < tolerance;
+    };
+  }
+  const held = [45, 0, 16], octave = [57, 4, 6];
+  const nested = await render([held, octave, [69, 6, 2]]);
+  ok('rendered legato returns through two earlier pitches without a new attack',
+    nested(0.2, 0.45, 110) && nested(0.63, 0.74, 220, 11) && nested(0.88, 0.99, 440, 11) &&
+    nested(1.13, 1.24, 220, 11) && nested(1.45, 1.93, 110));
+  const resumed = await render([held, octave], 6);
+  ok('seeking into the overlap keeps both the current pitch and the eventual return',
+    resumed(0.1, 0.4, 220) && resumed(0.7, 1.2, 110));
+  const brief = await render([held, [57, 4, 0.5]]);
+  ok('reversing a glide halfway starts from the pitch reached so far',
+    brief(0.5, 0.64, 135, 14) && brief(0.72, 0.95, 110));
+  const unordered = await render([held, [57, 4.8, 3], [69, 4, 2]]);
+  ok('unsorted fractional hits change pitch in time order', unordered(0.76, 0.95, 220) && unordered(1.4, 1.9, 110));
+  const slideBack = await render([held, octave, [69, 6, 1, true]]);
+  ok('a slide applied to the covering note does not detune the note underneath it',
+    slideBack(0.93, 1.21, 440) && slideBack(1.5, 1.95, 110));
   return log.join('\n');
 })()

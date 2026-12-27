@@ -5,6 +5,7 @@ import { automationLanes, channelAt, scheduleControls } from './automation-playb
 import { playlistSources, preparePlaylist, refreshPlaylist } from './playlist-live.js';
 import { TempoMap } from '../tempo.js';
 import { NoteRecorder, patternLocation, RECORD_TIMING } from './record-notes.js';
+import { scheduleNote } from './mono.js';
 import { notesAtSeek, resumeNotes } from './note-chase.js';
 import { secondsBetween, startAudioClip } from './cliptime.js';
 
@@ -156,11 +157,10 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         }
         if (n.sl) (slides ??= []).push([n, at, duration]);
         else {
-          const voice = engine.playNote(channelAt(store, lanes, ch, lo + into), n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
-          if (voice && typeof voice === 'object' && proj.mode === 'song') voice.clipId = clipId;
+          scheduleNote(engine, channelAt(store, lanes, ch, lo + into), n, at, duration, proj.mode === 'song' ? clipId : undefined);
         }
       }
-      if (slides) for (const [n, at, duration] of slides) engine.playNote(ch, n.p, n.v, at, duration, n);
+      if (slides) for (const [n, at, duration] of slides) scheduleNote(engine, ch, n, at, duration, clipId);
     }
   };
 
@@ -178,9 +178,11 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
     });
     resumeNotes(store, engine, lanes, events, time, opts.until);
   }
+  const endTime = time + (stepEnd - step - over) * sd;
   if (pattern) {
     const pat = store.currentPattern;
     if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, stepEnd);
+    engine.mono?.flush(engine, endTime);
     return;
   }
 
@@ -210,6 +212,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       startAudioClip(engine, clip, sample, track?.mixer ?? 0, when, lo, sd, tempo, opts.until);
     }
   }
+  engine.mono?.flush(engine, endTime);
 }
 
 /**
