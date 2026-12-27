@@ -140,6 +140,8 @@
   position: absolute; left: 0; right: 0; bottom: calc(var(--events-height, 86px) - 3px); height: 6px; cursor: ns-resize;
   touch-action: none; z-index: 2; display: grid; place-items: center;
 }
+.pr-main.events-off :is(.pr-vel-label, .pr-vel) { display: none; }
+.pr-main.events-off .pr-lane-divider { bottom: 0; height: 7px; cursor: pointer; background: var(--grid-vel-label); }
 .pr-lane-divider::before { content: ""; width: 100%; height: 1px; background: var(--grid-edge); }
 .pr-lane-divider::after { content: ""; position: absolute; width: 34px; height: 3px; border-radius: 2px; background: var(--text-dim); }
 .pr-lane-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }

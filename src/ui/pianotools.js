@@ -16,7 +16,7 @@ const seed = () => 1 + Math.floor(Math.random() * 999999);
 const copies = (list) => list.map((n) => ({ ...n }));
 const seedField = () => ({ key: 'seed', label: 'Random seed', value: seed(), min: 1, max: 1000000, step: 1 });
 
-export function installPianoTools({ button, store, S, notes, snap, scales, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate }) {
+export function installPianoTools({ button, store, S, events, notes, snap, scales, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate }) {
   const targets = () => S.selection.size ? [...S.selection] : notes();
   const size = () => snap() || 1;
   const rates = () => RATES.some(([v]) => v === size()) ? RATES : [[size(), 'Current grid'], ...RATES];
@@ -182,6 +182,7 @@ export function installPianoTools({ button, store, S, notes, snap, scales, prope
       { label: 'Chop…', shortcut: 'Alt+U', action: chopDialog, disabled: !count },
       { label: 'Flam', action: () => transform((list) => flam(list, { offset: Math.min(0.5, size() / 4) })), disabled: !count },
       { separator: true },
+      { label: 'Show event lane', checked: events.visible(), shortcut: 'Shift+Enter', action: events.toggle },
       { label: 'Resize from left edge', checked: S.resizeLeft, shortcut: 'Ctrl+Alt+Home', action: () => { S.resizeLeft = !S.resizeLeft; } },
       { label: 'Editable ghost notes', checked: S.editGhosts, shortcut: 'Ctrl+Alt+V', action: () => setGhosts(true, !S.editGhosts) },
     ]);

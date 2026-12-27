@@ -14,47 +14,82 @@ function format(key, value) {
 
 const DEFAULT_HEIGHT = 86;
 
-export function installEventLane({ win, main, canvas, label, root, grid, store, S, notes, emitNotes, invalidate }) {
+function installEventDivider({ win, main, canvas, label, root }) {
   const divider = h('div', {
     role: 'separator', tabIndex: 0, class: 'pr-lane-divider', 'aria-label': 'Event lane height',
-    'aria-orientation': 'horizontal', 'aria-valuemin': 48, 'data-hint': 'Drag to resize the event lane · Double-click to reset',
+    'aria-orientation': 'horizontal', 'aria-valuemin': 0, 'aria-keyshortcuts': 'Shift+Enter',
   });
   main.append(divider);
-  let desired = DEFAULT_HEIGHT, sizeDrag = null;
-  try { desired = Number(localStorage.getItem('openstudio.eventHeight')) || DEFAULT_HEIGHT; } catch { /* temporary session */ }
+  let desired = DEFAULT_HEIGHT, collapsed = false, drag = null;
+  try {
+    desired = Number(localStorage.getItem('openstudio.eventHeight')) || DEFAULT_HEIGHT;
+    collapsed = localStorage.getItem('openstudio.eventCollapsed') === 'true';
+  } catch { /* temporary session */ }
   const maxHeight = () => Math.max(48, Math.round(main.clientHeight * 0.55));
   function resize(value = desired, save = false) {
-    const height = Math.round(clamp(value, 48, maxHeight()));
-    main.style.setProperty('--events-height', `${height}px`);
+    const height = collapsed ? 0 : Math.round(clamp(value, 48, maxHeight()));
+    main.style.setProperty('--events-height', `${height || 7}px`);
+    main.classList.toggle('events-off', collapsed);
     divider.setAttribute('aria-valuemax', maxHeight());
     divider.setAttribute('aria-valuenow', height);
+    divider.setAttribute('aria-valuetext', collapsed ? 'Hidden' : `${height} pixels`);
+    divider.dataset.hint = collapsed ? 'Click to show the event lane · Shift+Enter'
+      : 'Drag to resize the event lane · Right-click or Shift+Enter to hide · Double-click to reset';
+    if (save && !collapsed) desired = height;
     if (!save) return;
-    desired = height;
-    try { localStorage.setItem('openstudio.eventHeight', String(height)); } catch { /* temporary session */ }
+    try {
+      localStorage.setItem('openstudio.eventHeight', String(desired));
+      localStorage.setItem('openstudio.eventCollapsed', String(collapsed));
+    } catch { /* temporary session */ }
   }
-  // A hidden window has zero height. Resolve the saved split synchronously
-  // on show, before layout centers a note requested from a rack preview.
+  function toggle() {
+    if (document.activeElement === canvas || document.activeElement === label) root.focus({ preventScroll: true });
+    collapsed = !collapsed;
+    drag = null;
+    resize(desired, true);
+  }
+  // The grid needs its final height when layout centers a note requested
+  // from a rack preview. A hidden window reports zero height until shown.
   win.on('show', () => resize());
   new ResizeObserver(() => { if (main.clientHeight) resize(); }).observe(main);
   divider.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || drag) return;
     divider.setPointerCapture(e.pointerId);
-    sizeDrag = { y: e.clientY, height: label.offsetHeight };
+    drag = { id: e.pointerId, y: e.clientY, height: label.offsetHeight };
   });
   divider.addEventListener('pointermove', (e) => {
-    if (sizeDrag) resize(sizeDrag.height + sizeDrag.y - e.clientY, true);
+    if (drag?.id !== e.pointerId) return;
+    const value = drag.height + drag.y - e.clientY;
+    if (collapsed && value < 6) return;
+    collapsed = false;
+    resize(value, true);
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) divider.addEventListener(type, () => { sizeDrag = null; });
+  divider.addEventListener('pointerup', (e) => {
+    if (drag?.id === e.pointerId && collapsed) toggle();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) divider.addEventListener(type, (e) => {
+    if (drag?.id === e.pointerId) drag = null;
+  });
+  divider.addEventListener('contextmenu', (e) => { e.preventDefault(); toggle(); });
   divider.addEventListener('dblclick', () => resize(DEFAULT_HEIGHT, true));
   divider.addEventListener('keydown', (e) => {
+    if (e.shiftKey && e.key === 'Enter') return;
     const height = label.offsetHeight;
     const values = { ArrowUp: height + 8, ArrowDown: height - 8, Home: 48, End: maxHeight(), Enter: DEFAULT_HEIGHT };
     if (!Object.hasOwn(values, e.key)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (collapsed) {
+      if (e.key !== 'ArrowDown') toggle();
+      return;
+    }
     resize(values[e.key], true);
   });
+  return { toggle, visible: () => !collapsed };
+}
 
+export function installEventLane({ win, main, canvas, label, root, grid, store, S, notes, emitNotes, invalidate }) {
+  const divider = installEventDivider({ win, main, canvas, label, root });
   const title = h('span');
   const readout = h('span', { class: 'pr-event-value' });
   label.append(title, h('span', { class: 'caret' }, '▾'), readout);
@@ -209,7 +244,7 @@ export function installEventLane({ win, main, canvas, label, root, grid, store, 
 
   // Consecutive wheel ticks on the same selection form a single gesture.
   let clearHint;
-  return function wheelVelocity(hit, amount) {
+  function wheelVelocity(hit, amount) {
     const now = performance.now();
     const previous = store.undoStack.at(-1);
     if (!wheel || hit !== wheel.hit || wheel.selection !== S.selection || wheel.count !== S.selection.size ||
@@ -223,5 +258,6 @@ export function installEventLane({ win, main, canvas, label, root, grid, store, 
     hint.set(`${noteName(hit.p)} · Velocity ${format('v', hit.v)}`);
     clearTimeout(clearHint);
     clearHint = setTimeout(() => hint.clear(), 700);
-  };
+  }
+  return { ...divider, wheelVelocity };
 }

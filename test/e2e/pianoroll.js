@@ -176,6 +176,20 @@
   await settle();
   piano.show();
   ok('a reopened piano uses the saved split before measuring the note grid', lane.offsetHeight === h + 8);
+  const gridHeight = grid.clientHeight;
+  lane.focus();
+  lane.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  ok('Shift+Enter expands the grid and restores playback keys when hiding events',
+    document.activeElement === root && lane.offsetHeight === 0 && grid.clientHeight > gridHeight &&
+    split.getAttribute('aria-valuenow') === '0');
+  piano.hide();
+  piano.show();
+  await settle();
+  ok('a hidden event lane stays hidden on reopening', lane.offsetHeight === 0);
+  split.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true, bubbles: true, button: 2 }));
+  await settle();
+  ok('right-clicking the divider restores the exact previous split', lane.offsetHeight === h + 8 && grid.clientHeight === gridHeight);
   laneKey(split, 'Enter');
   await settle();
   ok('resetting the event divider restores the original layout', lane.offsetHeight === h);

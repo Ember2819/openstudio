@@ -59,6 +59,7 @@ const SHORTCUTS = [
     ['Ctrl+Drag', 'Temporary select tool'],
     ['Alt+Wheel', 'Change velocity over a note, key height elsewhere'],
     ['Ctrl+Shift+Wheel', 'Adjust key height'],
+    ['Shift+Enter', 'Show or hide the event lane'],
     ['Right-drag', 'Draw a ramp in the event lane'],
     ['Shift+Drag', 'Adjust one voice in the event lane'],
   ]],

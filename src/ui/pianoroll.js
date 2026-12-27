@@ -279,7 +279,7 @@ export function createPianoRoll(app) {
     drawGrid(lines, swatch);
     drawRuler(lines);
     drawKeys();
-    drawVelocity(lines, swatch);
+    if (sizes.events > 0) drawVelocity(lines, swatch);
   }
 
   function drawGrid(lines, swatch) {
@@ -605,7 +605,7 @@ export function createPianoRoll(app) {
     updateSpacer, emitNotes: queueNotes, invalidate, playPreview: keyboard.preview,
   });
 
-  const wheelVelocity = installEventLane({
+  const events = installEventLane({
     win, main, canvas: cVel, label: velLabel, root, grid: scroller, store, S, notes, emitNotes: queueNotes, invalidate,
   });
 
@@ -620,7 +620,7 @@ export function createPianoRoll(app) {
     e.preventDefault();
     const { x, y, vx, vy } = world(e);
     const hit = e.altKey && !e.ctrlKey && !e.metaKey ? noteAt(x, y) : null;
-    if (hit) wheelVelocity(hit, -Math.sign(e.deltaY) * (e.shiftKey ? 0.01 : 0.05));
+    if (hit) events.wheelVelocity(hit, -Math.sign(e.deltaY) * (e.shiftKey ? 0.01 : 0.05));
     else if (e.shiftKey || e.altKey) zoom(1, vx, e.deltaY < 0 ? 2 : -2, vy);
     else zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, vx);
   }, { passive: false });
@@ -757,7 +757,7 @@ export function createPianoRoll(app) {
     updateSpacer(); emitNotes(); invalidate();
   }
   const tools = installPianoTools({
-    button: toolsBtn, store, S, notes, snap, scales: SCALES, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate,
+    button: toolsBtn, store, S, events, notes, snap, scales: SCALES, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate,
   });
   function duplicate() {
     const sel = S.selection.size ? [...S.selection] : [...notes()];
@@ -815,7 +815,10 @@ export function createPianoRoll(app) {
       const tool = TOOLS.find(([, , shortcut]) => shortcut === letter);
       if (tool && !keymap.map().has(letter)) { handled(); chooseTool(tool[0]); return; }
     }
-    if (e.target === root && !ctrl && !e.altKey && (e.key === 'Insert' || (e.key === 'Enter' && sel.length === 1))) {
+    if (!ctrl && !e.altKey && e.shiftKey && e.key === 'Enter') {
+      handled();
+      if (!e.repeat) events.toggle();
+    } else if (e.target === root && !ctrl && !e.altKey && (e.key === 'Insert' || (e.key === 'Enter' && sel.length === 1))) {
       handled();
       if (!e.repeat) properties(e.key === 'Enter' ? sel[0] : null);
     } else if (e.altKey && key === 'v') {

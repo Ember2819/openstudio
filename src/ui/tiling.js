@@ -96,6 +96,7 @@ const WINDOW_SHORTCUTS = {
   'Alt+Q': 'Piano roll: quantize settings', 'Alt+K': 'Piano roll: limit to range', 'Alt+V': 'Piano roll: ghost notes',
   'Ctrl+Alt+V': 'Piano roll: edit ghosts', 'Ctrl+Alt+Home': 'Piano roll: left resize', 'Shift+D': 'Shorten to grid',
   'Ctrl+Shift+Left': 'Rotate left', 'Ctrl+Shift+Right': 'Rotate right', 'Shift+Q': 'Quantize start times',
+  'Shift+Enter': 'Piano roll: show event lane',
   'Shift+Up': 'Transpose semitone', 'Shift+Down': 'Transpose semitone', 'Ctrl+G': 'Glue notes / group clips',
   'Ctrl+L': 'Quick legato / assign mixer track', 'Ctrl+Shift+G': 'Ungroup clips',
   'Alt+Up': 'Channel rack: move channel up', 'Alt+Down': 'Channel rack: move channel down',
