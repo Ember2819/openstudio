@@ -1,17 +1,17 @@
 /** Live note input shared by the computer keyboard and MIDI devices: plays the selected channel and records. */
 export function createInput(app) {
   const { store, engine, transport } = app;
-  const held = new Map(); // source key -> { ch, pitch, voice }
-  let sustain = false;
-  const sustained = []; // voices whose key was released while the pedal was down
+  const held = new Map(); // source key -> { ch, pitch, voice, source }
+  const pedals = new Map(); // MIDI port/channel -> released voices waiting for pedal-up
 
-  function noteOn(key, pitch, vel = 0.8) {
+  function noteOn(key, pitch, vel = 0.8, source = 'keyboard') {
     const ch = store.selectedChannel;
-    if (!ch || held.has(key)) return;
+    if (!ch) return;
+    if (held.has(key)) noteOff(key);
     engine.ensure();
     const voice = engine.playNote(ch, pitch, vel, engine.ctx.currentTime, Infinity);
-    held.set(key, { ch, pitch, voice });
-    transport.recordNoteOn(ch, pitch, vel);
+    held.set(key, { ch, pitch, voice, source });
+    transport.recordNoteOn(ch, pitch, vel, key);
     app.emit('keyboardNote', { pitch, on: true });
   }
 
@@ -19,23 +19,29 @@ export function createInput(app) {
     const h = held.get(key);
     if (!h) return;
     held.delete(key);
-    if (sustain) sustained.push(h.voice);
+    const pedal = pedals.get(h.source);
+    if (pedal) pedal.push(h.voice);
     else h.voice?.release(engine.ctx.currentTime);
-    transport.recordNoteOff(h.ch, h.pitch);
-    app.emit('keyboardNote', { pitch: h.pitch, on: false });
+    transport.recordNoteOff(h.ch, h.pitch, key);
+    if (![...held.values()].some((n) => n.pitch === h.pitch)) app.emit('keyboardNote', { pitch: h.pitch, on: false });
   }
 
-  function allOff() {
-    for (const key of [...held.keys()]) noteOff(key);
-  }
-
-  /** Sustain pedal (MIDI CC 64): note-offs are held back until the pedal is lifted. */
-  function setSustain(on) {
-    sustain = on;
-    if (on) return;
+  /** Sustain (CC 64) belongs to the device and MIDI channel sending the pedal. */
+  function setSustain(on, source = 'keyboard') {
+    if (on) {
+      if (!pedals.has(source)) pedals.set(source, []);
+      return;
+    }
     const now = engine.ctx.currentTime;
-    for (const v of sustained.splice(0)) v?.release(now);
+    for (const v of pedals.get(source) ?? []) v?.release(now);
+    pedals.delete(source);
   }
 
-  return { noteOn, noteOff, allOff: () => { allOff(); setSustain(false); }, setSustain };
+  function allOff(source) {
+    for (const id of pedals.keys()) if (source == null || id === source) setSustain(false, id);
+    for (const [key, h] of held) if (source == null || h.source === source) noteOff(key);
+  }
+
+  store.on('project', () => allOff());
+  return { noteOn, noteOff, allOff, setSustain };
 }

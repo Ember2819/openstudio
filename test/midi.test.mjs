@@ -1,6 +1,7 @@
 // MIDI input: messages from the native side become notes, and devices that go away let go of their keys.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createInput } from '../src/input.js';
 import { initMidi } from '../src/midi.js';
 import { Emitter } from '../src/util.js';
 import { Store } from '../src/state.js';
@@ -22,7 +23,7 @@ test('notes, pedal and panic reach the input', async () => {
   play(0xb0, 64, 127);
   play(0xb0, 123, 0);
   play(0xe0, 0, 64); // pitch bend: not handled, not an error
-  assert.deepEqual(calls, [['noteOn', 'midi:a:60', 60, 1], ['noteOff', 'midi:a:60'], ['noteOff', 'midi:a:62'], ['setSustain', true], ['allOff']]);
+  assert.deepEqual(calls, [['noteOn', 'midi:a:1:60', 60, 1, 'midi:a:1'], ['noteOff', 'midi:a:1:60'], ['noteOff', 'midi:a:0:62'], ['setSustain', true, 'midi:a:0'], ['allOff', 'midi:a:0']]);
 });
 
 test('a device can be switched off, and unplugging one releases held keys', async () => {
@@ -30,9 +31,10 @@ test('a device can be switched off, and unplugging one releases held keys', asyn
   assert.deepEqual(app.midi.devices(), [{ id: 'a', name: 'Keys', on: true }]);
   app.midi.toggle('a');
   play(0x90, 60, 100);
-  assert.deepEqual(calls, [['allOff']]);
+  const release = Array.from({ length: 16 }, (_, i) => ['allOff', `midi:a:${i}`]);
+  assert.deepEqual(calls, release);
   emit({ type: 'devices', devices: [{ id: 'b', name: 'Pads' }] });
-  assert.equal(calls.length, 2);
+  assert.deepEqual(calls, [...release, ...release]);
   assert.deepEqual(app.midi.devices().map((d) => d.id), ['b']);
 });
 
@@ -41,4 +43,30 @@ test('a system without MIDI gives a reason instead of failing', async () => {
   await initMidi(app, { openMidi: async () => { throw new Error('ALSA is not available'); } });
   assert.equal(app.midi.error, 'ALSA is not available');
   assert.deepEqual(app.midi.devices(), []);
+});
+
+test('notes and pedals on different MIDI channels do not interfere', async () => {
+  const { app, play } = await setup();
+  const released = [], lights = [];
+  let count = 0;
+  app.engine = {
+    ctx: { currentTime: 0 }, ensure() {},
+    playNote() { const id = ++count; return { release: () => released.push(id) }; },
+  };
+  app.transport = { recordNoteOn() {}, recordNoteOff() {} };
+  app.input = createInput(app);
+  app.on('keyboardNote', ({ on }) => lights.push(on));
+  play(0x90, 60, 80);
+  play(0x91, 60, 100);
+  play(0xb0, 64, 127);
+  play(0x81, 60, 0);
+  assert.deepEqual(released, [2]);
+  assert.ok(lights.at(-1));
+  play(0x80, 60, 0);
+  assert.equal(lights.at(-1), false);
+  assert.deepEqual(released, [2]);
+  play(0xb1, 64, 0);
+  assert.deepEqual(released, [2]);
+  play(0xb0, 64, 0);
+  assert.deepEqual(released, [2, 1]);
 });

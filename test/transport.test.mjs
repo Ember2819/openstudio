@@ -350,3 +350,97 @@ test('near-boundary notes trigger only once across adjoining windows', () => {
   for (let step = 0; step < 16; step++) scheduleStep(store, engine, step, step, 1, { lengths });
   assert.deepEqual(noteCalls(engine.calls).map((c) => c[2]), spec.map(([, p]) => p));
 });
+
+test('stop, pause, seek and disarm finish held notes at the audible playhead', () => {
+  for (const finish of [(t) => t.stop(), (t) => t.pause(), (t) => t.seek(12), (t) => t.setRecording(false), (t) => t.setRecordNotes(false)]) {
+    const store = songStore();
+    const engine = makeEngine();
+    const t = new Transport(store, engine);
+    const ch = store.selectedChannel;
+    withPlaying(t, () => {
+      t.setRecording(true);
+      t.play();
+      engine.ctx.currentTime = t.queue[0].time;
+      t.recordNoteOn(ch, 60, 0.9);
+      run(t, engine, 5);
+      finish(t);
+      assert.equal(store.currentPattern.notes[ch.id][0].l, 5, String(finish));
+      assert.equal(t.openRecordNotes.size, 0);
+    });
+  }
+});
+
+test('recording measures elapsed beats through a short song loop, even after changing pattern', () => {
+  const store = songStore();
+  store.project.mode = 'song';
+  const original = store.currentPattern;
+  store.addClip({ pat: original.id, track: 0, start: 0, len: 16 });
+  store.project.loop = { start: 2, end: 6 };
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  const ch = store.selectedChannel;
+  withPlaying(t, () => {
+    t.seek(5);
+    t.setLoop(true);
+    t.setRecording(true);
+    t.play();
+    engine.ctx.currentTime = t.queue[0].time;
+    t.recordNoteOn(ch, 62, 1);
+    store.addPattern('Elsewhere');
+    run(t, engine, 7);
+    t.recordNoteOff(ch, 62);
+    assert.equal(original.notes[ch.id][0].s, 5);
+    assert.equal(original.notes[ch.id][0].l, 7);
+  });
+});
+
+test('two input sources can hold the same pitch independently while recording', () => {
+  const store = songStore();
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  const ch = store.selectedChannel;
+  withPlaying(t, () => {
+    t.setRecording(true);
+    t.play();
+    engine.ctx.currentTime = t.queue[0].time;
+    t.recordNoteOn(ch, 60, 0.8, 'keyboard');
+    run(t, engine, 1);
+    t.recordNoteOn(ch, 60, 0.8, 'midi');
+    run(t, engine, 2);
+    t.recordNoteOff(ch, 60, 'keyboard');
+    run(t, engine, 2);
+    t.recordNoteOff(ch, 60, 'midi');
+    assert.deepEqual(store.currentPattern.notes[ch.id].map((n) => n.l), [3, 4]);
+  });
+});
+
+test('a new project resets transport and recording while history preserves the playhead', () => {
+  const store = songStore();
+  const t = new Transport(store, makeEngine());
+  t.seek(77);
+  t.setLoop(true);
+  t.setRecording(true);
+  store.addPattern('P');
+  store.undo();
+  assert.equal(t.position(), 77);
+  store.resetToDefault();
+  assert.equal(t.position(), 0);
+  assert.equal(t.startStep, 0);
+  assert.equal(t.loopEnabled, false);
+  assert.equal(t.recording, false);
+});
+
+test('a seek reports one jump and cancels any scheduled loop jumps', () => {
+  const store = songStore();
+  store.project.mode = 'song';
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  withPlaying(t, () => {
+    t.play();
+    const jumps = [];
+    t.on('jump', (j) => jumps.push(j.step));
+    t.seek(3.25);
+    run(t, engine, 1);
+    assert.deepEqual(jumps, [3.25]);
+  });
+});
