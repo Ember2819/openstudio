@@ -169,6 +169,10 @@
   await wait();
   ok('keyboard lane resizing updates both the control and the canvas', lane.offsetHeight === h + 8 &&
     Number(split.getAttribute('aria-valuenow')) === h + 8 && lane.width === Math.round(grid.clientWidth * devicePixelRatio));
+  piano.hide();
+  await wait();
+  piano.show();
+  ok('a reopened piano uses the saved split before measuring the note grid', lane.offsetHeight === h + 8);
   laneKey(split, 'Enter');
   await wait();
   ok('resetting the event divider restores the original layout', lane.offsetHeight === h);

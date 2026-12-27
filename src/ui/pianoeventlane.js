@@ -32,7 +32,10 @@ export function installEventLane({ win, main, canvas, label, root, grid, store, 
     desired = height;
     try { localStorage.setItem('openstudio.eventHeight', String(height)); } catch { /* temporary session */ }
   }
-  new ResizeObserver(() => resize()).observe(main);
+  // A hidden window has zero height. Resolve the saved split synchronously
+  // on show, before layout centers a note requested from a rack preview.
+  win.on('show', () => resize());
+  new ResizeObserver(() => { if (main.clientHeight) resize(); }).observe(main);
   divider.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     divider.setPointerCapture(e.pointerId);
