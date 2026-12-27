@@ -19,7 +19,7 @@ const TEMPO_MAX = 240;
  * Values are stored normalised (0..1) in automation clips and mapped to the real range here.
  */
 
-function range(store, t) {
+export function targetRange(store, t) {
   switch (t.kind) {
     case 'mixer':
       return t.param === 'pan' ? { min: -1, max: 1 } : { min: 0, max: 1 };
@@ -48,22 +48,22 @@ export function targetValid(store, t) {
   switch (t.kind) {
     case 'mixer': return Number.isInteger(t.track) && !!store.project.mixer[t.track] && (t.param === 'vol' || t.param === 'pan');
     case 'channel': return !!store.channel(t.id) && (t.param === 'vol' || t.param === 'pan');
-    case 'fx': return Number.isInteger(t.track) && Number.isInteger(t.slot) && !!range(store, t);
-    case 'chparam': return !!range(store, t);
+    case 'fx': return Number.isInteger(t.track) && Number.isInteger(t.slot) && !!targetRange(store, t);
+    case 'chparam': return !!targetRange(store, t);
     case 'tempo': return true;
     default: return false;
   }
 }
 
 export function normToValue(store, t, n) {
-  const r = range(store, t);
+  const r = targetRange(store, t);
   if (!r) return 0;
   n = clamp(n, 0, 1);
   return r.log ? r.min * Math.pow(r.max / r.min, n) : r.min + n * (r.max - r.min);
 }
 
 export function valueToNorm(store, t, v) {
-  const r = range(store, t);
+  const r = targetRange(store, t);
   if (!r) return 0;
   v = clamp(v, r.min, r.max);
   return clamp(r.log ? Math.log(v / r.min) / Math.log(r.max / r.min) : (v - r.min) / (r.max - r.min), 0, 1);
