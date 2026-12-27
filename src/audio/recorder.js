@@ -192,7 +192,7 @@ export class AudioRecorder extends Emitter {
   async stop(to = this.ctx.currentTime, latency = 0) {
     const take = this.active;
     this.active = null;
-    if (!take) return null;
+    if (!take || to <= take.from) return null;
     const until = to + latency;
     const flush = this.nextFlush++;
     await new Promise((resolve) => {

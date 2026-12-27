@@ -21,13 +21,16 @@ export function createPlaylistTime(app, state, scroller) {
   const selection = () => clipBounds(store.project.playlist.clips.filter((c) => state.selection.has(c.id)));
   const stale = () => showToast('The project changed. Open the command again.');
   const recording = () => app.recorder?.capturing || (transport.recording && transport.playing);
-  const enable = (range) => transport.setLoop(!!range && range.end - range.start > 0.001);
+  const enable = (range) => {
+    if (!range || !transport.punch) transport.setLoop(!!range && range.end - range.start > 0.001);
+  };
 
   function refresh(range) {
-    const name = range ? describe(range) : 'Range';
+    const name = range ? (transport.punch ? 'Punch ' : '') + describe(range) : 'Range';
     if (label.textContent === name && button.dataset.hint) return;
     label.textContent = name;
     button.classList.toggle('on', !!range);
+    button.classList.toggle('punch', transport.punch);
     const title = 'Playlist time range' + (range ? ' ' + name : '');
     button.setAttribute('aria-label', title);
     button.dataset.hint = title + ' — Set, repeat, insert or delete time across all tracks';
@@ -109,6 +112,10 @@ export function createPlaylistTime(app, state, scroller) {
       { label: 'Loop between markers', disabled: !list.length, submenu: markerRegions(store, list).map(({ marker, next, loop }) => ({
         label: marker.name + ' → ' + (next?.name ?? 'end'), disabled: !loop, action: () => setRange(loop),
       })) },
+      { label: 'Punch in / out at range', disabled, checked: transport.punch, action: () => {
+        transport.setPunch(!transport.punch);
+        if (transport.punch) showToast('Arm Record and press Play to punch in and out. Turn on Loop for repeated takes.');
+      } },
       { label: 'Clear range', disabled: !range, action: () => setRange(null) },
       { separator: true },
       { title: 'All tracks' + (range ? '   ' + describe(range) : '') },

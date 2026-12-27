@@ -14,7 +14,7 @@ export function createPlaylistRuler(app, time, { root, canvas, scroller, pxStep,
   let drag = null;
   const ctx = canvas.getContext('2d');
   const height = () => BASE + (store.project.markers.length ? FLAGS : 0);
-  const range = () => drag?.range ?? store.project.loop;
+  const range = () => drag?.range ?? transport.punchPass ?? store.project.loop;
   const flags = () => {
     const all = markers(store);
     if (drag?.moving) {
@@ -58,9 +58,9 @@ export function createPlaylistRuler(app, time, { root, canvas, scroller, pxStep,
     if (loop) {
       const x = xAt(loop.start), right = xAt(loop.end);
       const active = transport.loopEnabled || !!drag?.range;
-      ctx.fillStyle = active ? T.loopBar : T.loopBarOff;
+      ctx.fillStyle = transport.punch ? rgba(T.red, 0.45) : active ? T.loopBar : T.loopBarOff;
       ctx.fillRect(x, h - 8, Math.max(1, right - x), 8);
-      ctx.fillStyle = active ? T.accent : T.rulerMajor;
+      ctx.fillStyle = transport.punch ? T.red : active ? T.accent : T.rulerMajor;
       for (const [edge, dir] of [[x, 1], [right, -1]]) {
         ctx.fillRect(edge, h - 12, dir * 2, 12);
         ctx.fillRect(edge, h - 12, dir * 5, 2);

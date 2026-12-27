@@ -379,7 +379,7 @@ export function createPlaylist(app) {
 
     const loop = ruler.range();
     if (loop) {
-      ctx.fillStyle = transport.loopEnabled ? T.loopFill : T.hover;
+      ctx.fillStyle = transport.punch ? rgba(T.red, 0.09) : transport.loopEnabled ? T.loopFill : T.hover;
       ctx.fillRect(loop.start * px - sx, 0, (loop.end - loop.start) * px, gh);
     }
 

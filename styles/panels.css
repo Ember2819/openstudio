@@ -249,6 +249,7 @@
 .pr-toolbar > .pl-selection { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 
 .pr-toolbar .pl-range { flex: 0 1 auto; width: auto; padding-inline: 7px; gap: 5px; min-width: 28px; max-width: 152px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.pr-toolbar .pl-range.punch { color: var(--red); border-color: currentColor; background: var(--inset); }
 .pl-range span { overflow: hidden; text-overflow: ellipsis; }
 .pl-range .ico { flex: none; }
 @container playlist (max-width: 634px) {

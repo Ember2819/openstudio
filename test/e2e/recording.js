@@ -102,6 +102,21 @@
     sought[0].start === 32.125 && sought[1].start === 40.3125 && sought.every((c) => !c.mute && c.len > 0));
   s.undo();
   ok('one undo removes the seek passages and keeps previous recordings', audioClips() === 2);
+  // The WebKit recorder should save precisely the selected frames
+  // even with a timer callback after the punch-out.
+  s.project.loop = { start: 5.25, end: 9.75 };
+  s.emit('loop');
+  t.setPunch(true);
+  t.seek(3);
+  t.play();
+  ok('punch waits through the lead-in without buffering it', a.recorder.active?.from === Infinity && !t.punching);
+  ok('punch stops automatically at the out point', await until(() => !t.playing));
+  await a.recorder.whenFinished();
+  const punched = s.project.playlist.clips.filter((c) => c.type === 'audio').at(-1);
+  const exactFrames = Math.round(t.stepDur * 4.5 * a.engine.ctx.sampleRate);
+  ok('only the audio frames inside the fractional range are stored', punched?.start === 5.25 &&
+    s.samples.get(punched.sampleId)?.buffer.length === exactFrames);
+  t.setPunch(false);
   t.setRecording(false);
 
   // monitoring: the input plays through a mixer track (its meter moves) without recording

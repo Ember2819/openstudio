@@ -99,6 +99,7 @@ export function transportInfo(app) {
   return {
     playing: t.playing, state: t.state, armed: t.recording, waitForInput: t.waitForInput,
     countInBars: t.waitForInput ? 0 : t.countIn, countdownBeats: t.countdown,
+    punch: t.punch, punchRange: t.punchRange, punching: t.punching,
     positionSteps: round(pos), position: `${bst.bar}:${bst.beat}:${String(bst.tick).padStart(2, '0')}`,
     seconds: round(t.secondsAt(pos), 2), mode: t.mode, loopEnabled: t.loopEnabled, metronome: t.metronome,
   };

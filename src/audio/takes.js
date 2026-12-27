@@ -7,12 +7,37 @@ export function captureStart(transport) {
   const t0 = waiting ? Math.max(now, first?.time ?? transport.nextTime) : now;
   const step0 = waiting ? first?.step ?? transport.resumeStep : transport.position();
   const take = { t0, step0, jumps: [] };
+  const range = transport.punchRange;
+  if (range) {
+    take.range = range;
+    if (step0 < range.start || step0 >= range.end) {
+      take.t0 = Infinity; // do not retain input during the lead-in
+      take.step0 = null;
+    }
+  }
   for (const span of transport.queue) captureSpan(take, span);
   return take;
 }
 
 export function captureSpan(take, span) {
   const { time, step, dur, to, jump, wrapped, loopStart } = span;
+  if (take.range) {
+    const { start, end } = take.range;
+    if (to <= start || step >= end) return;
+    const first = Math.max(step, start);
+    const at = time + (first - step) * dur;
+    if (take.t0 === Infinity) {
+      take.t0 = at;
+      take.step0 = first;
+    } else if (at > take.t0 && (jump || first === start)) {
+      take.jumps.push({ time: at, step: first, wrapped });
+    }
+    // The timer callback can arrive a block or two late. Cut at the
+    // scheduled boundary, even when it is in the middle of a beat.
+    if (jump) take.end = null;
+    if (to >= end) take.end = time + (end - step) * dur;
+    return;
+  }
   if (time < take.t0 && time + (to - step) * dur <= take.t0) return;
   if (jump && time >= take.t0) {
     if (time === take.t0) take.step0 = step;
@@ -27,6 +52,13 @@ export function captureSpan(take, span) {
 // Seeking discards the lookahead. Leave a gap for the scheduler's fresh
 // lead-in so it doesn't become extra material on the preceding clip.
 export function captureSeek(take, time) {
+  take.end = null;
+  if (take.range && time <= take.t0) {
+    take.t0 = Infinity;
+    take.step0 = null;
+    take.jumps = [];
+    return;
+  }
   take.jumps = take.jumps.filter((j) => j.time < time);
   if (time > take.t0) take.jumps.push({ time, step: null });
   else { take.t0 = time; take.step0 = null; }

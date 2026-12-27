@@ -67,11 +67,11 @@ export function installAudioRecording(app) {
   }
 
   function finishTake() {
-    const { t0, step0, jumps, session } = take;
+    const { t0, step0, jumps, session, end: stopAt } = take;
     take = null;
     const ctx = engine.ctx;
     const latency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
-    const end = ctx.currentTime;
+    const end = Math.min(ctx.currentTime, stopAt ?? Infinity);
     // Detach immediately. Only the project edits are serialized, so the next
     // take can start while the worklet still owes us the end of this one.
     const audio = rec.stop(end, latency);
@@ -97,6 +97,10 @@ export function installAudioRecording(app) {
       if (rec.active) rec.active.from = take.t0;
     }
   });
-  transport.on('recordSpan', (span) => { if (take) captureSpan(take, span); });
+  transport.on('recordSpan', (span) => {
+    if (!take) return;
+    captureSpan(take, span);
+    if (rec.active) rec.active.from = take.t0;
+  });
   return rec;
 }

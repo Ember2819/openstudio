@@ -32,6 +32,8 @@ export function createToolbar(app) {
     ] },
     { label: 'Audio into the playlist', checked: transport.recordAudio, action: () => transport.setRecordAudio(!transport.recordAudio) },
     { separator: true },
+    { label: 'Punch in / out at Playlist range', checked: transport.punch, disabled: !transport.hasRange || (transport.playing && transport.recording),
+      hint: 'Shift-drag the Playlist ruler to choose a range. Turn on Loop to repeat it.', action: () => transport.setPunch(!transport.punch) },
     { label: 'Count in before recording', shortcut: keymap.label('count-in'),
       checked: !!transport.countIn && !transport.waitForInput, submenu: [
       ...[0, 1, 2, 4].map((bars) => ({
@@ -578,9 +580,10 @@ export function createToolbar(app) {
   const showText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
   function updateState() {
     const counting = transport.countdown;
-    const capturing = transport.recording && transport.playing && !counting;
+    const before = transport.punchRange && transport.playing && !transport.punching;
+    const capturing = transport.recording && transport.playing && !counting && !before;
     const status = counting ? 'Count-in' : transport.pending === 'waiting' ? 'Ready' : transport.pending === 'opening'
-      ? 'Opening' : capturing ? 'Recording' : transport.recording ? 'Armed' : transport.state;
+      ? 'Opening' : before ? 'Pre-roll' : capturing ? 'Recording' : transport.recording ? 'Armed' : transport.state;
     timeBox.classList.toggle('recording', !!capturing);
     timeBox.classList.toggle('preparing', !!(transport.pending || counting));
     if (stateLabel.lastChild.textContent !== status) stateLabel.lastChild.textContent = status;
@@ -593,7 +596,7 @@ export function createToolbar(app) {
     const changed = lastLead !== lead || lastPos !== pos || lastMode !== timeMode || lastRev !== store.rev || lastBpm !== transport.bpm || lastTransportMode !== transport.mode;
     if (changed) {
       lastPos = pos; lastMode = timeMode; lastRev = store.rev; lastBpm = transport.bpm; lastTransportMode = transport.mode;
-      if (lastLead !== lead) updateState();
+      if (lastLead !== lead || transport.punch) updateState();
       lastLead = lead;
       if (lead) {
         showText(timeBig, count ? String(count) : lead === 'opening' ? 'Audio input' : 'Play a note');

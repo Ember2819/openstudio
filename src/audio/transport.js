@@ -224,6 +224,9 @@ export class Transport extends Emitter {
     this.count = null;
     this.metronome = false;
     this.loopEnabled = false;
+    this.punch = false;
+    this.punchEnd = null;
+    this.punchPass = null;
     this.jumped = true;
     this.startStep = 0; // where Stop returns to
     this.resumeStep = 0; // where Play resumes from
@@ -239,6 +242,14 @@ export class Transport extends Emitter {
     this.tempo = new TempoMap(store);
     this.songTempo = new TempoMap(store, 'song');
     store.on('playlist', () => refreshPlaylist(this));
+    const checkPunch = () => {
+      if (this.punch && !this.hasRange) {
+        if (this.recording && (this.pending || this.playing)) this.stop();
+        this.punch = false;
+        this.emit('change');
+      }
+    };
+    store.on('loop', checkPunch);
     store.on('sampleReady', () => refreshPlaylist(this));
     // a new or loaded project stops playback; undo / redo keeps it going (the scheduler reads the project afresh on every step)
     let session = store.session;
@@ -248,10 +259,11 @@ export class Transport extends Emitter {
       if (store.session !== session) {
         session = store.session;
         this.startStep = this.resumeStep = 0;
-        this.recording = this.loopEnabled = this.waitForInput = false;
+        this.recording = this.loopEnabled = this.waitForInput = this.punch = false;
         this.stop();
       } else if (this.playing && !e?.history) this.stop();
       else refreshPlaylist(this, { restored: true });
+      checkPunch();
     });
   }
 
@@ -271,6 +283,10 @@ export class Transport extends Emitter {
 
   setMode(mode) {
     if (this.store.project.mode === mode) return;
+    if (mode !== 'song' && this.punch) {
+      if (this.recording && (this.playing || this.pending)) this.stop();
+      this.punch = false;
+    }
     const position = this.playing ? this.position() : 0;
     this.store.project.mode = mode;
     if (this.playing) this.seek(position, { setStart: false });
@@ -290,6 +306,36 @@ export class Transport extends Emitter {
 
   setMetronome(on) { this.metronome = on; this.emit('change'); }
   setLoop(on) { this.loopEnabled = on; this.emit('change'); }
+
+  get hasRange() {
+    const range = this.store.project.loop;
+    return !!range && range.end - range.start > 0.001;
+  }
+
+  /** The range is latched per performance. Moving its handles prepares
+   * the next take without changing audio already in the worklet. */
+  setPunch(on) {
+    if (on && !this.hasRange || this.playing && this.recording) return false;
+    if (on) {
+      this.setMode('song');
+      this.loopEnabled = false;
+    }
+    this.punch = on;
+    this.emit('change');
+    return true;
+  }
+
+  get punchRange() {
+    return this.punch && this.recording && this.mode === 'song' ? this.punchPass ?? this.store.project.loop : null;
+  }
+
+  get punching() {
+    const r = this.punchRange;
+    if (!r || !this.playing || this.countdown) return false;
+    const pos = this.position();
+    return pos >= r.start && pos < r.end;
+  }
+
   setCountIn(bars) {
     if (![0, 1, 2, 4].includes(bars)) throw new RangeError('Choose 0, 1, 2 or 4 bars for the count-in');
     this.countIn = bars;
@@ -313,7 +359,10 @@ export class Transport extends Emitter {
     if (!on && this.recording && (this.pending || this.countdown)) this._halt();
     if (!on) this.closeRecordNotes();
     else if (!this.recording && this.playing) this.noteRecorder.anchor = this.position();
+    const restart = this.playing && on && !this.recording && this.punch;
     this.recording = on;
+    if (!on) this.punchPass = this.punchEnd = null;
+    if (restart) return this.seek(this.position(), { setStart: false });
     this.emit('change');
   }
   setRecordNotes(on) {
@@ -371,6 +420,7 @@ export class Transport extends Emitter {
     }
     const firstTime = this.nextTime;
     this._tick();
+    if (!this.playing) return;
     this.timer = setInterval(() => this._tick(), TICK_MS);
     this.emit('change');
     return firstTime;
@@ -388,7 +438,13 @@ export class Transport extends Emitter {
    */
   _arm(step) {
     this.noteRecorder.reset();
-    this.noteRecorder.anchor = step;
+    this.punchEnd = null;
+    const punch = this.punchRange;
+    if (punch) {
+      this.punchPass = { ...punch };
+      if (step >= punch.end - 1e-6) this.resumeStep = step = punch.start;
+    }
+    this.noteRecorder.anchor = Math.max(step, punch?.start ?? 0);
     this.playlist = this.mode === 'song' ? playlistSources(this.store) : null;
     if (this.playlist?.audio.size) {
       const loop = this._activeLoop();
@@ -456,7 +512,7 @@ export class Transport extends Emitter {
 
   /** The loop region playback wraps in, or null: song mode, loop on, and a region that has a length. */
   _activeLoop() {
-    const loop = this.store.project.loop;
+    const loop = this.punchRange ?? this.store.project.loop;
     return this.mode === 'song' && this.loopEnabled && loop && loop.end - loop.start > 1e-3 ? loop : null;
   }
 
@@ -468,7 +524,7 @@ export class Transport extends Emitter {
   }
 
   _halt() {
-    this.pending = this.count = null;
+    this.pending = this.count = this.punchPass = this.punchEnd = null;
     clearInterval(this.timer);
     this.timer = null;
     this.playing = false;
@@ -499,6 +555,7 @@ export class Transport extends Emitter {
   position(elapsed = false, now) {
     if (!this.playing) return elapsed ? 0 : this.resumeStep;
     now ??= this.ctx.currentTime;
+    if (this.punchEnd != null) now = Math.min(now, this.punchEnd);
     const q = this.queue;
     // steps are scheduled a little ahead of the audio clock: until the first one starts sounding,
     // hold at the resume point (this is what made the playhead jump back on every Play / Seek)
@@ -539,6 +596,10 @@ export class Transport extends Emitter {
 
   // ------------------------------------------------------------ scheduling
   _tick() {
+    if (this.punchEnd != null) {
+      if (this.ctx.currentTime >= this.punchEnd) this.stop();
+      return;
+    }
     const horizon = this.ctx.currentTime + LOOKAHEAD;
     const c = this.count;
     if (c) {
@@ -558,8 +619,16 @@ export class Transport extends Emitter {
       // the song position wraps like a song even when nothing is placed (the fallback keeps playing the
       // edited pattern through the loop region / pattern length, so loop recording still splits passes)
       const loop = this._activeLoop();
+      const out = loop ? null : this.punchRange?.end;
       if (this.mode === 'song') {
         const pos = this.from ?? this.nextStep;
+        // Loop can be disabled while the final fractional step is
+        // already queued. Its end is still the correct punch-out.
+        if (out != null && pos >= out - 1e-6) {
+          this.punchEnd = this.nextTime;
+          if (this.ctx.currentTime >= this.punchEnd) this.stop();
+          break;
+        }
         let wrap = null;
         if (loop) {
           if (pos >= loop.end - 1e-6) wrap = loop.start;
@@ -581,6 +650,7 @@ export class Transport extends Emitter {
         // into a step reports, and keeps, its exact position
         if (this.jumped) this.emit('jump', { time: this.nextTime, step: this.from ?? this.nextStep });
         if (loop && loop.end < this.nextStep + 1) to = loop.end;
+        if (out != null && out <= this.nextStep + 1) to = out;
       }
       const dur = this.tempo.stepDur(this.nextStep);
       this._scheduleStep(this.nextStep, this.nextTime, dur, to);
@@ -596,6 +666,11 @@ export class Transport extends Emitter {
       this.jumped = false;
       this.from = null;
       this.nextStep++;
+      if (out != null && to === out) {
+        this.punchEnd = this.nextTime;
+        if (this.ctx.currentTime >= this.punchEnd) this.stop();
+        break;
+      }
     }
     const cutoff = this.ctx.currentTime - 1;
     while (this.queue.length > 2 && this.queue[1].time < cutoff) this.queue.shift();

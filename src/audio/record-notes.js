@@ -90,10 +90,11 @@ export class NoteRecorder {
     // clips by starting a distinct pattern if this one has other uses.
     const used = clips.some((c) => c.pat === pat.id);
     const target = used ? store._addPattern(ch.name + ' take') : pat;
-    const start = Math.min(this.anchor ?? transport.resumeStep, position);
+    const range = transport.punchRange;
+    const start = Math.max(range?.start ?? 0, Math.min(this.anchor ?? transport.resumeStep, position));
     const offset = !used && Object.values(pat.notes).some((notes) => notes.length)
       ? (start % store.patternSteps(pat)) : 0;
-    const len = Math.min(MAX_STEP - start, Math.max(store.patternSteps(target), position - start + 1));
+    const len = Math.min((range?.end ?? MAX_STEP) - start, Math.max(store.patternSteps(target), position - start + 1));
     const solo = playlistSolo(p);
     const free = store.freePlaylistTracks(start, len, { solo });
     const track = free[0] ?? tracks.findLastIndex((t) => !t.mute && (!solo || t.solo));
@@ -108,7 +109,9 @@ export class NoteRecorder {
     const { transport, store } = this;
     const position = transport.position(false, time);
     const elapsed = transport.position(true, time);
+    const range = transport.punchRange;
     if (position >= MAX_STEP || store.channel(ch.id) !== ch) return;
+    if (range && (position < range.start || position >= range.end - 1e-6)) return;
     this.release(key);
     this.checkpoint();
     const target = this.destination(ch, position);
@@ -116,13 +119,18 @@ export class NoteRecorder {
     const mode = transport.recordTiming;
     const grid = transport.recordGrid?.() ?? 0;
     const timing = recordTiming(pos, 0, mode, grid);
+    // Snapping across a punch boundary must not put the note on an
+    // inaudible step or alter music outside the requested interval.
+    const at = position + (timing.start - pos);
+    if (at < (range?.start ?? 0) || at >= (range?.end ?? MAX_STEP) - 1e-6) timing.start = pos;
     const s = grow ? timing.start : timing.start % len;
     const step = timing.start - pos;
-    const note = store.addNote(pat, ch.id, { p: pitch, s, l: timing.length, v: velocity });
+    const limit = (range?.end ?? MAX_STEP) - (position + step);
+    const note = store.addNote(pat, ch.id, { p: pitch, s, l: Math.min(timing.length, limit), v: velocity });
     // The live input already sounded this stroke. If a snap moved the
     // onset forward, suppress only its first scheduled echo.
     this.monitor.set(note, elapsed + step);
-    const open = { note, start: elapsed, pat, clip: grow ? clip : null, position: position + step, ch: ch.id, pos, grid, mode };
+    const open = { note, limit, start: elapsed, pat, clip: grow ? clip : null, position: position + step, ch: ch.id, pos, grid, mode };
     this.held.set(key, open);
     const grown = this.extend(open);
     if (target.selected) { store.emit('patterns'); store.emit('selection'); }
@@ -144,7 +152,8 @@ export class NoteRecorder {
     this.held.delete(key);
     const { pat, ch, note, start, pos, mode, grid } = open;
     if (!pat.notes[ch]?.includes(note) || !this.store.project.patterns.includes(pat)) return;
-    const { length } = recordTiming(pos, this.transport.position(true) - start, mode, grid);
+    const timing = recordTiming(pos, this.transport.position(true) - start, mode, grid);
+    const length = Math.min(timing.length, open.limit);
     if (length === note.l) return;
     this.checkpoint();
     note.l = length;
