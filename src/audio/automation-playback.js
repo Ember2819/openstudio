@@ -1,3 +1,4 @@
+import { controlRamps } from './control-ramp.js';
 import { applyTarget, curveAt, normToValue, readTarget, targetValid } from '../automation.js';
 
 // One lookup per scheduling tick (or per offline render). A lane is the clips that
@@ -72,20 +73,17 @@ export function scheduleControls(store, engine, lanes, from, to, time, sd, first
     }
     for (i = Math.max(0, i); i < clips.length && clips[i].start < to; i++) {
       const c = clips[i];
-      let start = Math.max(from, c.start);
+      const start = Math.max(from, c.start);
       const end = Math.min(c.end, clips[i + 1]?.start ?? Infinity, to);
       if (start >= end) continue;
       const local = start - c.start + c.offset;
-      let next = lastBefore(c.points, local, 'x') + 1;
-      while (start < end) {
-        const point = c.points[next++];
-        const stop = point ? Math.min(end, c.start + (point.x - c.offset)) : end;
-        if (stop <= start) continue;
-        const a = value(store, target, c, start);
-        const b = value(store, target, c, stop, true);
-        applyTarget(store, engine, target, a, at(start), b, at(stop));
-        start = stop;
-      }
+      const until = end - c.start + c.offset;
+      const base = at(start);
+      controlRamps(c.points, local, until, target, sd, engine.ctx?.sampleRate, (x, y, next, last) => {
+        const v0 = normToValue(store, target, y);
+        const v1 = last == null ? null : normToValue(store, target, last);
+        applyTarget(store, engine, target, v0, base + (x - local) * sd, v1, next == null ? null : base + (next - local) * sd);
+      });
       if (end === c.end && clips[i + 1]?.start !== end) {
         applyTarget(store, engine, target, value(store, target, c, end), at(end));
       }

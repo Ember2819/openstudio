@@ -23,5 +23,38 @@
   s.resetToDefault();
   await settle();
   ok('changing the song closes the old curve', !win.visible);
+  const { Store } = await import('./src/state.js');
+  const { curveAt } = await import('./src/automation.js');
+  const { faderToGain } = await import('./src/util.js');
+  const { renderSteps } = await import('./src/audio/render.js');
+  const rate = 48000;
+  const project = new Store();
+  project.project.mode = 'song';
+  project.project.bpm = 120;
+  const flat = new AudioBuffer({ length: rate, sampleRate: rate });
+  flat.getChannelData(0).fill(0.125);
+  const sampleId = project.addSample('Reference', new ArrayBuffer(4), flat);
+  project.project.playlist.tracks[0].mixer = 2;
+  project.addClip({ type: 'audio', sampleId, start: 0, track: 0, len: 8 });
+  const control = project.addAutomation({ name: 'Level', target: { kind: 'mixer', track: 2, param: 'vol' }, len: 2, value: 0 });
+  project.addClip({ type: 'auto', autoId: control.id, track: 1, start: 1.125, offset: 0.0625, len: 1.75 });
+  for (const curve of ['linear', 'smooth', 'sine', 'stairs', 'smoothStairs', 'pulse', 'wave']) {
+    const shape = ['linear', 'smooth', 'sine'].includes(curve) ? { tension: 0.7 } : { cycles: 3 };
+    control.points = [{ x: 0, y: 0.15, curve, ...shape }, { x: 2, y: 0.85 }];
+    project.emit('playlist');
+    const output = await renderSteps(project, 4, { sampleRate: rate, tail: 0, configure: (engine) => engine.bypassLimiter() });
+    let error = 0, where = 0;
+    const data = output.getChannelData(0);
+    for (let i = 7000; i < 17800; i++) {
+      const x = Math.min(1.75, i / 6000 - 1.125) + 0.0625;
+      const level = faderToGain(curveAt(control.points, x));
+      // Compare jumps away from their exact sample-rounding boundary.
+      if (Math.abs(level - faderToGain(curveAt(control.points, x - 2 / 6000))) > 0.02 ||
+          Math.abs(level - faderToGain(curveAt(control.points, x + 2 / 6000))) > 0.02) continue;
+      const diff = Math.abs(data[i] * 8 - level);
+      if (error < diff) { error = diff; where = i; }
+    }
+    ok(curve + ' matches the drawn mixer curve after a fractional trim, error ' + error.toFixed(5) + ' at ' + where, error < 0.006);
+  }
   return log.join('\n');
 })()
