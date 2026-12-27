@@ -1,4 +1,4 @@
-import { h, clamp, isBlackKey, noteName, shade, rgba } from '../util.js';
+import { h, clamp, isBlackKey, noteName, shade, rgba, MAX_PITCH } from '../util.js';
 import { icon } from './icons.js';
 import { showMenuBelow } from './menu.js';
 import { createSnapSelect } from './snapselect.js';
@@ -11,12 +11,12 @@ import { kitKeyNames, isKitChannel } from '../audio/catalog.js';
 import { formDialog, messageDialog } from './dialog.js';
 import { hint } from './knob.js';
 import { parseMidi } from '../midiimport.js';
-import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical, clampVelocity } from '../notetools.js';
+import { noteBounds, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical, clampVelocity } from '../notetools.js';
 
 const KEYS_W = 84;
 const RULER_H = 22;
 const VEL_H = 86;
-const PITCHES = 120; // C0..B9
+const PITCHES = MAX_PITCH + 1;
 const MIN_LEN = 0.0625;
 
 const TOOLS = [
@@ -128,9 +128,9 @@ export function createPianoRoll(app) {
       { separator: true },
       { label: 'Randomize velocity', shortcut: 'Alt+R', action: () => randomize() },
       { label: 'Humanize timing', action: () => humanize() },
-      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = Math.max(...list.map((n) => n.v)); if (!(max > 0)) return; for (const n of list) n.v = clamp(n.v / max, 0.02, 1); }) },
-      { label: 'Fade in (velocity)', action: () => transform((list) => velocityRamp(list, 0.15, Math.max(...list.map((n) => n.v)))) },
-      { label: 'Fade out (velocity)', action: () => transform((list) => velocityRamp(list, Math.max(...list.map((n) => n.v)), 0.15)) },
+      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = noteBounds(list).peak; if (!(max > 0)) return; for (const n of list) n.v = clamp(n.v / max, 0.02, 1); }) },
+      { label: 'Fade in (velocity)', action: () => transform((list) => velocityRamp(list, 0.15, noteBounds(list).peak)) },
+      { label: 'Fade out (velocity)', action: () => transform((list) => velocityRamp(list, noteBounds(list).peak, 0.15)) },
       { label: 'Toggle slide', action: () => edit((list) => { const on = !list.every((n) => n.sl); for (const n of list) { if (on) n.sl = true; else delete n.sl; } }) },
       { label: 'Reset pan, fine pitch and mod X / Y', action: () => edit((list) => { for (const n of list) { delete n.pan; delete n.fine; delete n.mx; delete n.my; } }) },
       { separator: true },
@@ -606,7 +606,7 @@ export function createPianoRoll(app) {
       if (onRightEdge(hit, w.x)) {
         drag = { type: 'resize', anchor: step, orig: sel.map((n) => ({ n, l: n.l })), primary: hit, cp: false };
       } else {
-        drag = { type: 'move', anchor: step, anchorPitch: pitch, orig: sel.map((n) => ({ n, s: n.s, p: n.p })), primary: hit, lastPitch: pitch, cp: false };
+        drag = { type: 'move', anchor: step, anchorPitch: pitch, bounds: noteBounds(sel), orig: sel.map((n) => ({ n, s: n.s, p: n.p })), primary: hit, lastPitch: pitch, cp: false };
         playPreview(ch, hit.p, hit.v);
       }
       invalidate();
@@ -649,11 +649,9 @@ export function createPianoRoll(app) {
     if (drag.type === 'move') {
       let ds = snapRound(step - drag.anchor, sz);
       const dp = pitchAt(w.y) - drag.anchorPitch;
-      const minS = Math.min(...drag.orig.map((o) => o.s));
-      ds = Math.max(ds, -minS);
-      const minP = Math.min(...drag.orig.map((o) => o.p));
-      const maxP = Math.max(...drag.orig.map((o) => o.p));
-      const dpc = clamp(dp, -minP, PITCHES - 1 - maxP);
+      const { start, low, high } = drag.bounds;
+      ds = Math.max(ds, -start);
+      const dpc = clamp(dp, -low, PITCHES - 1 - high);
       if (ds !== 0 || dpc !== 0) ensureCheckpoint();
       for (const o of drag.orig) { o.n.s = o.s + ds; o.n.p = o.p + dpc; }
       if (drag.primary.p !== drag.lastPitch) { drag.lastPitch = drag.primary.p; playPreview(chan(), drag.primary.p, drag.primary.v); }
@@ -913,7 +911,7 @@ export function createPianoRoll(app) {
   // each note lasts until the next note start (chords share the same next start)
   const legato = () => edit(quickLegato);
   const transpose = (semis) => edit((list) => {
-    const lo = Math.min(...list.map((n) => n.p)), hi = Math.max(...list.map((n) => n.p));
+    const { low: lo, high: hi } = noteBounds(list);
     const d = clamp(semis, -lo, PITCHES - 1 - hi);
     for (const n of list) n.p += d;
   });
@@ -923,8 +921,7 @@ export function createPianoRoll(app) {
     const sel = S.selection.size ? [...S.selection] : [...notes()];
     if (!sel.length || !chan()) return;
     store.checkpoint();
-    const min = Math.min(...sel.map((n) => n.s));
-    const max = Math.max(...sel.map((n) => n.s + n.l));
+    const { start: min, end: max } = noteBounds(sel);
     const q = snap() || 1;
     const span = Math.max(q, Math.ceil((max - min) / q - 1e-6) * q);
     S.selection.clear();
@@ -982,7 +979,7 @@ export function createPianoRoll(app) {
     } else if (ctrl && (key === 'c' || key === 'x')) {
       if (!sel.length) return;
       handled();
-      const min = Math.min(...sel.map((n) => n.s));
+      const min = noteBounds(sel).start;
       S.clipboard = sel.map((n) => ({ ...n, s: n.s - min }));
       if (key === 'x') {
         store.checkpoint();
@@ -1029,7 +1026,7 @@ export function createPianoRoll(app) {
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
       if (vertical) { transpose((e.key === 'ArrowUp' ? 1 : -1) * (ctrl || e.shiftKey ? 12 : 1)); return; }
       const sz = snap() || 0.25;
-      const minS = Math.min(...sel.map((n) => n.s));
+      const minS = noteBounds(sel).start;
       const d = e.key === 'ArrowLeft' ? -Math.min(sz, minS) : sz;
       if (d) { // at the pattern start, ArrowLeft has nothing to do — no undo step for it
         store.checkpoint();

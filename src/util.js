@@ -48,6 +48,7 @@ export const noteName = (p) => NAMES[p % 12] + Math.floor(p / 12);
 export const isBlackKey = (p) => [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
 export const midiToFreq = (p) => 440 * Math.pow(2, (p - 69) / 12);
 export const ROOT_NOTE = 60;
+export const MAX_PITCH = 127; // MIDI runs from C0 through G10
 
 // Mixer fader: 0.8 == 0 dB, 1.0 == +6 dB
 export function faderToGain(v) {

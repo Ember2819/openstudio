@@ -99,3 +99,38 @@ test('resizing a pattern or replacing a sample during decoding never commits a s
   assert.match(await callFails(app, 'add_clips', { clips }), /changed/);
   assert.equal(app.store.project.playlist.clips.length, 0);
 });
+
+test('a velocity ramp field cannot turn a velocity change into a non-finite value', async () => {
+  const app = makeApp();
+  await call(app, 'set_steps', { channel: 'Kick', grid: 'x...' });
+  const before = app.store.snapshot();
+  const args = { channel: 'Kick', op: 'velocity', velocity: { from: 0.5 } };
+  assert.match(await callFails(app, 'transform_notes', args), /set.*scale.*add/);
+  assert.equal(app.store.snapshot(), before);
+});
+
+test('humanize produces the same notes in preview and commit and supports another seed', async () => {
+  const app = makeApp();
+  await call(app, 'set_steps', { channel: 'Kick', grid: 'x..x..x.' });
+  const args = { channel: 'Kick', op: 'humanize' };
+  const edits = [{ tool: 'transform_notes', arguments: args }];
+  const preview = await call(app, 'apply_edits', { edits, dryRun: true });
+  const committed = await call(app, 'apply_edits', { edits, expectedRevision: preview.revision });
+  assert.deepEqual(committed.results, preview.results);
+  app.store.undo();
+  const another = await call(app, 'transform_notes', { ...args, seed: 2 });
+  assert.notDeepEqual(another.notes, preview.results[0].value.notes);
+});
+
+test('all MIDI pitches are readable, filterable and writable including the last eight keys', async () => {
+  const app = makeApp();
+  const pitch = Array.from({ length: 128 }, (_, p) => p);
+  await call(app, 'set_notes', { channel: 'Hat', notes: pitch.map((p) => ({ pitch: p, start: p, length: 0.01 })) });
+  const [read] = (await call(app, 'get_pattern', { channel: 'Hat' })).channels;
+  assert.equal(read.notes[127].name, 'G10');
+  await call(app, 'set_notes', { channel: 'Hat', notes: read.notes });
+  const mute = await call(app, 'transform_notes', { channel: 'Hat', op: 'mute', filter: { pitchMin: 'C10' } });
+  assert.equal(mute.changed, 8);
+  assert.match(await callFails(app, 'transform_notes', { channel: 'Hat', op: 'transpose', semitones: 1 }), /127/);
+  assert.deepEqual((await call(app, 'get_pattern', { channel: 'Hat' })).channels[0].notes.map((n) => n.pitch), pitch);
+});

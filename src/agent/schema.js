@@ -19,7 +19,7 @@ export const maybe = (schema) => ({ ...schema, type: [].concat(schema.type, 'nul
 /** A channel, pattern, … referenced by numeric id or by (unique) name. */
 export const ref = (what) => ({ type: ['integer', 'string'], description: `${what} id, or its name` });
 export const COLOR = str('Colour as #rrggbb', { pattern: '^#[0-9a-fA-F]{6}$' });
-export const PITCH = { type: ['integer', 'string'], description: 'MIDI number (0-119) or note name such as "C5", "F#4", "Bb3" (MIDI 60 = C5)' };
+export const PITCH = { type: ['integer', 'string'], description: 'MIDI number (0-127) or note name such as "C5", "F#4", "Bb3" (MIDI 60 = C5)' };
 
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v);
 const matches = (type, v) => (type === 'number' ? typeof v === 'number' && Number.isFinite(v) : type === 'integer' ? Number.isSafeInteger(v) : typeOf(v) === type);

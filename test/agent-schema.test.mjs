@@ -28,7 +28,9 @@ test('pitches accept numbers and FL-style note names (MIDI 60 = C5)', () => {
   assert.equal(parsePitch('C0'), 0);
   assert.equal(parsePitch('B9'), 119);
   assert.throws(() => parsePitch('H3'), /not a pitch/);
-  assert.throws(() => parsePitch(120), /outside/);
+  assert.equal(parsePitch(120), 120);
+  assert.equal(parsePitch('G10'), 127);
+  assert.throws(() => parsePitch(128), /outside/);
   assert.throws(() => parsePitch(-1), /outside/);
 });
 

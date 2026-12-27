@@ -1,7 +1,7 @@
-import { noteName, COLORS } from '../util.js';
+import { noteName, COLORS, MAX_PITCH } from '../util.js';
 import { MIXER_TRACKS, PLAYLIST_TRACKS } from '../state.js';
 
-export const MAX_PITCH = 119; // B9, the top of the piano roll
+export { MAX_PITCH };
 
 /** An error the agent should see verbatim (bad reference, out-of-range value, …). */
 export class ToolError extends Error {}
@@ -21,7 +21,7 @@ export function parsePitch(v) {
     const acc = m[2] === '#' || m[2] === '♯' ? 1 : m[2] ? -1 : 0;
     p = Number(m[3]) * 12 + SEMITONE[m[1].toUpperCase()] + acc;
   }
-  if (!Number.isInteger(p) || p < 0 || p > MAX_PITCH) fail(`Pitch ${v} is outside the piano roll range (0-${MAX_PITCH}, C0-B9)`);
+  if (!Number.isInteger(p) || p < 0 || p > MAX_PITCH) fail(`Pitch ${v} is outside the piano roll range (0-${MAX_PITCH}, C0-G10)`);
   return p;
 }
 export { noteName };

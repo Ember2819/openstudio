@@ -114,3 +114,25 @@ test('glue preserves muted and slide notes and leaves unrelated precise timing i
   assert.ok(glued.some((note) => note.sl) && glued.some((note) => note.m));
   assert.equal(notes[0].l, 1);
 });
+
+test('scale snapping and octave extensions respect the limits of the MIDI keyboard', () => {
+  const snapped = snapToScale([n(0, 0, 1), n(127, 0, 1)], 0, [1, 8, 11]);
+  assert.deepEqual(snapped.map((x) => x.p), [1, 121]);
+  const tones = arpeggiate([n(116, 0, 4)], { octaves: 3 });
+  assert.ok(tones.every((x) => x.p === 116));
+});
+
+test('editing sub-step and dotted notes never creates a zero duration or overshoots a short note', () => {
+  const short = [n(60, 0, 0.01), n(65, 0, 0.02)];
+  for (const list of [arpeggiate(short), strum(short, { spread: 3 })]) {
+    assert.ok(list.length);
+    for (const note of list) assert.ok(note.l > 0 && note.s + note.l <= 0.020001);
+  }
+  const split = chop([n(62, 0, 1.00003)]);
+  assert.ok(split.every((x) => x.l > 0));
+  assert.ok(Math.abs(split.reduce((s, x) => s + x.l, 0) - 1.00003) < 1e-6);
+  const arp = arpeggiate([n(62, 0, 1.25)]);
+  assert.equal(arp.length, 2);
+  assert.equal(arp[1].l, 0.25);
+  assert.throws(() => flam(short, { offset: -0.1 }), /positive/);
+});

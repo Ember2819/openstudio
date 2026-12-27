@@ -2,8 +2,8 @@ import { COLOR, PITCH, arr, bool, choice, int, num, step, obj, ref, str } from '
 import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, round, MAX_PITCH } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
 import { patternInfo } from '../describe.js';
-import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
-import { SCALES } from '../music/theory.js';
+import { noteBounds, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
+import { rng, SCALES } from '../music/theory.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -58,13 +58,14 @@ function replaceOp(a, sel) {
   switch (a.op) {
     case 'glue': return glue(sel);
     case 'flip_vertical': return flipVertical(sel);
-    case 'arpeggiate': return arpeggiate(sel, { ...a.arp, seed: 1 });
+    case 'arpeggiate': return arpeggiate(sel, { ...a.arp, seed: a.seed ?? 1 });
     case 'strum': return strum(sel, a.strum ?? {});
     case 'chop': return chop(sel, a.grid ?? 1);
     case 'flam': return flam(sel, { offset: a.steps ?? 0.25 });
     case 'snap_to_scale': {
       if (!a.scale) fail('snap_to_scale needs scale { root, name }');
-      const intervals = SCALES[a.scale.name] ?? fail(`Unknown scale "${a.scale.name}" — one of ${Object.keys(SCALES).join(', ')}`);
+      if (!Object.hasOwn(SCALES, a.scale.name)) fail(`Unknown scale "${a.scale.name}" — one of ${Object.keys(SCALES).join(', ')}`);
+      const intervals = SCALES[a.scale.name];
       const root = typeof a.scale.root === 'string' && /^[A-Ga-g][#b♯♭]?$/.test(a.scale.root.trim()) ? `${a.scale.root.trim()}5` : a.scale.root;
       return snapToScale(sel, parsePitch(root) % 12, intervals);
     }
@@ -249,6 +250,7 @@ export const tools = [
       grid: step('quantize: grid size in steps (1 = 16th, 2 = 8th, 4 = quarter; default 1)', { minimum: 0.0625 }),
       startsOnly: bool('quantize: only move starts'),
       velocity: obj({ set: num('Set every velocity', { minimum: 0, maximum: 1 }), scale: num('Multiply velocities', { minimum: 0 }), add: num('Add to velocities', { minimum: -1, maximum: 1 }), from: num('velocity_ramp: first velocity', { minimum: 0, maximum: 1 }), to: num('velocity_ramp: last velocity', { minimum: 0, maximum: 1 }) }, [], 'velocity op: exactly one of set / scale / add; velocity_ramp: from / to'),
+      seed: int('Random seed for humanize and arpeggiate (default 1). Change it for another take.', { minimum: 1, maximum: 1000000 }),
       humanize: obj({ timing: step('Max start offset in steps (default 0.06)'), velocity: num('Max velocity change (default 0.1)', { minimum: 0, maximum: 1 }) }),
       arp: obj({
         rate: step('Steps between arp notes (1 = 16ths, 2 = 8ths, 4/3 = 8th triplets; default 1)', { minimum: 0.125 }),
@@ -270,23 +272,22 @@ export const tools = [
       const { store } = app;
       const pat = patternOf(store, a.pattern);
       const ch = channelOf(store, a.channel);
-      const list = pat.notes[ch.id] || [];
+      let list = pat.notes[ch.id] || [];
       const hit = matcher(a.filter);
-      const sel = list.filter(hit);
+      let sel = list.filter(hit);
       if (!sel.length) return { changed: 0, note: 'No notes matched' };
       edit(store, () => {
         switch (a.op) {
           case 'transpose': {
             if (a.semitones === undefined) fail('transpose needs semitones');
-            const lo = Math.min(...sel.map((n) => n.p)) + a.semitones;
-            const hi = Math.max(...sel.map((n) => n.p)) + a.semitones;
-            if (lo < 0 || hi > MAX_PITCH) fail(`Transposing by ${a.semitones} would leave the piano roll range (0-${MAX_PITCH})`);
+            const { low, high } = noteBounds(sel);
+            if (low + a.semitones < 0 || high + a.semitones > MAX_PITCH) fail(`Transposing by ${a.semitones} would leave the piano roll range (0-${MAX_PITCH})`);
             for (const n of sel) n.p += a.semitones;
             break;
           }
           case 'shift': {
             if (a.steps === undefined) fail('shift needs steps');
-            if (Math.min(...sel.map((n) => n.s)) + a.steps < 0) fail('Shifting that far would move notes before the start of the pattern');
+            if (noteBounds(sel).start + a.steps < 0) fail('Shifting that far would move notes before the start of the pattern');
             for (const n of sel) n.s += a.steps;
             break;
           }
@@ -303,30 +304,29 @@ export const tools = [
             break;
           case 'velocity': {
             const v = a.velocity ?? fail('velocity needs { set | scale | add }');
-            if (Object.keys(v).length !== 1) fail('velocity takes exactly one of set, scale, add');
+            if (Object.keys(v).length !== 1 || !['set', 'scale', 'add'].some((k) => v[k] !== undefined)) fail('velocity takes exactly one of set, scale, add');
             for (const n of sel) n.v = clamp01(v.set ?? (v.scale !== undefined ? n.v * v.scale : n.v + v.add));
             break;
           }
           case 'humanize': {
             const t = a.humanize?.timing ?? 0.06;
             const v = a.humanize?.velocity ?? 0.1;
+            const random = rng(a.seed ?? 1);
             for (const n of sel) {
-              n.s = Math.max(0, n.s + (Math.random() * 2 - 1) * t);
-              n.v = clamp01(n.v + (Math.random() * 2 - 1) * v);
+              n.s = Math.max(0, n.s + (random.next() * 2 - 1) * t);
+              n.v = clamp01(n.v + (random.next() * 2 - 1) * v);
             }
             break;
           }
           case 'duplicate': {
-            const min = Math.min(...sel.map((n) => n.s));
-            const max = Math.max(...sel.map((n) => n.s + n.l));
+            const { start: min, end: max } = noteBounds(sel);
             const offset = a.steps ?? Math.max(1, Math.ceil(max - min - 1e-6));
             for (const n of sel) list.push({ ...n, s: n.s + offset });
             break;
           }
           case 'reverse': {
-            const lo = Math.min(...sel.map((n) => n.s));
-            const hi = Math.max(...sel.map((n) => n.s + n.l));
-            for (const n of sel) n.s = lo + hi - (n.s + n.l);
+            const { start, end } = noteBounds(sel);
+            for (const n of sel) n.s = start + (end - (n.s + n.l));
             break;
           }
           case 'mute': case 'unmute':
@@ -336,10 +336,8 @@ export const tools = [
             const made = replaceOp(a, sel);
             const drop = new Set(sel);
             const kept = list.filter((n) => !drop.has(n));
-            list.length = 0;
-            list.push(...kept, ...made);
-            sel.length = 0;
-            sel.push(...made);
+            list = kept.concat(made);
+            sel = made;
             break;
           }
           default:

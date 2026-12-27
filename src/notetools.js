@@ -2,13 +2,30 @@
 // Each returns the notes that should replace the input (the caller swaps them in as one undo step), so they are easy
 // to test and to share between the piano roll and agent tools.
 
+import { MAX_PITCH } from './util.js';
+
 export const MAX_EDIT_NOTES = 1000000;
 const checkCount = (count) => {
   if (count > MAX_EDIT_NOTES) throw new RangeError('This edit would create over a million notes. Select a shorter range or use a larger grid.');
 };
 const EPS = 1e-6;
-const round = (x) => Math.round(x * 10000) / 10000;
+const round = (x) => Math.round(x * 1e6) / 1e6;
 const copy = (n, patch) => ({ ...n, ...patch });
+
+// Avoid argument-count limits in large MIDI imports and cache this once per drag.
+export function noteBounds(notes) {
+  let start = Infinity, end = -Infinity, last = -Infinity;
+  let low = Infinity, high = -Infinity, peak = 0;
+  for (const n of notes) {
+    start = Math.min(start, n.s);
+    end = Math.max(end, n.s + n.l);
+    last = Math.max(last, n.s);
+    low = Math.min(low, n.p);
+    high = Math.max(high, n.p);
+    peak = Math.max(peak, n.v);
+  }
+  return { start, end, last, low, high, peak };
+}
 
 /** Group notes that start together (within `tol` steps) into chords, in time order. */
 export function chords(list, tol = 0.05) {
@@ -36,19 +53,25 @@ export function arpeggiate(list, { rate = 1, pattern = 'up', gate = 0.9, octaves
   for (const c of chords(list)) {
     const base = [...c.notes].sort((a, b) => a.p - b.p);
     const tones = [];
-    for (let o = 0; o < Math.max(1, octaves); o++) for (const n of base) tones.push({ n, p: n.p + 12 * o });
+    for (let o = 0; o < Math.max(1, octaves) && 12 * o <= MAX_PITCH; o++) {
+      for (const n of base) {
+        const p = n.p + 12 * o;
+        if (p <= MAX_PITCH) tones.push({ n, p });
+      }
+    }
     let seq;
     if (pattern === 'down') seq = [...tones].reverse();
     else if (pattern === 'updown') seq = [...tones, ...tones.slice(1, -1).reverse()];
     else if (pattern === 'downup') seq = [...[...tones].reverse(), ...tones.slice(1, -1)];
     else seq = tones;
     if (!seq.length) continue;
-    const steps = Math.max(1, Math.round((c.end - c.s) / rate - EPS) || 1);
+    const steps = Math.max(1, Math.ceil((c.end - c.s - EPS) / rate));
     checkCount(out.length + steps);
     for (let i = 0; i < steps; i++) {
       const t = pattern === 'random' ? tones[Math.floor(rand() * tones.length)] : seq[i % seq.length];
       const s = c.s + i * rate;
-      out.push(copy(t.n, { p: Math.min(127, t.p), s: round(s), l: round(Math.max(0.0625, Math.min(rate * gate, c.end - s))) }));
+      const l = Math.min(c.end - s, Math.max(0.0625, rate * gate));
+      out.push(copy(t.n, { p: t.p, s: round(s), l: round(l) || l }));
     }
   }
   return out;
@@ -65,9 +88,10 @@ export function strum(list, { spread = 0.5, direction = 'up', taper = 0 } = {}) 
     const k = notes.length;
     notes.forEach((n, i) => {
       const off = k > 1 ? (spread * i) / (k - 1) : 0;
-      const end = n.s + n.l;
-      const s = n.s + off;
-      out.push(copy(n, { s: round(s), l: round(Math.max(0.0625, end - s)), v: Math.max(0.02, n.v * (1 - taper * (k > 1 ? i / (k - 1) : 0))) }));
+      const delay = Math.min(off, Math.max(0, n.l - 0.0625));
+      const s = round(n.s + delay);
+      const l = n.l - delay;
+      out.push(copy(n, { s, l: round(l) || l, v: Math.max(0.02, n.v * (1 - taper * (k > 1 ? i / (k - 1) : 0))) }));
     });
   }
   return out;
@@ -78,11 +102,16 @@ export function chop(list, size = 1) {
   if (!Number.isFinite(size) || size <= 0) throw new RangeError('Chop size must be positive');
   const out = [];
   for (const n of list) {
-    if (n.l <= size + EPS) { out.push(copy(n)); continue; }
+    if (n.l <= size + EPS) {
+      checkCount(out.length + 1);
+      out.push(copy(n));
+      continue;
+    }
     const count = Math.ceil((n.l - EPS) / size);
     checkCount(out.length + count);
     for (let i = 0; i < count; i++) {
-      out.push(copy(n, { s: round(n.s + i * size), l: round(Math.min(size, n.l - i * size)) }));
+      const l = i + 1 === count ? n.l - i * size : size;
+      out.push(copy(n, { s: round(n.s + i * size), l: round(l) || l }));
     }
   }
   return out;
@@ -90,10 +119,12 @@ export function chop(list, size = 1) {
 
 /** Add a quieter grace note `offset` steps before every note (a flam). */
 export function flam(list, { offset = 0.25, velocity = 0.6 } = {}) {
+  if (!Number.isFinite(offset) || offset <= 0) throw new RangeError('Flam offset must be positive');
   const out = [];
   for (const n of list) {
+    checkCount(out.length + (n.s - offset >= -EPS ? 2 : 1));
     out.push(copy(n));
-    if (n.s - offset >= -EPS) out.push(copy(n, { s: round(Math.max(0, n.s - offset)), l: round(Math.min(offset, n.l)), v: Math.max(0.02, n.v * velocity) }));
+    if (n.s - offset >= -EPS) out.push(copy(n, { s: round(Math.max(0, n.s - offset)), l: Math.min(offset, n.l), v: Math.max(0.02, n.v * velocity) }));
   }
   return out;
 }
@@ -104,8 +135,8 @@ export function snapToScale(list, root, intervals) {
   return list.map((n) => {
     if (inScale(n.p)) return copy(n);
     for (let d = 1; d < 12; d++) {
-      if (inScale(n.p - d)) return copy(n, { p: n.p - d });
-      if (inScale(n.p + d)) return copy(n, { p: n.p + d });
+      if (n.p >= d && inScale(n.p - d)) return copy(n, { p: n.p - d });
+      if (n.p + d <= MAX_PITCH && inScale(n.p + d)) return copy(n, { p: n.p + d });
     }
     return copy(n);
   });
@@ -114,16 +145,21 @@ export function snapToScale(list, root, intervals) {
 /** Velocity ramp from `from` to `to` (0..1) across the notes in time order (fade in / out). */
 export function velocityRamp(list, from, to) {
   if (!list.length) return [];
-  const lo = Math.min(...list.map((n) => n.s));
-  const hi = Math.max(...list.map((n) => n.s));
+  const { start: lo, last: hi } = noteBounds(list);
   return list.map((n) => copy(n, { v: Math.max(0.02, Math.min(1, from + (to - from) * (hi > lo ? (n.s - lo) / (hi - lo) : 1))) }));
 }
 
 /** Set each note's length to `ratio` of the distance to the next note start (staccato < 1, legato = 1). */
 export function articulate(list, ratio = 0.5) {
   const starts = [...new Set(list.map((n) => n.s))].sort((a, b) => a - b);
+  const after = new Map();
+  let j = 0;
+  for (const start of starts) {
+    while (j < starts.length && starts[j] <= start + EPS) j++;
+    after.set(start, starts[j]);
+  }
   return list.map((n) => {
-    const next = starts.find((s) => s > n.s + EPS);
+    const next = after.get(n.s);
     return next == null ? copy(n, { l: round(Math.max(0.0625, n.l * ratio)) }) : copy(n, { l: round(Math.max(0.0625, (next - n.s) * ratio)) });
   });
 }
@@ -168,16 +204,14 @@ export function quickLegato(list) {
 /** Mirror note starts horizontally around the span the notes cover, keeping their ends (FL's "Flip horizontally"). */
 export function flipHorizontal(list) {
   if (!list.length) return [];
-  const lo = Math.min(...list.map((n) => n.s));
-  const hi = Math.max(...list.map((n) => n.s + n.l));
+  const { start: lo, end: hi } = noteBounds(list);
   return list.map((n) => copy(n, { s: round(lo + hi - (n.s + n.l)) }));
 }
 
 /** Mirror pitches vertically around the middle of the pitch range the notes span (FL's "Flip vertically"). */
 export function flipVertical(list) {
   if (!list.length) return [];
-  const lo = Math.min(...list.map((n) => n.p));
-  const hi = Math.max(...list.map((n) => n.p));
+  const { low: lo, high: hi } = noteBounds(list);
   return list.map((n) => {
     const patch = { p: lo + hi - n.p };
     if (n.fine) patch.fine = -n.fine; // fine pitch is vertical too, so it mirrors with the note
