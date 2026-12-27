@@ -81,9 +81,38 @@ export function createPianoRoll(app) {
 
   const chanLabel = h('span', { class: 'pr-chan-name' }, '');
   const chanSwatch = h('span', { class: 'pat-swatch' });
-  const chanBtn = h('button', { class: 'dd pr-chan', 'data-hint': 'Channel being edited — click to switch' }, chanSwatch, chanLabel, h('span', { class: 'caret' }, '▼'));
+  const chanBtn = h('button', {
+    class: 'dd pr-chan', 'aria-haspopup': 'menu',
+    'data-hint': 'Switch channel · Wheel or arrows for parts with notes · Hold Ctrl to include empty parts · Right-click for settings',
+  }, chanSwatch, chanLabel, h('span', { class: 'caret' }, '▼'));
+  const partSize = (ch) => pat().notes[ch.id]?.length ?? 0;
   chanBtn.addEventListener('click', () => {
-    showMenuBelow(chanBtn, store.project.channels.map((c) => ({ label: c.name, swatch: c.color, checked: c.id === store.project.selected.channel, action: () => store.selectChannel(c.id) })));
+    showMenuBelow(chanBtn, store.project.channels.map((c) => {
+      const count = partSize(c);
+      return {
+        label: c.name, swatch: c.color, checked: c === chan(), shortcut: count ? `${count} note${count === 1 ? '' : 's'}` : 'Empty',
+        action: () => { if (store.channel(c.id) === c) store.selectChannel(c.id); },
+      };
+    }));
+  });
+  chanBtn.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (chan()) app.actions.openChannelSettings(chan().id);
+  });
+  function stepChannel(e, dir) {
+    if (!dir || !chan()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const list = store.project.channels;
+    const i = list.indexOf(chan());
+    for (let j = 1; j < list.length; j++) {
+      const c = list[(i + j * dir + list.length) % list.length];
+      if (e.ctrlKey || e.metaKey || partSize(c)) { store.selectChannel(c.id); return; }
+    }
+  }
+  chanBtn.addEventListener('wheel', (e) => stepChannel(e, Math.sign(e.deltaY)), { passive: false });
+  chanBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') stepChannel(e, e.key === 'ArrowUp' ? -1 : 1);
   });
   const scaleLabel = h('span', {}, 'Scale: off');
   const scaleBtn = h('button', { class: 'dd', 'data-hint': 'Highlight the notes of a scale' }, scaleLabel, h('span', { class: 'caret' }, '▼'));
@@ -889,6 +918,7 @@ export function createPianoRoll(app) {
   // ---------------------------------------------------------------- wiring
   function refreshTitle() {
     const ch = chan();
+    chanBtn.disabled = !ch;
     chanBtn.setAttribute('aria-label', `Piano roll channel, ${ch?.name || 'none'}`);
     chanLabel.textContent = ch ? ch.name : '(no channel)';
     chanSwatch.style.background = ch ? ch.color : 'transparent';

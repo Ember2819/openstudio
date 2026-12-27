@@ -218,7 +218,20 @@
   await settle();
   ok('a MIDI drop refuses to follow a channel change during file reading', !notes().length &&
     store.currentPattern.notes[destination].length === 3 && store.undoStack.length === beforeDrop);
-  store.selectChannel(destination);
+  const target = q('.pr-chan');
+  target.click();
+  const sizes = [...document.querySelectorAll('.menu .m-short')].map((el) => el.textContent);
+  ok('the channel picker shows note counts and marks empty parts', sizes[0] === '3 notes' && sizes[1] === 'Empty');
+  laneKey(document.activeElement, 'Escape');
+  target.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true, bubbles: true }));
+  ok('the channel wheel wraps to the next part with notes from an empty part', store.selectedChannel.id === destination);
+  target.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, ctrlKey: true, cancelable: true, bubbles: true }));
+  ok('Ctrl-wheel also reaches empty channels', store.selectedChannel === store.project.channels[1]);
+  laneKey(target, 'ArrowUp');
+  ok('keyboard navigation uses the same channel filter', store.selectedChannel.id === destination);
+  target.dispatchEvent(new MouseEvent('contextmenu', { button: 2, cancelable: true, bubbles: true }));
+  ok('a right-click opens the current instrument settings', a.wm.get('settings').visible && store.selectedChannel.id === destination);
+  a.wm.get('settings').hide();
   q('.pr-fit').click();
   await settle();
 
