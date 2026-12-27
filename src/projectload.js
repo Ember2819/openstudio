@@ -69,6 +69,8 @@ function normalizeMixer(store, defaults, saved, oldEq) {
       const fx = m.fx?.[k];
       if (fx == null) return null;
       if (!record(fx) || typeof fx.type !== 'string' || !Object.hasOwn(EFFECT_DEFS, fx.type)) throw new Error('Unknown effect on ' + out.name + ', slot ' + (k + 1));
+      // The old delay called its stereo-preserving path "mono".
+      if (fx.type === 'delay' && fx.params?.sync == null && fx.params?.mode === 'mono') fx.params.mode = 'stereo';
       if (fx.type === 'peq') {
         if (!record(fx.params)) fx.params = {};
         if (upgradeEq(fx.params)) oldEq.add(fx);

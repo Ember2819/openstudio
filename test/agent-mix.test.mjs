@@ -223,6 +223,7 @@ test('changes to untouched plan settings remain possible, with inputs first and 
   await call(app, 'auto_mix', { style: 'ambient', calibrate: false });
   assert.ok(p.mixer[2].sends[buses.reverb] > amount);
   assert.equal(p.mixer[buses.delay].fx[0].params.time, 1125);
+  assert.equal(p.mixer[buses.delay].fx[0].params.sync, '1/32 dotted');
   assert.equal(p.mixer[buses.reverb].fx[0].params.size, 5.5);
   assert.equal(p.mixer[3].sends[buses.reverb], undefined);
   assert.deepEqual(p.mixer[3].fx.filter(Boolean).map((f) => f.type), ['compressor']);

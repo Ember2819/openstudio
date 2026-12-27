@@ -128,7 +128,7 @@ export class Engine {
     this.sendNodes = new Map(); // `${from}:${to}` -> GainNode
     this.mono = new MonoQueue();
     this.lastNote = new Map(); // separate glide histories for playback, held keys and auditions
-    this.stepped = new Map(); // effects that follow the song step by step (volume shaper): slot key -> instance
+    this.stepped = new Map(); // effects that follow the song step by step (volume shaper, delay): slot key -> instance
     this.meterBuf = new Float32Array(512);
     this.clicks = new Set();
 
@@ -328,8 +328,12 @@ export class Engine {
           if (inst.applied[name] !== value) { inst.fx.set(name, value); inst.applied[name] = value; }
         }
       }
-      if (inst.fx.onStep) this.stepped.set(key, inst); else this.stepped.delete(key);
-      if (!slot.on || t.bypass) { this.stepped.delete(key); return; }
+      inst.fx.calibrate?.(this.profile.feedback, this.store.project.bpm);
+      if (!slot.on || t.bypass) {
+        if (this.stepped.delete(key)) inst.fx.reset?.();
+        return;
+      }
+      if (inst.fx.onStep) this.stepped.set(key, inst);
       tail.connect(inst.blend.input);
       tail = inst.blend.output;
       t.fxNodes.push(inst.blend);
@@ -412,6 +416,10 @@ export class Engine {
     if (slot == null) return timing.end / this.ctx.sampleRate;
     const at = timing.slots[slot];
     return (timing.start + (at?.offset ?? 0) + (output ? at?.frames ?? 0 : 0)) / this.ctx.sampleRate;
+  }
+
+  syncTempo() {
+    for (const { fx } of this.stepped.values()) fx.calibrate?.(this.profile.feedback, this.store.project.bpm);
   }
 
   /** Called by the scheduler for every step: tempo-synced effects schedule their envelopes. */

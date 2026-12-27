@@ -79,7 +79,7 @@
     const l2 = pp.rms(0, at(0.6), at(0.7)), r2 = pp.rms(1, at(0.6), at(0.7));
     ok('ping-pong delay: the first echo is on the left, the second on the right', l1 > r1 * 4 && r2 > l2 * 4);
     const st = await run('delay', { time: 300, feedback: 0.4, mix: 1 }, 0.5, 1.2, true);
-    ok('mono-mode delay keeps echoes on both sides', Math.abs(st.rms(0, at(0.3), at(0.4)) - st.rms(1, at(0.3), at(0.4))) < 0.01);
+    ok('stereo delay keeps a centred input on both sides', Math.abs(st.rms(0, at(0.3), at(0.4)) - st.rms(1, at(0.3), at(0.4))) < 0.01);
     const mb = await run('multiband', {}, 0.1);
     ok(`multiband passes a quiet signal near unity (${(mb.rms(0, 22050) / (0.1 * 0.707)).toFixed(2)})`, Math.abs(mb.rms(0, 22050) / (0.1 * 0.707) - 1) < 0.2);
     const mbLoud = await run('multiband', { threshold: -30, ratio: 8 }, 0.8);

@@ -1,4 +1,5 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { createDelay, ECHO_STEPS } from './delay.js';
 import { EQ_TYPES, PEQ_BANDS, EQ_SLOPES, createPeq } from './equalizer.js';
 import { MIXER_TRACKS } from '../limits.js';
 import { alignLink } from './latency.js';
@@ -20,13 +21,14 @@ export const EFFECT_DEFS = {
   delay: {
     name: 'Delay',
     params: [
+      { key: 'sync', label: 'Timing', type: 'select', options: ['free', ...Object.keys(ECHO_STEPS)], def: 'free' },
       { key: 'time', label: 'Time', min: 20, max: 1200, def: 340, log: true, fmt: (v) => `${Math.round(v)} ms` },
       { key: 'feedback', label: 'Feedback', min: 0, max: 0.95, def: 0.4, fmt: pct },
       { key: 'tone', label: 'Tone', min: 400, max: 14000, def: 5000, log: true, fmt: (v) => `${Math.round(v)} Hz` },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3, fmt: pct },
-      { key: 'mode', label: 'Mode', type: 'select', options: ['mono', 'ping-pong'], def: 'mono' },
+      { key: 'mode', label: 'Mode', type: 'select', options: ['stereo', 'mono', 'ping-pong'], def: 'stereo' },
     ],
-    create: (ctx, p) => createDelay(ctx, p),
+    create: (ctx, p) => createDelay(ctx, p, mixer(ctx)),
   },
   distortion: {
     name: 'Distortion',
@@ -384,48 +386,6 @@ function createReverb(ctx, p, instance) {
     },
     dispose() { clearTimeout(rebuildTimer); },
   };
-}
-
-function createDelay(ctx, p) {
-  const m = mixer(ctx);
-  // stereo echo: delay → tone → wet, with the toned echo fed back
-  const toStereo = ctx.createGain();
-  const delay = ctx.createDelay(2);
-  const fb = ctx.createGain();
-  const tone = ctx.createBiquadFilter();
-  tone.type = 'lowpass';
-  m.input.connect(toStereo).connect(delay);
-  delay.connect(tone).connect(m.wet);
-  tone.connect(fb).connect(delay);
-  // ping-pong: the (mono) input echoes on the left, then the right, then the left …
-  const toPing = ctx.createGain();
-  toPing.channelCount = 1;
-  toPing.channelCountMode = 'explicit';
-  const dl = ctx.createDelay(2);
-  const dr = ctx.createDelay(2);
-  const toneP = ctx.createBiquadFilter();
-  toneP.type = 'lowpass';
-  const fbP = ctx.createGain();
-  const merge = ctx.createChannelMerger(2);
-  m.input.connect(toPing).connect(dl);
-  dl.connect(dr);
-  dr.connect(toneP).connect(fbP).connect(dl);
-  dl.connect(merge, 0, 0);
-  dr.connect(merge, 0, 1);
-  merge.connect(m.wet);
-  m.wet.connect(m.output);
-  const apply = () => {
-    const t = p.time / 1000;
-    const ping = p.mode === 'ping-pong';
-    delay.delayTime.value = dl.delayTime.value = dr.delayTime.value = t;
-    fb.gain.value = fbP.gain.value = p.feedback;
-    tone.frequency.value = toneP.frequency.value = p.tone;
-    toStereo.gain.value = ping ? 0 : 1;
-    toPing.gain.value = ping ? 1 : 0;
-    m.setMix(p.mix);
-  };
-  apply();
-  return { input: m.input, output: m.output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createDistortion(ctx, p, delay) {

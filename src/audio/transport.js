@@ -312,6 +312,7 @@ export class Transport extends Emitter {
     if (!Number.isFinite(bpm)) throw new RangeError('Tempo must be a finite number');
     this.store.project.bpm = Math.min(522, Math.max(10, Math.round(bpm * 1000) / 1000));
     this.store.dirty = true;
+    this.engine.syncTempo?.();
     refreshPlaylist(this);
     this.emit('bpm');
   }

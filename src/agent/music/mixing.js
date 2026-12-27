@@ -125,8 +125,9 @@ export function applyMixPlan(app, { style, bpm }) {
   const inputs = mixerSources(proj);
   const rev = ensureBus(store, inputs, 'reverb', 'Reverb', { size: space.size, pre: 0.02, damp: 0.5, mix: 1 });
   let time = 45000 / Math.max(10, bpm);
-  while (time > 1200) time /= 2; // retain a tempo division at very low BPM
-  const del = ensureBus(store, inputs, 'delay', 'Delay', { time: Math.round(time), feedback: 0.38, tone: 3800, mix: 1 });
+  const sync = time > 2400 ? '1/32 dotted' : time > 1200 ? '1/16 dotted' : '1/8 dotted';
+  while (time > 1200) time /= 2;
+  const del = ensureBus(store, inputs, 'delay', 'Delay', { sync, time: Math.round(time), feedback: 0.38, tone: 3800, mix: 1 });
   if (rev) touched.add(rev);
   if (del) touched.add(del);
 

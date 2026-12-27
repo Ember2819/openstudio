@@ -121,7 +121,7 @@ export const tools = [
   {
     name: 'set_effect',
     title: 'Set effect',
-    description: 'Add, change or remove a mixer effect. Each track has 10 slots processed in order. With `type` the slot gets that effect (a new one starts from defaults; omit slot to use the first free one); with only `params` / `on` the effect already in the slot is adjusted (on: false bypasses it); type null removes it. Removing or changing the effect type also removes its automation and MIDI links. Effects: see list_catalog kind "effects".',
+    description: 'Add, change or remove a mixer effect. Each track has 10 slots processed in order. With `type` the slot gets that effect (a new one starts from defaults; omit slot to use the first free one); with only `params` / `on` the effect already in the slot is adjusted (on: false bypasses it); type null removes it. Removing or changing the effect type also removes its automation and MIDI links. For delay set sync to a note division or "free" to use time in ms. See list_catalog kind "effects".',
     inputSchema: obj({
       track: TRACK,
       slot: int('Effect slot 0-9', { minimum: 0, maximum: SLOTS - 1 }),
