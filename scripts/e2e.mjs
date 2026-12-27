@@ -66,6 +66,7 @@ function launch(name, source, work) {
     console.log(line);
     if (line.startsWith('FAIL')) failures.push(line);
   }
+  if (lines.some((l) => /\\n(?:ok |FAIL)/.test(l))) failures.push('Assertions must be separated with line breaks');
   if (!lines.some((l) => l.startsWith('ok ') || l.startsWith('FAIL'))) failures.push('The script did not report any assertions');
   return failures;
 }

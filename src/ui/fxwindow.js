@@ -4,6 +4,7 @@ import { stripId, stripIndex } from '../mixerorder.js';
 import { h, clamp } from '../util.js';
 import { effectPrograms } from './effectpresets.js';
 import { effectControl } from './effectcontrols.js';
+import { dynamicsEditor } from './dynamics.js';
 import { delayEditor } from './delay.js';
 import { multibandEditor } from './multiband.js';
 import { equalizerEditor } from './equalizer.js';
@@ -108,6 +109,8 @@ export function createEffectWindow(app) {
     if (def.view === 'eq' || def.view === 'multiband') {
       const editor = def.view === 'eq' ? equalizerEditor : multibandEditor;
       view = editor(app, root, slot, live, knobFor, setParam, () => !!store.project.mixer[cur.track]?.bypass, band);
+    } else if (def.view === 'dynamics') {
+      view = dynamicsEditor(app, root, slot, live, knobFor, setParam, () => !!store.project.mixer[cur.track]?.bypass);
     } else if (def.view === 'delay') {
       view = delayEditor(app, root, slot, live, knobFor, setParam);
     } else {
@@ -128,7 +131,7 @@ export function createEffectWindow(app) {
     const units = def.params.reduce((n, p) => n + (p.type ? 2 : 1), 0);
     const large = def.view === 'eq' || def.view === 'multiband';
     const w = large ? 730 : def.view ? 660 : clamp(units * 98 + 22, 410, 710);
-    const h = large ? 480 : def.view ? 385 : units <= 7 ? 220 : 307;
+    const h = large ? 480 : def.view === 'dynamics' ? 450 : def.view ? 385 : units <= 7 ? 220 : 307;
     win.setRect(Math.round((wm.desktop.clientWidth - w) / 2), Math.round((wm.desktop.clientHeight - h) / 2), w, h);
     win.clampToDesktop();
   }

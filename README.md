@@ -52,6 +52,14 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Delay** follows the song tempo in Sync mode, including changes from automation. Choose a straight,
   dotted or triplet division, or switch to Free and tap the time in milliseconds. Drag the repeat graph
   horizontally for time or vertically for feedback. The two rows show the left and right repeats before filtering.
+- **Compressor and limiter**. History shows six seconds of input, output and gain reduction. Click a
+  reading to hide its trace, or freeze the display and point to a transient. Switch to Curve to see
+  how a steady input maps to the output. Drag the graph to set the threshold or ceiling. The final
+  master limiter caps sample peaks at −2 dB before encoding. It does not measure intersample peaks.
+- **Multiband compressor**. Drag a divider to set a crossover. Select Low, Mid or High to adjust
+  that band’s gain, bypass it or mute it. Hold **Listen** to isolate it. The three compressors share
+  settings initially. Click **Linked controls** to give the selected band its own threshold, ratio,
+  knee, attack and release, starting from the current settings. Its meter shows the gain reduction.
 
 **Workflow**
 - **Open FL Studio projects** with File → Open or drop an `.flp` or zipped project onto the workspace.

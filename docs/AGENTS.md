@@ -162,6 +162,21 @@ playback and rendering. The saved `time` in milliseconds takes effect with `sync
 The slot's `wet` value blends the whole effect with its input. On a dedicated send use `params.mix` of 1
 to omit the effect's internal dry path.
 
+To reduce peaks above 5 kHz independently, use `set_effect` with the following arguments.
+
+```json
+{"track":2,"slot":2,"type":"multiband","params":{"highX":5000,"ratio":1,"highLinked":false,"highThreshold":-28,"highRatio":4,"highAttack":0.002,"highRelease":0.09}}
+```
+
+The shared `threshold`, `ratio`, `knee`, `attack` and `release` apply to all linked bands. Detaching a
+band copies those settings and applies your overrides in the same edit. Use `lowMode`, `midMode` or
+`highMode` to choose `compress`, `mute` or `bypass`. Bypass skips both compression and the band gain.
+The gains `low`, `mid` and `high` use dB. The crossovers `lowX` and `highX` use Hz. Times are seconds.
+
+On a `limiter` insert, `gain` adjusts the input in dB and `ceiling` caps the processed sample peaks.
+`softness` sets how far below the ceiling the soft clip begins, as a fraction of linear amplitude.
+A value of 0 uses a hard cutoff. A partially dry slot still passes some of the original signal.
+
 ### Instruments
 
 Call `list_catalog` with `{"kind":"synth_presets"}` to find patches for a built-in generator.
@@ -650,8 +665,9 @@ files before writing to a folder you use for other work.
 - Choose 16 or 24 bits for WAV or FLAC, or 32 for floating-point WAV. `dither` is optional
   for integer output. For MP3 choose `bitrate` in kbps. Use WAV or FLAC for sample-aligned loops.
 - `insertEffects`, `masterEffects` and the final `limiter` can be disabled independently without
-  changing the live mix. The master accounts for the final limiter's look-ahead. Wrapped peaks
-  above full scale are reduced together on both sides when that limiter is enabled.
+  changing the live mix. The master accounts for the final limiter's look-ahead. Its −2 dB ceiling
+  applies to sample peaks before encoding, including wrapped tails. A wrap that exceeds the ceiling
+  reduces both channels by the same amount. This is not a true-peak measurement.
 
 ### Safety rails
 

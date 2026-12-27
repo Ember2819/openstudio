@@ -27,12 +27,10 @@ export function separateBand(p, band) {
   return Object.fromEntries(controls.map(({ key }) => [bandKey(band, key), p[key]]));
 }
 
-/**
- * The makeup gain (dB) that a Web Audio DynamicsCompressorNode adds on its own: the spec makes up 0.6 × the gain it
- * takes off a full-scale signal. Effects divide it back out so their own "makeup" / "ceiling" mean what they say.
- * Mirrors the spec's static curve, including the soft-knee solve.
- */
-export function compressorMakeupDb(threshold, knee, ratio) {
+// Web Audio's static characteristic. Solve the knee once for the meter
+// overlay and use the same curve when cancelling automatic makeup.
+export function compressorCurve(threshold, knee, ratio) {
+  if (!knee) return (db) => db < threshold ? db : threshold + (db - threshold) / ratio;
   const lin = (d) => Math.pow(10, d / 20);
   const db = (x) => 20 * Math.log10(Math.max(1e-9, x));
   const thr = lin(threshold);
@@ -51,8 +49,32 @@ export function compressorMakeupDb(threshold, knee, ratio) {
     if (slopeAt(kneeThr, k) < slope) maxK = k; else minK = k;
     k = Math.sqrt(minK * maxK);
   }
-  const full = 1 >= kneeThr ? db(kneeCurve(kneeThr, k)) + slope * (0 - (threshold + knee)) : db(kneeCurve(1, k));
-  return -0.6 * full;
+  const kneeDb = db(kneeCurve(kneeThr, k));
+  return (input) => input < threshold ? input : input >= threshold + knee
+    ? kneeDb + slope * (input - threshold - knee)
+    : db(kneeCurve(lin(input), k));
+}
+
+// The node makes up 60% of what the curve takes off a full-scale input.
+export function compressorMakeupDb(threshold, knee, ratio) {
+  return -0.6 * compressorCurve(threshold, knee, ratio)(0);
+}
+
+// The shaper's amplitude taps run from 0 to 1, with a final clamp past 1.
+export function softLimit(amplitude, peak, softness) {
+  const knee = peak * (1 - softness);
+  if (amplitude <= knee) return amplitude;
+  if (!softness) return peak;
+  return knee + (peak - knee) * Math.tanh((Math.min(1, amplitude) - knee) / (peak - knee));
+}
+
+export function transferCurve(type, p) {
+  if (type === 'limiter') {
+    const curve = compressorCurve(p.ceiling, 0, 20), peak = 10 ** (p.ceiling / 20);
+    return (input) => 20 * Math.log10(softLimit(10 ** (curve(input + p.gain) / 20), peak, p.softness));
+  }
+  const curve = compressorCurve(p.threshold, p.knee, p.ratio);
+  return (input) => curve(input) + p.gain;
 }
 
 // Split by subtraction: L + (H − L) + (delayed input − H). Uncompressed

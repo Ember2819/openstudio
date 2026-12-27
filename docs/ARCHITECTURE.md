@@ -73,6 +73,14 @@ handles by rebuilding.
   Offline dynamics receive a silent lead-in to avoid attenuating the opening attack. Each stem and the
   master lose their individual processing delay before encoding. The timing of echoes, pitch effects and
   reverb reflections is intentional and stays in the audio.
+- `crossover.js` builds two linear-phase filters with the same delay of `ceil(sampleRate / 120)` frames.
+  The mid band subtracts the lower low-pass from the upper. The high band subtracts the upper filter
+  from the delayed input. The three unprocessed outputs reconstruct the input. The mixer compensates
+  both that delay and the compressor look-ahead, including the dry paths inside the effect.
+- `compression.js` shares a static knee model between the transfer graph and the gain calculation.
+  The History view taps both channels while the editor is open and aligns input and output using the
+  processor delay. A final sample clamp catches overshoots after the insert limiter’s oversampling
+  filters and after the separate master compressor. Bypassed renders skip the master clamp.
 - `transport.js` — a look-ahead scheduler (25 ms timer, 120 ms horizon). `scheduleStep()` fires everything that
   starts on a step and is shared with offline export, so exported audio matches playback. UI positions are
   derived from the audio clock, not from timers.

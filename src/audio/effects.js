@@ -1,5 +1,5 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
-import { compressorMakeupDb, kneeControl, multibandParams, createMultiband } from './compression.js';
+import { compressorMakeupDb, softLimit, kneeControl, multibandParams, createMultiband } from './compression.js';
 export { compressorMakeupDb } from './compression.js';
 import { createDelay, ECHO_STEPS } from './delay.js';
 import { EQ_TYPES, PEQ_BANDS, EQ_SLOPES, createPeq } from './equalizer.js';
@@ -96,10 +96,13 @@ export const EFFECT_DEFS = {
   },
   limiter: {
     name: 'Limiter',
+    view: 'dynamics',
     params: [
-      { key: 'ceiling', label: 'Ceiling', min: -12, max: 0, def: -0.5, fmt: (v) => `${v.toFixed(1)} dB` },
-      { key: 'release', label: 'Release', min: 0.01, max: 1, def: 0.1, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
       { key: 'gain', label: 'Input gain', min: 0, max: 18, def: 0, fmt: (v) => `+${v.toFixed(1)} dB` },
+      { key: 'ceiling', label: 'Ceiling', min: -12, max: 0, def: -0.5, fmt: (v) => `${v.toFixed(1)} dB` },
+      { key: 'softness', label: 'Soft clip', min: 0, max: 0.8, def: 0.1, fmt: pct },
+      { key: 'attack', label: 'Attack', min: 0.0001, max: 0.1, def: 0.002, log: true, fmt: (v) => `${(v * 1000).toFixed(1)} ms` },
+      { key: 'release', label: 'Release', min: 0.01, max: 1, def: 0.1, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
     ],
     create: (ctx, p) => createLimiter(ctx, p),
   },
@@ -124,6 +127,7 @@ export const EFFECT_DEFS = {
   },
   compressor: {
     name: 'Compressor',
+    view: 'dynamics',
     params: [
       { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -20, fmt: (v) => `${v.toFixed(0)} dB` },
       { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: (v) => `${v.toFixed(1)}:1` },
@@ -600,41 +604,40 @@ export function sampleCeiling(ctx, db, trim = 1) {
 }
 
 function createLimiter(ctx, p) {
+  const input = ctx.createGain();
   const pre = ctx.createGain();
   const c = ctx.createDynamicsCompressor();
   c.knee.value = 0;
   c.ratio.value = 20;
-  c.attack.value = 0.002;
   const post = ctx.createGain();
   // a ratio-20 compressor still lets 1/20 of the overshoot through: a soft clip at the ceiling catches the rest
   const clip = ctx.createWaveShaper();
   clip.oversample = '4x';
   const guard = sampleCeiling(ctx, p.ceiling);
-  pre.connect(c).connect(post).connect(clip).connect(guard.input);
-  let curveFor = null;
+  input.connect(pre).connect(c).connect(post).connect(clip).connect(guard.input);
+  let curveFor = p.ceiling, softness;
   const apply = () => {
     pre.gain.value = Math.pow(10, p.gain / 20);
     c.threshold.value = p.ceiling;
+    c.attack.value = p.attack;
     c.release.value = p.release;
     post.gain.value = Math.pow(10, -compressorMakeupDb(p.ceiling, 0, 20) / 20);
-    if (curveFor !== p.ceiling) {
-      if (curveFor != null) guard.set(p.ceiling);
+    if (curveFor !== p.ceiling || softness !== p.softness) {
+      if (curveFor !== p.ceiling) guard.set(p.ceiling);
+      softness = p.softness;
       curveFor = p.ceiling;
       const ceil = Math.pow(10, p.ceiling / 20);
-      const knee = ceil * 0.9;
       const N = 4096;
       const curve = new Float32Array(N);
       for (let i = 0; i < N; i++) {
         const x = (i / (N - 1)) * 2 - 1;
-        const a = Math.abs(x);
-        const y = a <= knee ? a : knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee));
-        curve[i] = Math.sign(x) * y;
+        curve[i] = Math.sign(x) * softLimit(Math.abs(x), ceil, softness);
       }
       clip.curve = curve;
     }
   };
   apply();
-  return { input: pre, output: guard.output, params: p, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input, output: guard.output, params: p, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createAnalyzer(ctx, p) {

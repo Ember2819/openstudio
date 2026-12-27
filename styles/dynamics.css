@@ -58,3 +58,44 @@
   .mb-panel { grid-template-columns: minmax(0, 1fr) 54px; }
   .mb-mode-block .btn { padding-inline: 7px; }
 }
+
+/* Single-band dynamics */
+.dyn-levels {
+  flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center;
+  margin: 8px 10px 0; border: 1px solid var(--line); border-radius: 3px; background: var(--inset);
+}
+.dyn-level {
+  display: flex; min-width: 0; align-items: center; justify-content: center; gap: 12px; height: 30px;
+  color: var(--text); border: 0; background: transparent; font-size: 11.5px;
+}
+.dyn-level + .dyn-level { border-left: 1px solid var(--line); }
+.dyn-level:hover:enabled { background: var(--surface-3); }
+.dyn-level:disabled { opacity: 1; cursor: default; }
+.dyn-label { display: inline-flex; align-items: center; gap: 7px; }
+.dyn-label::before { content: ""; width: 12px; height: 3px; background: var(--text-dim); }
+.dyn-output .dyn-label::before { background: var(--green); }
+.dyn-reduction .dyn-label::before { background: var(--red); }
+.dyn-level[aria-pressed=false] .dyn-label::before { background: var(--line-soft); }
+.dyn-value { font: 11.5px/15px var(--font-mono); min-width: 60px; text-align: right; }
+.dyn-screen { margin-top: 5px; }
+.dyn-views { display: flex; }
+.dyn-views .btn:first-child { border-radius: 3px 0 0 3px; }
+.dyn-views .btn:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
+.dyn-tools .spec-readout { text-align: center; }
+.dyn-knobs {
+  display: grid; flex: none; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); padding: 9px;
+  margin: 0 10px 10px; background: var(--surface-2); border-radius: 3px;
+}
+@container effect (width < 535px) {
+  .dyn-level { flex-direction: column; gap: 0; height: 39px; }
+  .dyn-value { text-align: center; }
+  .dyn-knobs { padding: 8px 3px; }
+  .dyn-tools .spec-readout { font-size: 10.5px; }
+  .dyn-screen { min-height: 140px; }
+}
+@container effect (width < 465px) {
+  .dyn-knobs { display: flex; justify-content: space-evenly; }
+  .dyn-knobs .mx-fx-param > span { font-size: 10.5px; }
+  .dyn-knobs .fxw-value { font-size: 10.5px; padding: 0; }
+  .dyn-tools .btn { padding-inline: 5px; }
+}
