@@ -1,4 +1,5 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64, base64ToArrayBuffer } from './util.js';
+import { pruneGroups } from './playlistops.js';
 import { validZones } from './audio/zones.js';
 import { defaultParams } from './audio/instruments.js';
 
@@ -356,6 +357,7 @@ export class Store extends Emitter {
     if (i < 0) return;
     this.checkpoint();
     this.project.channels.splice(i, 1);
+    this.removeBindings((t) => (t.kind === 'channel' || t.kind === 'chparam') && t.id === id);
     for (const p of this.project.patterns) delete p.notes[id];
     if (this.project.selected.channel === id) this.project.selected.channel = this.project.channels[Math.max(0, i - 1)]?.id ?? null;
     this.emit('channels');
@@ -392,14 +394,28 @@ export class Store extends Emitter {
     return true;
   }
 
-  /** Lowest-numbered insert track that no channel or playlist track is routed to (null when all are used). */
-  freeMixerTrack() {
-    const used = new Set(this.project.channels.map((c) => c.mixer));
-    for (const t of this.project.playlist.tracks) used.add(t.mixer);
-    for (let i = 1; i < MIXER_TRACKS; i++) {
-      const m = this.project.mixer[i];
-      if (!used.has(i) && !m.fx.some(Boolean) && !Object.keys(m.sends).length) return i;
+  /** Include reserved inserts and routing destinations even if they have no channel of their own. */
+  usedMixerTracks() {
+    const p = this.project;
+    const used = new Set([0]);
+    for (const ch of p.channels) used.add(ch.mixer);
+    for (const t of p.playlist.tracks) used.add(t.mixer);
+    for (const { target } of [...p.automations, ...p.controllerLinks]) {
+      if (target.kind === 'mixer' || target.kind === 'fx') used.add(target.track);
     }
+    p.mixer.forEach((m, i) => {
+      const sends = Object.keys(m.sends);
+      if (m.name !== `Insert ${i}` || m.vol !== 0.8 || m.pan !== 0 || m.mute || m.solo || m.color ||
+          m.master === false || m.group || m.bus || m.fx.some(Boolean) || sends.length) used.add(i);
+      for (const to of sends) used.add(Number(to));
+      for (const fx of m.fx) if (fx?.params?.source != null) used.add(fx.params.source);
+    });
+    return used;
+  }
+
+  freeMixerTrack() {
+    const used = this.usedMixerTracks();
+    for (let i = 1; i < MIXER_TRACKS; i++) if (!used.has(i)) return i;
     return null;
   }
 
@@ -448,6 +464,7 @@ export class Store extends Emitter {
     this.checkpoint();
     this.project.patterns.splice(i, 1);
     this.project.playlist.clips = this.project.playlist.clips.filter((c) => c.type !== 'pattern' || c.pat !== id);
+    pruneGroups(this);
     if (this.project.selected.pattern === id) this.project.selected.pattern = this.project.patterns[Math.max(0, i - 1)].id;
     this.emit('patterns');
     this.emit('playlist');
@@ -515,6 +532,31 @@ export class Store extends Emitter {
     const c = { type: 'pattern', offset: 0, mute: false, ...clip, id: this.uid() };
     this.project.playlist.clips.push(c);
     return c;
+  }
+
+  /** Remove controls with their target so a replacement cannot inherit unrelated automation. */
+  removeBindings(matches) {
+    const p = this.project;
+    const removed = new Set(p.automations.filter((a) => matches(a.target)).map((a) => a.id));
+    if (removed.size) {
+      p.automations = p.automations.filter((a) => !removed.has(a.id));
+      p.playlist.clips = p.playlist.clips.filter((c) => c.type !== 'auto' || !removed.has(c.autoId));
+      pruneGroups(this);
+      this.emit('playlist');
+    }
+    const links = p.controllerLinks.filter((l) => !matches(l.target));
+    if (links.length !== p.controllerLinks.length) {
+      p.controllerLinks = links;
+      this.emit('controllers');
+    }
+  }
+
+  replaceEffect(track, slot, effect) {
+    const fx = this.project.mixer[track].fx;
+    if (fx[slot]?.type !== effect?.type) {
+      this.removeBindings((t) => t.kind === 'fx' && t.track === track && t.slot === slot);
+    }
+    fx[slot] = effect;
   }
 
   /** Swap two effects and keep their MIDI controls and automation attached. */

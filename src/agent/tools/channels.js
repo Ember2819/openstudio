@@ -218,7 +218,7 @@ export const tools = [
   {
     name: 'manage_channel',
     title: 'Manage channel',
-    description: 'Structural channel actions: "remove" (also deletes its notes), "clone" (copies settings and notes), "move_up" / "move_down" in the rack, "select" (make it the active channel for the piano roll), "route_to_free_mixer" (give it its own mixer insert, like Ctrl+L in the rack).',
+    description: 'Structural channel actions: "remove" (also deletes its notes, automation and MIDI links), "clone" (copies settings and notes), "move_up" / "move_down" in the rack, "select" (make it the active channel for the piano roll), "route_to_free_mixer" (give it its own mixer insert, like Ctrl+L in the rack).',
     inputSchema: obj({ channel: ref('Channel'), action: choice(['remove', 'clone', 'move_up', 'move_down', 'select', 'route_to_free_mixer'], 'What to do') }, ['channel', 'action']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Manage channel' },
     run(a, app) {

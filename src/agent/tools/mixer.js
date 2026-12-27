@@ -16,7 +16,7 @@ export const tools = [
   {
     name: 'get_mixer_track',
     title: 'Get mixer track',
-    description: 'Details of one mixer track: levels, mute/solo, effect chain with parameters, sends and the channels routed to it. (get_project lists every track in use.)',
+    description: 'Details of one mixer track: levels, mute/solo, effect chain with parameters, sends, receives, and the channels and playlist tracks routed to it. (get_project lists every track in use.)',
     inputSchema: obj({ track: TRACK }, ['track']),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Get mixer track' },
     run(a, app) { mixerTrackOf(app.store, a.track); return mixerTrackInfo(app.store, a.track); },
@@ -58,7 +58,7 @@ export const tools = [
   {
     name: 'set_effect',
     title: 'Set effect',
-    description: 'Add, change or remove a mixer effect. Each track has 10 slots processed in order. With `type` the slot gets that effect (a new one starts from defaults; omit slot to use the first free one); with only `params` / `on` the effect already in the slot is adjusted (on: false bypasses it); type null removes it. Effects: see list_catalog kind "effects".',
+    description: 'Add, change or remove a mixer effect. Each track has 10 slots processed in order. With `type` the slot gets that effect (a new one starts from defaults; omit slot to use the first free one); with only `params` / `on` the effect already in the slot is adjusted (on: false bypasses it); type null removes it. Removing or changing the effect type also removes its automation and MIDI links. Effects: see list_catalog kind "effects".',
     inputSchema: obj({
       track: TRACK,
       slot: int('Effect slot 0-9', { minimum: 0, maximum: SLOTS - 1 }),
@@ -79,9 +79,9 @@ export const tools = [
       slotOf(slot);
       edit(store, () => {
         if (a.type === null) {
-          m.fx[slot] = null;
+          store.replaceEffect(a.track, slot, null);
         } else {
-          if (a.type !== undefined && m.fx[slot]?.type !== a.type) m.fx[slot] = { type: a.type, params: defaultEffectParams(a.type), on: true };
+          if (a.type !== undefined && m.fx[slot]?.type !== a.type) store.replaceEffect(a.track, slot, { type: a.type, params: defaultEffectParams(a.type), on: true });
           const fx = m.fx[slot] ?? fail(`Slot ${slot} is empty — pass type to add an effect`);
           const meta = EFFECT_DEFS[fx.type].params;
           for (const [key, value] of Object.entries(a.params || {})) fx.params[key] = checkParam(meta, key, value, EFFECT_DEFS[fx.type].name);
@@ -118,7 +118,7 @@ export const tools = [
   {
     name: 'set_send',
     title: 'Set send',
-    description: 'Route part of a mixer track\'s signal to another track (aux / bus send), after its fader. level 0-1 (0.8 = 0 dB); null removes the send. Sends that would create a feedback loop are refused. Every track already feeds the master.',
+    description: 'Route part of a mixer track\'s signal to another track (aux / bus send), after its fader. level 0-1 (0.8 = 0 dB); null removes the send. Sends that would create a feedback loop are refused. Each insert feeds the master unless toMaster is false.',
     inputSchema: obj({
       from: int('Source mixer track', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
       to: int('Destination mixer track', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
@@ -141,7 +141,7 @@ export const tools = [
   {
     name: 'reset_mixer',
     title: 'Reset mixer',
-    description: 'Reset every mixer track to its defaults: faders, pans, mute/solo, effects and sends. Channel routing and names are kept.',
+    description: 'Reset every mixer track to its defaults: faders, pans, mute/solo, groups, master output, effects (including their control links and automation) and sends. Channel routing and names are kept.',
     inputSchema: obj({}),
     annotations: { ...WRITE, destructiveHint: true, idempotentHint: true, title: 'Reset mixer' },
     run(_, app) {

@@ -61,15 +61,18 @@ export function mixerTrackInfo(store, i) {
   if (m.group) out.group = m.group;
   out.effects = m.fx.map((slot, k) => (slot ? { slot: k, type: slot.type, on: slot.on, params: slot.params } : null)).filter(Boolean);
   out.sends = Object.entries(m.sends).map(([to, level]) => ({ to: Number(to), level: round(level) }));
+  out.receives = [];
+  store.project.mixer.forEach((src, from) => {
+    if (src.sends[i] != null) out.receives.push({ from, level: round(src.sends[i]) });
+  });
+  out.playlistTracks = [];
+  const audioTracks = i === 0 ? new Set(store.project.playlist.clips.filter((c) => c.type === 'audio').map((c) => c.track)) : null;
+  store.project.playlist.tracks.forEach((t, k) => {
+    if (t.mixer === i && (i > 0 || audioTracks.has(k))) out.playlistTracks.push(k);
+  });
   out.channels = store.project.channels.filter((c) => c.mixer === i).map((c) => c.id);
   return out;
 }
-
-const isCustomMixer = (store, i) => {
-  const m = store.project.mixer[i];
-  return i === 0 || m.name !== `Insert ${i}` || m.vol !== 0.8 || m.pan !== 0 || m.mute || m.solo || m.color || m.master === false || m.group || m.fx.some(Boolean) || Object.keys(m.sends).length
-    || store.project.channels.some((c) => c.mixer === i) || store.project.playlist.tracks.some((t) => t.mixer === i);
-};
 
 export function transportInfo(app) {
   const t = app.transport;
@@ -92,7 +95,8 @@ export function summarize(app) {
   });
   const end = store.playlistEndStep();
   const mixerTracks = [];
-  for (let i = 0; i < MIXER_TRACKS; i++) if (isCustomMixer(store, i)) mixerTracks.push(mixerTrackInfo(store, i));
+  const used = store.usedMixerTracks();
+  for (let i = 0; i < MIXER_TRACKS; i++) if (used.has(i)) mixerTracks.push(mixerTrackInfo(store, i));
   return {
     name: p.name,
     filePath: store.filePath,

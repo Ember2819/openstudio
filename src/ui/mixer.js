@@ -360,7 +360,7 @@ export function createMixer(app) {
 
   function renderFx(i, track, sendKnobs) {
     const tr = () => mixer()[i]; // actions run later, maybe after an undo replaced `track`
-    const setSlot = (k, type) => { store.checkpoint(); tr().fx[k] = { type, params: defaultEffectParams(type), on: true }; engine.syncFx(i); store.emit('mixer'); };
+    const setSlot = (k, type) => { store.checkpoint(); store.replaceEffect(i, k, { type, params: defaultEffectParams(type), on: true }); engine.syncFx(i); store.emit('mixer'); };
     fxPanel.replaceChildren(h('div', { class: 'mx-fx-title' }, track.name, h('span', {}, 'Effects')));
     const list = h('div', { class: 'mx-slots' });
     const firstEmpty = track.fx.findIndex((f) => !f);
@@ -432,7 +432,7 @@ export function createMixer(app) {
         showMenu([
           ...(slot ? [
             { label: 'Open editor', action: () => { app.actions.openEffect(i, k); syncFx(); } },
-            { label: 'Remove effect', action: () => { store.checkpoint(); tr().fx[k] = null; engine.syncFx(i); store.emit('mixer'); } },
+            { label: 'Remove effect', action: () => { store.checkpoint(); store.replaceEffect(i, k, null); engine.syncFx(i); store.emit('mixer'); } },
             { label: 'Move up', disabled: k === 0, action: () => moveSlot(i, k, -1) },
             { label: 'Move down', disabled: k === track.fx.length - 1, action: () => moveSlot(i, k, 1) },
             { separator: true },

@@ -43,9 +43,9 @@ function range(store, t) {
 export function targetValid(store, t) {
   if (!t) return false;
   switch (t.kind) {
-    case 'mixer': return !!store.project.mixer[t.track];
-    case 'channel': return !!store.channel(t.id);
-    case 'fx':
+    case 'mixer': return Number.isInteger(t.track) && !!store.project.mixer[t.track] && (t.param === 'vol' || t.param === 'pan');
+    case 'channel': return !!store.channel(t.id) && (t.param === 'vol' || t.param === 'pan');
+    case 'fx': return Number.isInteger(t.track) && Number.isInteger(t.slot) && !!range(store, t);
     case 'chparam': return !!range(store, t);
     case 'tempo': return true;
     default: return false;
