@@ -14,13 +14,13 @@ import { T, appearance } from '../theme.js';
 import { barSteps, beatSteps } from '../state.js';
 import { kitKeyNames, isKitChannel } from '../audio/catalog.js';
 import { formDialog, messageDialog } from './dialog.js';
-import { hint } from './knob.js';
+import { STEP_LANES, stepValue } from '../stepproperties.js';
+import { installEventLane } from './pianoeventlane.js';
 import { parseMidi } from '../midiimport.js';
 import { noteBounds, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical, clampVelocity } from '../notetools.js';
 
 const KEYS_W = 84;
 const RULER_H = 22;
-const VEL_H = 86;
 const PITCHES = MAX_PITCH + 1;
 
 const TOOLS = [
@@ -40,15 +40,6 @@ const SCALES = {
 };
 const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 // chord stamps (intervals above the clicked key), like FL Studio's stamp tool
-// event lanes under the grid: what each note's stem shows and edits
-const LANES = {
-  v: { label: 'Velocity', min: 0.02, max: 1, get: (n) => n.v, set: (n, x) => { n.v = x; }, fmt: (x) => `${Math.round(x * 100)}%` },
-  pan: { label: 'Pan', min: -1, max: 1, center: true, get: (n) => n.pan || 0, set: (n, x) => { if (Math.abs(x) < 0.03) delete n.pan; else n.pan = Math.round(x * 100) / 100; }, fmt: (x) => (Math.abs(x) < 0.03 ? 'C' : `${Math.round(Math.abs(x) * 100)}% ${x < 0 ? 'L' : 'R'}`) },
-  mx: { label: 'Mod X (cutoff)', min: -1, max: 1, center: true, get: (n) => n.mx || 0, set: (n, x) => { if (Math.abs(x) < 0.03) delete n.mx; else n.mx = Math.round(x * 100) / 100; }, fmt: (x) => `${x > 0 ? '+' : ''}${Math.round(x * 100)}%` },
-  my: { label: 'Mod Y (resonance)', min: -1, max: 1, center: true, get: (n) => n.my || 0, set: (n, x) => { if (Math.abs(x) < 0.03) delete n.my; else n.my = Math.round(x * 100) / 100; }, fmt: (x) => `${x > 0 ? '+' : ''}${Math.round(x * 100)}%` },
-  fine: { label: 'Fine pitch', min: -120, max: 120, center: true, get: (n) => n.fine || 0, set: (n, x) => { const c = Math.round(x); if (Math.abs(c) < 3) delete n.fine; else n.fine = c; }, fmt: (x) => `${x > 0 ? '+' : ''}${Math.round(x)} ct` },
-};
-
 const CHORDS = {
   'Major': [0, 4, 7], 'Minor': [0, 3, 7], 'Power': [0, 7, 12], 'Sus2': [0, 2, 7], 'Sus4': [0, 5, 7],
   'Diminished': [0, 3, 6], 'Augmented': [0, 4, 8], 'Major 7': [0, 4, 7, 11], 'Minor 7': [0, 3, 7, 10],
@@ -216,14 +207,7 @@ export function createPianoRoll(app) {
   scrollingToolbar(toolbar);
   const playhead = h('div', { class: 'pr-playhead' });
   const overlay = h('div', { class: 'pr-overlay' }, playhead);
-  const velLabel = h('button', { class: 'pr-vel-label', 'data-hint': 'Note property shown in the event lane — click to switch (velocity, pan, mod X / Y, fine pitch)' }, LANES.v.label, h('span', { class: 'caret' }, ' ▾'));
-  velLabel.addEventListener('click', () => {
-    showMenuBelow(velLabel, Object.entries(LANES).map(([id, lane]) => ({ label: lane.label, checked: S.lane === id, action: () => {
-      S.lane = id;
-      velLabel.firstChild.textContent = lane.label;
-      invalidate();
-    } })));
-  });
+  const velLabel = h('button', { class: 'pr-vel-label', 'data-hint': 'Switch event lane · Drag to edit · Right-drag for a ramp' });
 
   const keySize = h('button', { class: 'pr-corner', 'data-hint': 'Key height · Ctrl+Shift+wheel to zoom vertically',
     onClick: () => showMenuBelow(keySize, [10, 14, 18, 22, 28, 36].map((height) => ({
@@ -239,7 +223,7 @@ export function createPianoRoll(app) {
   win.body.append(root);
 
   const g2 = { grid: cGrid.getContext('2d'), ruler: cRuler.getContext('2d'), keys: cKeys.getContext('2d'), vel: cVel.getContext('2d') };
-  const sizes = { gw: 0, gh: 0 };
+  const sizes = { gw: 0, gh: 0, events: 86 };
 
   let firstLayout = true, openingView = null, previousView = null;
   function layout() {
@@ -255,7 +239,8 @@ export function createPianoRoll(app) {
     sizeCanvas(cGrid, g2.grid, gw, gh);
     sizeCanvas(cRuler, g2.ruler, gw, RULER_H);
     sizeCanvas(cKeys, g2.keys, KEYS_W, gh);
-    sizeCanvas(cVel, g2.vel, gw, VEL_H);
+    sizes.events = velLabel.offsetHeight;
+    sizeCanvas(cVel, g2.vel, gw, sizes.events);
     updateSpacer();
     if (firstLayout || refit) { firstLayout = false; fitView(false, true); }
     invalidate();
@@ -568,31 +553,31 @@ export function createPianoRoll(app) {
 
   function drawVelocity(lines, swatch) {
     const ctx = g2.vel;
-    const { gw } = sizes;
+    const { gw, events: height } = sizes;
     const sx = scroller.scrollLeft;
     const px = S.px;
-    ctx.clearRect(0, 0, gw, VEL_H);
+    ctx.clearRect(0, 0, gw, height);
     ctx.fillStyle = T.gridBg;
-    ctx.fillRect(0, 0, gw, VEL_H);
+    ctx.fillRect(0, 0, gw, height);
     for (const { x, level } of lines) {
       ctx.strokeStyle = level === 'bar' ? T.gridLineBar : level === 'beat' ? T.gridLineBeat : level === 'step' ? T.gridLineStep : T.gridLineSub;
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, VEL_H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
     }
     const endX = store.patternSteps(pat()) * px - sx;
-    if (endX < gw) { ctx.fillStyle = T.gridShade; ctx.fillRect(Math.max(0, endX), 0, gw, VEL_H); }
+    if (endX < gw) { ctx.fillStyle = T.gridShade; ctx.fillRect(Math.max(0, endX), 0, gw, height); }
     const cur = chan();
     if (!cur) return;
-    const lane = LANES[S.lane];
-    const yOf = (val) => VEL_H - 8 - ((val - lane.min) / (lane.max - lane.min)) * (VEL_H - 16);
-    const base = lane.center ? yOf((lane.min + lane.max) / 2) : VEL_H - 4;
-    if (lane.center) {
+    const lane = STEP_LANES[S.lane];
+    const yOf = (val) => height - 8 - ((val - lane.min) / (lane.max - lane.min)) * (height - 16);
+    const base = lane.min < 0 ? yOf(0) : height - 4;
+    if (lane.min < 0) {
       ctx.strokeStyle = T.gridLineBar;
       ctx.beginPath(); ctx.moveTo(0, Math.round(base) + 0.5); ctx.lineTo(gw, Math.round(base) + 0.5); ctx.stroke();
     }
     for (const n of notes()) {
       const x = Math.round(n.s * px - sx) + 0.5;
       if (x < -4 || x > gw + 4) continue;
-      const top = yOf(lane.get(n));
+      const top = yOf(stepValue(n, S.lane));
       const sel = S.selection.has(n);
       const color = swatch(n, sel);
       ctx.strokeStyle = color.body;
@@ -601,6 +586,13 @@ export function createPianoRoll(app) {
       ctx.fillStyle = color.body;
       ctx.beginPath(); ctx.arc(x, top, 4, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = color.border; ctx.lineWidth = 1; ctx.stroke();
+    }
+    if (S.eventNote && document.activeElement === cVel) {
+      const n = S.eventNote;
+      const x = Math.round(n.s * px - sx) + 0.5;
+      ctx.strokeStyle = T.accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, yOf(stepValue(n, S.lane)), 6, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.lineWidth = 1;
   }
@@ -643,11 +635,17 @@ export function createPianoRoll(app) {
     setTimeout(() => { S.pressed.delete(pitch); invalidate(); }, 220);
   }
 
+  const wheelVelocity = installEventLane({
+    win, main, canvas: cVel, label: velLabel, root, grid: scroller, store, S, notes, emitNotes, invalidate,
+  });
+
   scroller.addEventListener('wheel', (e) => {
     if (!(e.ctrlKey || e.metaKey || e.altKey) || !e.deltaY) return;
     e.preventDefault();
-    const { vx, vy } = world(e);
-    if (e.shiftKey || e.altKey) zoom(1, vx, e.deltaY < 0 ? 2 : -2, vy);
+    const { x, y, vx, vy } = world(e);
+    const hit = e.altKey && !e.ctrlKey && !e.metaKey ? noteAt(x, y) : null;
+    if (hit) wheelVelocity(hit, -Math.sign(e.deltaY) * (e.shiftKey ? 0.01 : 0.05));
+    else if (e.shiftKey || e.altKey) zoom(1, vx, e.deltaY < 0 ? 2 : -2, vy);
     else zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, vx);
   }, { passive: false });
   scroller.addEventListener('scroll', invalidate);
@@ -718,44 +716,6 @@ export function createPianoRoll(app) {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     cRuler.addEventListener(type, () => { rulerDrag = null; });
   }
-
-  // velocity lane
-  let velDrag = null;
-  const setVelFromPointer = (e) => {
-    const r = cVel.getBoundingClientRect();
-    const x = e.clientX - r.left + scroller.scrollLeft;
-    const y = e.clientY - r.top;
-    const lane = LANES[S.lane];
-    const v = clamp(lane.min + (1 - (y - 8) / (VEL_H - 16)) * (lane.max - lane.min), lane.min, lane.max);
-    let best = null, bd = 9;
-    for (const n of notes()) {
-      const d = Math.abs(n.s * S.px - x);
-      if (d < bd) { bd = d; best = n; }
-    }
-    const targets = best && S.selection.has(best) && S.selection.size > 1 ? [...S.selection] : best ? [best] : [];
-    const n = best || velDrag?.note;
-    if (!n) return;
-    velDrag.note = n;
-    if (lane.get(n) === v) return;
-    // one undo step per drag: checkpoint just before the first value actually changes (clicks on empty
-    // lane space change nothing and must leave no undo step)
-    if (!velDrag.cp) { store.checkpoint(); velDrag.cp = true; }
-    if (targets.length > 1) { const delta = v - lane.get(n); for (const t of targets) lane.set(t, clamp(lane.get(t) + delta, lane.min, lane.max)); }
-    else lane.set(n, v);
-    hint.set(`${lane.label}: ${lane.fmt(lane.get(n))}`);
-    emitNotes();
-    invalidate();
-  };
-  cVel.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    root.focus({ preventScroll: true });
-    cVel.setPointerCapture(e.pointerId);
-    velDrag = { cp: false };
-    setVelFromPointer(e);
-  });
-  cVel.addEventListener('pointermove', (e) => { if (velDrag) setVelFromPointer(e); });
-  cVel.addEventListener('pointerup', () => { velDrag = null; hint.clear(); });
-  cVel.addEventListener('pointercancel', () => { velDrag = null; hint.clear(); });
 
   // ------------------------------------------------------------ note tools
   /** Velocities must stay in 0.02..1: files can carry 0 or garbage velocities, and NaN would even break JSON saves. */

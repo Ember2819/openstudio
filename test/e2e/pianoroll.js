@@ -133,6 +133,46 @@
   pointer(grid, 'pointermove', 14.5, 61);
   pointer(grid, 'pointerup', 14.5, 61);
   ok('a pattern change cancels an active drag', notes().length === 0 && store.project.patterns[0].notes[store.selectedChannel.id][1].s === 5);
+  const lane = q('.pr-vel');
+  const captureLane = lane.setPointerCapture;
+  lane.setPointerCapture = () => {};
+  const low = { p: 60, s: 3, l: 1, v: 0.25 }, high = { p: 64, s: 3, l: 1, v: 0.8 };
+  store.currentPattern.notes[store.selectedChannel.id] = [low, high, { p: 62, s: 5, l: 1, v: 0.8 }];
+  store.emit('notes');
+  q('.pr-fit').click();
+  await wait();
+  const lanePoint = (type, step, v, button = 0) => {
+    const r = lane.getBoundingClientRect();
+    pointer(lane, type, step, 0, { button, clientY: r.bottom - 8 - (v - 0.02) / 0.98 * (r.height - 16) });
+  };
+  lanePoint('pointerdown', 3, 0.75);
+  lanePoint('pointermove', 3, 0.35);
+  lanePoint('pointerup', 3, 0.35);
+  ok('a velocity drag picks the closest handle and stays on that chord voice', low.v === 0.25 && Math.abs(high.v - 0.35) < 0.02);
+  const beforeWheel = store.undoStack.length;
+  const r2 = grid.getBoundingClientRect();
+  for (let i = 0; i < 3; i++) grid.dispatchEvent(new WheelEvent('wheel', {
+    altKey: true, deltaY: -100, cancelable: true, bubbles: true,
+    clientX: r2.left + 3.5 * px() - grid.scrollLeft, clientY: r2.top + (127.5 - 60) * row() - grid.scrollTop,
+  }));
+  ok('Alt-wheel changes velocity at the pointer with one undo per gesture', low.v === 0.4 && store.undoStack.length === beforeWheel + 1);
+  lane.focus();
+  const laneKey = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  laneKey(lane, 'ArrowRight');
+  const oldHigh = high.v;
+  laneKey(lane, 'ArrowUp');
+  ok('the event slider visits individual chord voices and announces the adjusted value',
+    Math.abs(high.v - oldHigh - 0.01) < 1e-6 && Number(lane.getAttribute('aria-valuenow')) === high.v && lane.getAttribute('aria-label').includes('E5'));
+  const split = q('.pr-lane-divider');
+  const h = lane.offsetHeight;
+  laneKey(split, 'ArrowUp');
+  await wait();
+  ok('keyboard lane resizing updates both the control and the canvas', lane.offsetHeight === h + 8 &&
+    Number(split.getAttribute('aria-valuenow')) === h + 8 && lane.width === Math.round(grid.clientWidth * devicePixelRatio));
+  laneKey(split, 'Enter');
+  await wait();
+  ok('resetting the event divider restores the original layout', lane.offsetHeight === h);
+  lane.setPointerCapture = captureLane;
   for (const restore of captures) restore();
   return log.join('\n');
 })()
