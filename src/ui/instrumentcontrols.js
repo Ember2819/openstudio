@@ -1,8 +1,7 @@
-import { h, clamp } from '../util.js';
+import { h } from '../util.js';
 import { PARAM_META } from '../audio/instruments.js';
 import { createKnob } from './knob.js';
-import { parameterUnits } from './parameterunits.js';
-import { formDialog } from './dialog.js';
+import { enterParameter } from './parameterentry.js';
 import { showMenuBelow } from './menu.js';
 import { samplerValue } from './samplerwave.js';
 import { icon } from './icons.js';
@@ -58,17 +57,7 @@ export function instrumentControls(store, ch) {
         target: { kind: 'chparam', id: ch.id, key }, onChange: (v) => set(v, true),
       });
       const value = h('button', { class: 'cs-value', 'data-hint': 'Enter an exact value · Double-click the knob to reset' });
-      value.addEventListener('click', async () => {
-        const { suffix, factor } = parameterUnits(meta);
-        const from = read();
-        const data = await formDialog('Set ' + label.toLowerCase(), [
-          { key: 'value', label: label + (suffix ? ' (' + suffix + ')' : ''), value: +(from * factor).toFixed(8),
-            min: meta.min * factor, max: meta.max * factor, step: meta.step || 'any' },
-        ]);
-        if (!data || !item.isConnected || read() !== from) return;
-        const v = data.value / factor;
-        set(clamp(meta.step ? Math.round(v / meta.step) * meta.step : v, meta.min, meta.max));
-      });
+      value.addEventListener('click', () => enterParameter(meta, item, read, set));
       item.append(knob, value);
       sync.push(() => {
         knob.setValue(read());

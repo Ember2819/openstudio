@@ -2,7 +2,8 @@ import { h, clamp } from '../util.js';
 import { automationName, describeTarget } from '../automation.js';
 import { icon } from './icons.js';
 import { ENGINE_PRESETS, ENGINES, DRUM_KIT, defaultParams } from '../audio/instruments.js';
-import { EFFECT_DEFS, EFFECT_GROUPS, defaultEffectParams } from '../audio/effects.js';
+import { newSlot } from '../mixerroutes.js';
+import { EFFECT_DEFS, EFFECT_GROUPS } from '../audio/effects.js';
 import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
 import { filterBrowser } from './browserfilter.js';
@@ -306,8 +307,11 @@ export function createBrowser(app) {
     const slots = store.project.mixer[track].fx;
     const free = slots.findIndex((s) => !s);
     if (free < 0) { messageDialog('No free effect slots', 'Choose another mixer track or remove an effect to make room.'); return; }
+    let slot;
+    try { slot = newSlot(store, track, type); }
+    catch (err) { messageDialog('Effect input', err.message); return; }
     store.checkpoint();
-    slots[free] = { type, params: defaultEffectParams(type), on: true };
+    slots[free] = slot;
     engine.syncFx(track);
     store.emit('mixerSelection');
     wm.get('mixer').show();

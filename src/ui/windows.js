@@ -190,7 +190,7 @@ class AppWindow extends Emitter {
   }
 
   focusEditor() {
-    this.body.querySelector('.pr-root, .cr-scroll')?.focus({ preventScroll: true });
+    this.body.querySelector('.pr-root, .cr-scroll, .mx-strip.current .mx-name')?.focus({ preventScroll: true });
   }
 
   toggle() {

@@ -3,8 +3,9 @@
 // and the spectrum analyser draws the spectrum of what passes through it.
 import { stripId, stripIndex } from '../mixerorder.js';
 import { h, clamp, rgba } from '../util.js';
-import { createKnob, hint } from './knob.js';
-import { showMenu } from './menu.js';
+import { hint } from './knob.js';
+import { effectControl } from './effectcontrols.js';
+import { undoGate } from './mixerlogic.js';
 import { sizeCanvas } from './draw.js';
 import { T, appearance } from '../theme.js';
 import { EFFECT_DEFS, PEQ_BANDS, defaultEffectParams } from '../audio/effects.js';
@@ -21,11 +22,13 @@ export function createEffectWindow(app) {
   const { store, wm, engine } = app;
   const win = wm.create({
     id: 'effect', title: 'Effect', icon: 'mixer', minW: 380, minH: 220,
-    rect: (dw, dh) => ({ x: Math.max(20, dw / 2 - 330), y: Math.max(30, dh / 2 - 250), w: 660, h: 440 }),
+    rect: (dw, dh) => ({ x: Math.max(20, dw / 2 - 330), y: Math.max(20, dh / 2 - 240), w: 660, h: 480 }),
     visible: false,
   });
 
   let cur = null; // { track, slot, type }
+  let displayed = null, power, trackLabel, bypass;
+  const gate = undoGate(store);
   const knobs = new Map(); // param key -> knob
   const root = h('div', { class: 'fxw-root' });
   win.body.append(root);
@@ -41,6 +44,7 @@ export function createEffectWindow(app) {
     store.dirty = true;
     knobs.get(key)?.setValue(v);
     graph.dirty = true;
+    if (key === 'source') store.emit('mixer');
   }
 
   // ------------------------------------------------------------------ graph (EQ / spectrum)
@@ -75,7 +79,8 @@ export function createEffectWindow(app) {
 
   function drawSpectrum(an, fill, line) {
     if (!an) return;
-    const bins = new Float32Array(an.frequencyBinCount);
+    if (graph.bins?.length !== an.frequencyBinCount) graph.bins = new Float32Array(an.frequencyBinCount);
+    const bins = graph.bins;
     an.getFloatFrequencyData(bins);
     const sr = engine.ctx.sampleRate;
     const tilt = slotOf().params.slope ?? 3; // dB per octave, so pink-ish music reads flat
@@ -205,7 +210,7 @@ export function createEffectWindow(app) {
     const band = bandAt(x, y);
     if (band < 0) return;
     canvas.setPointerCapture(e.pointerId);
-    store.checkpoint();
+    gate.arm();
     graph.drag = { band };
     bandHint(band);
   });
@@ -220,13 +225,20 @@ export function createEffectWindow(app) {
     }
     const i = graph.drag.band;
     const n = i + 1;
-    setParam(`f${n}`, Math.round(fOfX(x)));
-    if (slotOf().params[`g${n}`] !== undefined) setParam(`g${n}`, Math.round(clamp(dbOfY(y), -DB_RANGE, DB_RANGE) * 10) / 10);
+    const p = slotOf().params;
+    const freq = Math.round(fOfX(x));
+    const gain = Math.round(clamp(dbOfY(y), -DB_RANGE, DB_RANGE) * 10) / 10;
+    if (p[`f${n}`] !== freq || (p[`g${n}`] != null && p[`g${n}`] !== gain)) {
+      gate.commit();
+      setParam(`f${n}`, freq);
+      if (p[`g${n}`] != null) setParam(`g${n}`, gain);
+    }
     bandHint(i);
   });
   const endDrag = () => { if (graph.drag) { graph.drag = null; hint.clear(); } };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('lostpointercapture', endDrag);
   canvas.addEventListener('pointerleave', () => { if (!graph.drag) { graph.hover = -1; hint.clear(); } });
   canvas.addEventListener('wheel', (e) => {
     if (cur?.type !== 'peq') return;
@@ -234,9 +246,13 @@ export function createEffectWindow(app) {
     const i = bandAt(x, y);
     if (i < 0) return;
     e.preventDefault();
-    store.checkpoint();
     const key = `q${i + 1}`;
-    setParam(key, Math.round(clamp(slotOf().params[key] * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 0.1, 18) * 100) / 100);
+    const prev = slotOf().params[key];
+    const value = Math.round(clamp(prev * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 0.1, 18) * 100) / 100;
+    if (prev === value) return;
+    gate.burst();
+    gate.commit();
+    setParam(key, value);
     bandHint(i);
   }, { passive: false });
   canvas.addEventListener('dblclick', (e) => {
@@ -244,71 +260,68 @@ export function createEffectWindow(app) {
     const { x, y } = local(e);
     const i = bandAt(x, y);
     if (i < 0) return;
-    store.checkpoint();
     const n = i + 1;
     const d = defaultEffectParams('peq');
-    for (const k of [`f${n}`, `g${n}`, `q${n}`]) if (d[k] !== undefined) setParam(k, d[k]);
+    store.transaction(() => {
+      for (const k of [`f${n}`, `g${n}`, `q${n}`]) if (d[k] !== undefined) setParam(k, d[k]);
+    });
   });
 
   // ------------------------------------------------------------------ building
-  function knobFor(meta, size = 34) {
-    const slot = slotOf();
-    const { track, slot: k } = cur;
-    if (meta.type === 'track') {
-      // a mixer track picker (sidechain key input)
-      const name = (v) => `${v}. ${store.project.mixer[v]?.name ?? ''}`;
-      const sel = h('button', { class: 'dd', 'data-hint': meta.label }, h('span', {}, name(slot.params[meta.key] ?? meta.def)), h('span', { class: 'caret' }, '▼'));
-      sel.addEventListener('click', () => {
-        const r = sel.getBoundingClientRect();
-        const used = new Set(store.project.channels.map((c) => c.mixer));
-        const items = [];
-        for (let v = meta.min; v <= meta.max; v++) {
-          if (v === track) continue;
-          const m = store.project.mixer[v];
-          if (!used.has(v) && /^Insert \d+$/.test(m.name) && v !== slot.params[meta.key]) continue; // unused inserts
-          items.push({ label: name(v), checked: slot.params[meta.key] === v, action: () => { store.checkpoint(); setParam(meta.key, v); render(); } });
-        }
-        showMenu(items.length ? items : [{ label: 'No other mixer tracks in use', disabled: true }], r.left, r.bottom);
-      });
-      return h('div', { class: 'mx-fx-param' }, sel, h('span', {}, meta.label));
+  const knobFor = (meta, size = 42) => effectControl(app, cur, meta, size, setParam, knobs);
+
+  function updateHeader(slot) {
+    const track = store.project.mixer[cur.track];
+    const name = EFFECT_DEFS[slot.type].name;
+    const caption = `${track.name} · slot ${cur.slot + 1}`;
+    if (trackLabel.textContent !== caption) {
+      win.setTitle(`${track.name} — ${name}`);
+      trackLabel.textContent = caption;
+      trackLabel.title = caption;
     }
-    if (meta.type === 'select') {
-      const sel = h('button', { class: 'dd', 'data-hint': meta.label }, h('span', {}, slot.params[meta.key] ?? meta.def), h('span', { class: 'caret' }, '▼'));
-      sel.addEventListener('click', () => {
-        const r = sel.getBoundingClientRect();
-        showMenu(meta.options.map((o) => ({ label: o, checked: (slot.params[meta.key] ?? meta.def) === o, action: () => { store.checkpoint(); setParam(meta.key, o); render(); } })), r.left, r.bottom);
-      });
-      return h('div', { class: 'mx-fx-param' }, sel, h('span', {}, meta.label));
+    if (power.getAttribute('aria-pressed') !== String(slot.on)) {
+      power.setAttribute('aria-pressed', String(slot.on));
+      power.classList.toggle('on', slot.on);
+      power.textContent = slot.on ? 'On' : 'Off';
     }
-    const knob = createKnob({
-      value: slot.params[meta.key] ?? meta.def, min: meta.min, max: meta.max, def: meta.def, size, log: meta.log, step: meta.step || 0, label: meta.label, fmt: meta.fmt,
-      bipolar: meta.min < 0 && meta.max > 0,
-      onStart: () => store.checkpoint(),
-      target: { kind: 'fx', track, slot: k, key: meta.key },
-      onChange: (v) => setParam(meta.key, v),
-    });
-    knobs.set(meta.key, knob);
-    return h('div', { class: 'mx-fx-param' }, knob, h('span', {}, meta.short ?? meta.label));
+    bypass.hidden = !track.bypass;
   }
 
   function render() {
+    endDrag();
+    graph.hover = -1;
     knobs.clear();
     root.replaceChildren();
-    const slot = slotOf();
+    const slot = displayed = slotOf();
     if (!slot) return;
     const def = EFFECT_DEFS[slot.type];
-    const trackName = store.project.mixer[cur.track].name;
-    win.setTitle(`${trackName} — ${def.name}`);
-
-    const power = h('button', { class: `led${slot.on ? ' on' : ''}`, 'data-hint': 'Enable / bypass' });
-    power.addEventListener('click', () => { store.checkpoint(); slot.on = !slot.on; engine.syncFx(cur.track); store.emit('mixer'); render(); });
-    const reset = h('button', { class: 'btn fxw-btn', 'data-hint': 'Back to the default settings' }, 'Reset');
-    reset.addEventListener('click', () => {
+    power = h('button', { class: 'btn fxw-btn fxw-power', 'aria-label': 'Enable ' + def.name, 'data-hint': 'Enable or bypass this effect' });
+    power.addEventListener('click', () => {
+      if (slotOf() !== slot) return;
       store.checkpoint();
-      for (const [k, v] of Object.entries(defaultEffectParams(slot.type))) setParam(k, v);
-      render();
+      slot.on = !slot.on;
+      engine.syncFx(cur.track);
+      store.emit('mixer');
     });
-    root.append(h('div', { class: 'fxw-head' }, power, h('span', { class: 'fxw-name' }, def.name), h('span', { class: 'fxw-track' }, `${trackName} · slot ${cur.slot + 1}`), h('div', { class: 'tb-flex' }), reset));
+    const reset = h('button', { class: 'btn fxw-btn', 'data-hint': 'Restore the default settings and keep the key input' }, 'Reset');
+    reset.addEventListener('click', () => {
+      if (slotOf() !== slot) return;
+      store.transaction(() => {
+        for (const [k, v] of Object.entries(defaultEffectParams(slot.type))) if (k !== 'source') setParam(k, v);
+      });
+    });
+    bypass = h('button', {
+      class: 'btn fxw-btn fxw-bypass', 'data-hint': 'The entire chain is bypassed · click to enable it',
+      onClick: () => {
+        if (slotOf() !== slot) return;
+        store.checkpoint();
+        delete store.project.mixer[cur.track].bypass;
+        store.emit('mixer');
+      },
+    }, 'Chain bypassed');
+    trackLabel = h('span', { class: 'fxw-track' });
+    root.append(h('div', { class: 'fxw-head' }, power, h('span', { class: 'fxw-name' }, def.name), trackLabel, bypass, reset));
+    updateHeader(slot);
 
     if (def.view === 'eq') {
       root.append(h('div', { class: 'fxw-graph-wrap' }, canvas));
@@ -319,7 +332,7 @@ export function createEffectWindow(app) {
           h('div', { class: 'fxw-band-name' }, h('i', { style: { background: BAND_COLORS[i] } }), b.label),
           metas.map((m) => knobFor(m, 28))));
       });
-      bands.append(h('div', { class: 'fxw-band' }, h('div', { class: 'fxw-band-name' }, 'Output'), knobFor(def.params.find((m) => m.key === 'out'), 28)));
+      bands.append(h('div', { class: 'fxw-band' }, h('div', { class: 'fxw-band-name' }, 'Level'), knobFor(def.params.find((m) => m.key === 'out'), 28)));
       root.append(bands);
     } else if (def.view === 'spectrum') {
       root.append(h('div', { class: 'fxw-graph-wrap tall' }, canvas));
@@ -330,10 +343,23 @@ export function createEffectWindow(app) {
     graph.dirty = true;
   }
 
+  // Give meters and EQ curves room, but let a six-control delay sit above
+  // the faders. A user placement, maximized window or tiled layout wins.
+  function fitEffect(type) {
+    if (!win.autoPlace || win.maximized || wm.tiling) return;
+    const def = EFFECT_DEFS[type];
+    const units = def.params.reduce((n, p) => n + (p.type ? 2 : 1), 0);
+    const w = def.view ? 660 : clamp(units * 98 + 22, 410, 710);
+    const h = def.view === 'eq' ? 480 : def.view ? 385 : units <= 7 ? 220 : 307;
+    win.setRect(Math.round((wm.desktop.clientWidth - w) / 2), Math.round((wm.desktop.clientHeight - h) / 2), w, h);
+    win.clampToDesktop();
+  }
+
   function open(track, slot) {
     const s = store.project.mixer[track]?.fx[slot];
     if (!s) return;
     cur = { track, slot, type: s.type, strip: stripId(store.project, track) };
+    fitEffect(s.type);
     win.show();
     render();
   }
@@ -341,16 +367,24 @@ export function createEffectWindow(app) {
   // keep up with undo / redo and with edits made elsewhere (agents, the mixer, automation)
   const resync = () => {
     if (!cur) return;
+    const moved = displayed ? store.project.mixer[cur.track]?.fx.indexOf(displayed) : -1;
+    if (moved >= 0 && moved !== cur.slot) { cur.slot = moved; render(); return; }
     const slot = slotOf();
-    if (!slot) { cur = null; win.hide(); return; }
-    if (slot.type !== cur.type) { cur.type = slot.type; render(); return; }
+    if (!slot) { cur = displayed = null; win.hide(); return; }
+    if (slot !== displayed || slot.type !== cur.type) {
+      if (cur.type !== slot.type) fitEffect(slot.type);
+      cur.type = slot.type;
+      render();
+      return;
+    }
+    updateHeader(slot);
     for (const [key, knob] of knobs) if (slot.params[key] !== undefined) knob.setValue(slot.params[key]);
     graph.dirty = true;
   };
   // undo / redo keep the window on its slot; opening or creating a project closes it
   store.on('project', (e) => {
     if (!cur) return;
-    if (!e?.history) { cur = null; win.hide(); return; }
+    if (!e?.history) { cur = displayed = null; win.hide(); return; }
     cur.track = stripIndex(store.project, cur.strip);
     // Event handlers close over the slot object. History replaces it.
     if (slotOf()) { cur.type = slotOf().type; render(); }
@@ -360,7 +394,7 @@ export function createEffectWindow(app) {
   appearance.on('change', () => { graph.dirty = true; });
 
   function update() {
-    if (!win.visible || !cur || !graph.w) return;
+    if (!win.visible || !cur || !graph.w || !canvas.isConnected) return;
     if (cur.type === 'peq') drawEq();
     else if (cur.type === 'analyzer') drawAnalyzer();
   }

@@ -21,6 +21,7 @@ export function installAudioRecording(app) {
     monitorTrack = track;
     rec.monitorTrack = track;
     rec.monitor(track == null ? null : engine.track(track).source);
+    app.store.emit('monitor');
     await sync();
   };
 
@@ -28,12 +29,14 @@ export function installAudioRecording(app) {
     if (monitorTrack == null) return;
     if (event?.history) monitorTrack = rec.monitorTrack = stripIndex(app.store.project, monitorId);
     else monitorId = stripId(app.store.project, monitorTrack);
+    app.store.emit('monitor');
   });
 
   function inputFailed(err) {
     if (!wanted()) return;
     monitorId = monitorTrack = rec.monitorTrack = null;
     rec.monitor(null);
+    app.store.emit('monitor');
     transport.setRecordAudio(false);
     messageDialog('Audio recording', err.message + '.\n\nChoose an input under Options → Audio input, and check that OpenStudio may use the microphone.');
   }

@@ -403,3 +403,43 @@ test('a knob checkpoints only at the first real change, including after a missed
   fire('pointerup', 180);
   assert.deepEqual(starts, [1, last]);
 });
+
+test('temporary mixer selections and saved groups move each fader exactly once', () => {
+  const t = setup();
+  t.win.show();
+  const m = t.store.project.mixer;
+  m[1].group = m[2].group = m[3].group = 2;
+  t.fire(t.q(t.strip(1), 'mx-name'), 'click');
+  for (const i of [2, 4]) t.fire(t.q(t.strip(i), 'mx-name'), 'click', { ctrlKey: true });
+  const fader = t.q(t.strip(2), 'mx-fader');
+  t.fire(fader, 'keydown', { key: 'ArrowDown' });
+  assert.deepEqual(m.slice(1, 6).map((x) => x.vol), [0.79, 0.79, 0.79, 0.79, 0.8]);
+  t.fire(fader, 'keydown', { key: 'ArrowUp', altKey: true });
+  assert.deepEqual(m.slice(1, 5).map((x) => x.vol), [0.79, 0.8, 0.79, 0.79]);
+  t.fire(fader, 'keydown', { key: 'ArrowUp' });
+  assert.ok(Math.abs(m[3].vol - 0.8) < 1e-10);
+});
+
+test('peak readouts latch independently of the falling meter and follow strip order', () => {
+  const t = setup();
+  t.win.show();
+  runIdle(); runFrames();
+  pending.intersection.at(-1).report(() => true);
+  const readout = (i) => t.q(t.strip(i), 'mx-peak');
+  t.levels.set(1, [0.2, 1.5]);
+  t.mixer.update();
+  t.levels.clear();
+  for (let n = 0; n < 100; n++) t.mixer.update();
+  assert.equal(readout(1).textContent, '+3.5');
+  assert.ok(readout(1).classList.contains('hot'));
+  const name = t.q(t.strip(1), 'mx-name');
+  t.fire(name, 'click');
+  t.fire(name, 'keydown', { key: 'ArrowRight', altKey: true });
+  assert.equal(readout(2).textContent, '+3.5');
+  assert.equal(readout(1).textContent, '−∞');
+  t.store.undo();
+  assert.equal(readout(1).textContent, '+3.5');
+  t.fire(t.q(t.body, 'mx-reset-peaks'), 'click');
+  assert.equal(readout(1).textContent, '−∞');
+  assert.equal(t.store.undoStack.length, 0);
+});

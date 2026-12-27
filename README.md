@@ -79,10 +79,14 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Editing** in either timeline. Draw places one item, Paint repeats it, Shift-drag copies it, and a right-drag
   erases notes and regular clips along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
   to the selection. Use **Shift+4** to return to the previous view.
-- **Mixer** with 125 inserts, routing (to the master, to buses, or both — feedback-protected), sidechain, 10 effect
-  slots per track, stereo meters with peak hold and **mixer groups** (group 1–8 tracks whose faders, mutes and solos
-  move together when adjusted). Hold Alt to adjust one track. Drag effects from the Browser into empty slots.
-  Drag between slots or use **Alt+↑/↓** on a populated slot to swap effects with their automation and MIDI links.
+- **Mixer** with 125 inserts, ten effect slots each, and stereo meters with resettable peaks. Filter to
+  **Used** or choose **Compact** to fit more strips. Click a level for exact dB entry. Shift-select a range
+  or Ctrl-click individual headers to move faders together. Alt isolates one control. **F2** renames and colors
+  tracks. **Alt+←/→** reorders them with all their routing. Eight fader groups are saved with the project.
+- **Routing**. Select the source and click **Send** below the destination. Shift-click for that destination
+  only, or right-click to add a sidechain. Click an input to find its source. Drag effects from the Browser into
+  the rack. Drag between slots or use **Alt+↑/↓** to swap effects with their automation and MIDI links.
+  Bypass the whole chain or blend each effect separately. Parallel paths compensate for processing delays.
 - **Automation** for knobs, faders, tempo and instrument or effect parameters. Right-click a control to create
   a curve over the Playlist range or the whole arrangement, reopen one or link a MIDI controller.
   In the Playlist, drag round points or diamond handles, right-click to add a point or **Shift** and right-click

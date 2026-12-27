@@ -87,7 +87,7 @@ export function sendMenu(items, { flat = 30, size = 25 } = {}) {
 
 // ------------------------------------------------------------------ meters
 export const METER_HOLD_MS = 1500;
-export const meterState = () => ({ level: [0, 0], hold: [0, 0], holdAt: [0, 0], clip: false });
+export const meterState = () => ({ level: [0, 0], hold: [0, 0], holdAt: [0, 0], clip: false, peak: 0 });
 /** Height (0..1) a linear level reaches on the meter's -60..+6 dB scale. */
 export const meterFraction = (v) => Math.min(1, Math.max(0, (20 * Math.log10(Math.max(v, 0.00001)) + 60) / 66));
 
@@ -98,6 +98,7 @@ export function stepMeter(st, levels, now) {
     const target = Math.min(1.25, lin);
     st.level[c] = target > st.level[c] ? target : st.level[c] * 0.88;
     if (lin >= st.hold[c]) { st.hold[c] = lin; st.holdAt[c] = now; } else if (now - st.holdAt[c] > METER_HOLD_MS) st.hold[c] *= 0.94;
+    if (lin > st.peak) st.peak = lin;
     if (lin > 1) st.clip = true;
   }
 }
