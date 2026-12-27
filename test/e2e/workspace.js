@@ -14,6 +14,32 @@
   const playlist = a.wm.get('playlist');
   ok('rack and playlist start stacked', rack.visible && playlist.visible && rack.y + rack.h <= playlist.y);
   ok('no hidden mixer strips built on launch', !count('.mx-strip'));
+  const finder = query('.find-command');
+  finder.focus();
+  key(finder, 'k', true);
+  const field = query('.cmd-field');
+  ok('Ctrl+K opens command search with a focused combobox', field && document.activeElement === field);
+  if (field) {
+    const match = () => document.getElementById(field.getAttribute('aria-activedescendant'));
+    const first = match();
+    key(field, 'ArrowDown');
+    ok('down arrow moves the active option', first && match() && first !== match() && document.activeElement === field);
+    const playing = a.transport.playing;
+    key(field, ' ');
+    ok('command field keeps the transport stopped', a.transport.playing === playing);
+    key(field, 'Escape');
+    ok('Escape closes command search and returns focus', !query('.cmd-dialog') && document.activeElement === finder);
+    await wait(0);
+    finder.click();
+    const next = query('.cmd-field');
+    next.value = 'channel Snare';
+    next.dispatchEvent(new Event('input'));
+    key(next, 'Enter');
+    await wait(0);
+    ok('command search can open the piano roll on a named channel', a.wm.get('piano').visible && s.selectedChannel.name === 'Snare');
+    a.wm.get('piano').hide();
+    s.selectChannel(s.project.channels[0].id);
+  }
   const search = query('.br-search');
   key(document.body, 'f', true);
   ok('Ctrl+F focuses the browser search field', document.activeElement === search);

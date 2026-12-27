@@ -1,7 +1,7 @@
 import { h } from '../util.js';
 
 let modalCount = 0;
-function modal(title, body, buttons, cls = '') {
+function modal(title, body, buttons, cls = '', onOpen) {
   return new Promise((resolve) => {
     const shade = h('div', { class: 'modal-shade' });
     const previousFocus = document.activeElement;
@@ -46,7 +46,7 @@ function modal(title, body, buttons, cls = '') {
     box.querySelector('input')?.select();
     // keyboard users land on the dialog: its field, else its main button
     if (!box.contains(document.activeElement)) (box.querySelector('select') || box.querySelector('.btn.primary') || box.querySelector('.btn'))?.focus();
-    modal.last = { box, close };
+    onOpen?.(close);
   });
 }
 
@@ -113,6 +113,13 @@ export function customDialog(title, body, buttons, cls = '') {
   return modal(title, body, buttons.map((b) => ({ ...b, value: () => b.value })), cls);
 }
 
+/** A picker supplies its own result controls and inherits modal focus handling. */
+export function pickerDialog(title, body, cls) {
+  let close;
+  const done = modal(title, body, [], cls, (dismiss) => { close = dismiss; });
+  return { done, close };
+}
+
 /**
  * Modal progress bar. `done` resolves (to null) when the user cancels or presses Escape;
  * `set(fraction, text)` updates the bar (fraction null = indeterminate) and `close()` dismisses it.
@@ -120,8 +127,8 @@ export function customDialog(title, body, buttons, cls = '') {
 export function progressDialog(title, message, cancelLabel = 'Cancel') {
   const text = h('div', { style: { minWidth: '320px' } }, message);
   const fill = h('div', { class: 'progress-fill indeterminate' });
-  const done = modal(title, [text, h('div', { class: 'progress' }, fill)], [{ label: cancelLabel, value: () => null }]);
-  const { close } = modal.last;
+  let close;
+  const done = modal(title, [text, h('div', { class: 'progress' }, fill)], [{ label: cancelLabel, value: () => null }], '', (dismiss) => { close = dismiss; });
   return {
     done,
     close: () => close(null),

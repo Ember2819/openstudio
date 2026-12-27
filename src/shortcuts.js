@@ -1,3 +1,4 @@
+import { commandPicker } from './ui/commands.js';
 import { isMenuOpen } from './ui/menu.js';
 import { isKitChannel } from './audio/catalog.js';
 import { keymap } from './keymap.js';
@@ -27,6 +28,7 @@ export function installShortcuts(app) {
     'export-wav': () => actions.exportWav(),
     'export-mp3': () => actions.exportMp3(320),
     'export-stems': () => actions.exportStems(),
+    'find-command': () => actions.findCommand(),
     playlist: () => wm.get('playlist').toggle(),
     rack: () => wm.get('rack').toggle(),
     piano: () => wm.get('piano').toggle(),
@@ -41,6 +43,7 @@ export function installShortcuts(app) {
     'next-pattern': () => store.stepPattern(1),
     'prev-pattern': () => store.stepPattern(-1),
   };
+  actions.findCommand = commandPicker(app, RUN);
   const REPEATS = new Set(['next-pattern', 'prev-pattern', 'undo', 'redo']); // holding these keeps going
 
   window.addEventListener('keydown', (e) => {

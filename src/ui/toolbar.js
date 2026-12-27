@@ -76,6 +76,8 @@ export function createToolbar(app) {
       ...store.project.patterns.map((p) => ({ label: p.name, swatch: p.color, checked: p.id === store.project.selected.pattern, action: () => store.selectPattern(p.id) })),
     ],
     VIEW: () => [
+      { label: 'Find a command…', shortcut: keymap.label('find-command'), action: () => actions.findCommand() },
+      { separator: true },
       { label: 'Browser', shortcut: keymap.label('browser'), checked: app.browserVisible(), action: actions.toggleBrowser },
       { label: 'Search browser…', shortcut: keymap.label('browser-search'), action: () => app.browser.focusSearch() },
       { label: 'Channel rack', shortcut: keymap.label('rack'), checked: wm.get('rack').visible, action: () => wm.get('rack').toggle() },
@@ -272,6 +274,12 @@ export function createToolbar(app) {
   const helpBtn = h('button', { class: 'tbtn tb-help', 'data-hint': 'Keyboard shortcuts (F1)', onClick: actions.showShortcuts }, icon('help'));
   const prefsBtn = h('button', { class: 'tbtn tb-prefs', 'data-hint': 'Settings — themes, colours and wallpaper (Ctrl+,)', onClick: () => actions.togglePreferences() }, icon('gear'));
 
+  const findKey = h('kbd', {}, keymap.label('find-command'));
+  keymap.on('change', () => { findKey.textContent = keymap.label('find-command'); });
+  const findBtn = h('button', { class: 'find-command', 'aria-haspopup': 'dialog', 'aria-label': 'Find a command or project item',
+    'data-hint': 'Find a command or jump to a channel, pattern, mixer track or marker', onClick: () => actions.findCommand() },
+  icon('search'), h('span', {}, 'Find command'), findKey);
+
   const updateBtn = h('button', { class: 'update-pill', hidden: true, onClick: () => actions.checkForUpdates() }, icon('export'), 'Update available');
 
   const projName = h('div', { class: 'hint-title' }, store.project.name);
@@ -333,7 +341,7 @@ export function createToolbar(app) {
     h('div', { class: 'brand' }, icon('studio'), 'OpenStudio'),
     h('div', { class: 'menubar' }, menuButtons),
     h('div', { class: 'tb-sep' }), hintPanel,
-    h('div', { class: 'tb-flex' }), updateBtn, statusEl,
+    h('div', { class: 'tb-flex' }), updateBtn, statusEl, findBtn,
     h('div', { class: 'tb-group utilities' }, undoBtn, redoBtn, h('div', { class: 'tb-sep' }), saveBtn, exportBtn, helpBtn, prefsBtn));
 
   const row2 = h('div', { class: 'tb-row tb-row2' },
@@ -494,5 +502,5 @@ export function createToolbar(app) {
     if (version) updateBtn.dataset.hint = `OpenStudio ${version} is available — click to download and install`;
   }
 
-  return { update, refreshProject, setBusy, setUpdateAvailable };
+  return { update, refreshProject, setBusy, setUpdateAvailable, typeTempo };
 }

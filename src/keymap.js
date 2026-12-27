@@ -20,6 +20,7 @@ export const COMMANDS = [
   ['export-wav', 'Export audio (WAV)', 'File', ['Ctrl+R']],
   ['export-mp3', 'Export audio (MP3, 320 kbps)', 'File', []],
   ['export-stems', 'Export stems', 'File', ['Ctrl+Shift+R']],
+  ['find-command', 'Find a command or project item', 'Windows', ['Ctrl+K']],
   ['playlist', 'Playlist', 'Windows', ['F5']],
   ['rack', 'Channel rack', 'Windows', ['F6']],
   ['piano', 'Piano roll', 'Windows', ['F7']],

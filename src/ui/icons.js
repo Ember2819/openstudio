@@ -4,6 +4,7 @@ const L = (body) => `<g fill="none" stroke="currentColor" stroke-width="1.5" str
 const ICONS = {
   studio: '<path d="M1 2h4v3H1zM6 2h4v3H6zM11 2h4v3h-4zM6 6.5h4v3H6zM1 11h4v3H1zM11 11h4v3h-4z"/><path fill="var(--green)" d="M1 6.5h4v3H1zM6 11h4v3H6z"/><path fill="var(--red)" d="M11 6.5h4v3h-4z"/>',
   star: L('<path d="m8 1.5 2 4.1 4.5.65-3.25 3.2.77 4.55L8 11.9 3.98 14l.77-4.55-3.25-3.2L6 5.6Z"/>'),
+  search: L('<circle cx="6.75" cy="6.75" r="4.9"/><path d="m10.4 10.4 3.8 3.8"/>'),
   graph: L('<path d="M2 13V9M6 13V3m4 10V6m4 7V2"/>'),
   // transport (solid)
   play: '<path d="M4.5 2.8v10.4a.5.5 0 0 0 .76.43l8.3-5.2a.5.5 0 0 0 0-.86l-8.3-5.2a.5.5 0 0 0-.76.43z"/>',
