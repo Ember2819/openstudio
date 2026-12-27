@@ -98,6 +98,7 @@ export const tools = [
     async run(a, app) {
       const { store, engine, transport } = app;
       // resolve everything first (audio needs decoding) so a bad entry changes nothing
+      const { project } = store;
       const planned = [];
       for (const [i, c] of a.clips.entries()) {
         playlistTrackOf(store, c.track);
@@ -109,8 +110,9 @@ export const tools = [
         } else if (c.type === 'audio') {
           if (!store.samples.has(c.sample)) fail(`${at}: no sample with id ${c.sample} — use import_sample`);
           const buf = await engine.ensureSample(c.sample);
+          if (project !== store.project) fail('The project changed while decoding clips. Try again.');
           if (!buf) fail(`${at}: sample ${c.sample} could not be decoded`);
-          planned.push({ type: 'audio', sampleId: c.sample, len: Math.max(1, Math.round(buf.duration / transport.stepDur)), ...(c.gain !== undefined ? { gain: c.gain } : {}) });
+          planned.push({ type: 'audio', sampleId: c.sample, len: Math.max(0.25, transport.tempo.stepsForDuration(c.start, buf.duration) - (c.offset ?? 0)), ...(c.gain !== undefined ? { gain: c.gain } : {}) });
         } else {
           if (c.automation === undefined) fail(`${at}: automation clips need automation`);
           planned.push({ type: 'auto', autoId: automationOf(store, c.automation).id, len: automationOf(store, c.automation).len });

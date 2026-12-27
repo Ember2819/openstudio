@@ -1,8 +1,9 @@
 import { h, clamp, shade, rgba, COLORS } from '../util.js';
+import { isAudioFile } from '../samples.js';
 import { icon } from './icons.js';
 import { mixerRouteItems } from './routemenu.js';
 import { showMenu } from './menu.js';
-import { promptDialog, formDialog } from './dialog.js';
+import { promptDialog, formDialog, messageDialog } from './dialog.js';
 import { markers, addMarker, removeMarker, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups, remapGroups } from '../playlistops.js';
 import { guessLoopBpm } from '../audio/stretch.js';
 import { createSnapSelect } from './snapselect.js';
@@ -35,7 +36,7 @@ const typeOf = (c) => c.type || 'pattern';
 const ZOOM_STEPS = 16;
 
 export function createPlaylist(app) {
-  const { store, wm, transport, engine } = app;
+  const { store, wm, transport } = app;
   const BAR = () => barSteps(store.project); // steps per bar / beat in the project's time signature
   const BEAT = () => beatSteps(store.project);
 
@@ -583,17 +584,6 @@ export function createPlaylist(app) {
   const patLen = (patId) => store.patternSteps(store.pattern(patId));
   const placeClip = (patId, track, start, len) => store.addClip({ type: 'pattern', pat: patId, track, start: Math.max(0, start), len });
 
-  /** Place an audio clip for a stored sample at the given position. */
-  async function placeAudio(sampleId, track, start) {
-    const buf = await engine.ensureSample(sampleId);
-    if (!buf) return null;
-    const len = Math.max(1, Math.round(buf.duration / stepSeconds()));
-    store.checkpoint();
-    const c = store.addClip({ type: 'audio', sampleId, track, start: Math.max(0, start), len });
-    store.emit('playlist');
-    return c;
-  }
-
   let drag = null;
   function beginDragEdit() {
     if (!drag.changed) store.checkpoint();
@@ -947,25 +937,26 @@ export function createPlaylist(app) {
     const sampleId = Number(e.dataTransfer.getData('text/openstudio-sample'));
     const libFile = e.dataTransfer.getData('text/openstudio-file');
     if (libFile) {
-      // a file from the browser's sample folders
-      try {
-        const data = await app.browser.readFile(libFile);
-        const id = store.addSample(libFile.split(/[\\/]/).pop(), data.slice(0));
-        await placeAudio(id, track, start);
-      } catch (err) { console.warn('Could not place the sample', err); }
+      await app.actions.importSamples([app.browser.audioFile(libFile)], { track, start });
     } else if (store.pattern(patId)) {
       store.checkpoint();
       placeClip(patId, track, start, patLen(patId));
       store.emit('playlist');
     } else if (store.samples.has(sampleId)) {
-      await placeAudio(sampleId, track, start);
+      await app.actions.importSamples([{ id: sampleId }], { track, start });
     } else {
-      for (const file of files) { // the event's own list is emptied once the first file has been awaited
-        if (/\.(mid|midi|rmi)$/i.test(file.name)) { await app.actions.importMidiFile(file, { track: track++, start }); continue; }
-        if (!/^audio\//.test(file.type) && !/\.(wav|mp3|ogg|flac|aiff?|aac|m4a)$/i.test(file.name)) continue;
-        const id = store.addSample(file.name, await file.arrayBuffer());
-        await placeAudio(id, track++, start);
+      const midi = files.filter((f) => /\.(mid|midi|rmi)$/i.test(f.name));
+      const audio = files.filter(isAudioFile);
+      if (midi.length + audio.length + track > PLAYLIST_TRACKS) {
+        messageDialog('Not enough playlist tracks', 'Drop these files higher in the playlist so each one has a track.');
+        return;
       }
+      const { session } = store;
+      for (const file of midi) {
+        await app.actions.importMidiFile(file, { track: track++, start });
+        if (store.session !== session) return;
+      }
+      if (audio.length) await app.actions.importSamples(audio, { track, start });
     }
   });
 
@@ -1103,5 +1094,5 @@ export function createPlaylist(app) {
     playhead.style.transform = `translateX(${x + PICKER_W + HEAD_W}px)`;
   }
 
-  return { win, update, placeAudio };
+  return { win, update };
 }

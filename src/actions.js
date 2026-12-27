@@ -1,5 +1,6 @@
 import { promptDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
 import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
+import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps, renderStems } from './audio/render.js';
 import { encodeWav } from './audio/wav.js';
@@ -281,25 +282,65 @@ export function createActions(app) {
       return items;
     },
 
-    /** Let the user choose audio files: [{ name, data }], empty when cancelled or unreadable. */
-    async pickSamples() { return await tryFile('Could not read the sample', () => window.studioAPI.openSamples()) ?? []; },
-
-    async addSamplerFromFile() {
-      const files = await a.pickSamples();
-      for (const f of files) {
-        const sampleId = store.addSample(f.name, f.data);
-        store.addChannel({ name: f.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId });
-      }
+    /** Decode outside the live project. A cancelled picker or failed batch imports nothing. */
+    async prepareSamples(files) {
+      const { project } = store;
+      return await tryFile('Could not import the audio', async () => {
+        const ready = [];
+        for (const file of files ?? await window.studioAPI.openSamples() ?? []) {
+          if (file.id != null) {
+            const sample = store.samples.get(file.id);
+            const buffer = await app.engine.ensureSample(file.id);
+            if (!sample || !buffer) throw new Error('The selected sample is unavailable.');
+            ready.push({ ...sample, id: file.id, buffer });
+          } else ready.push(await decodeImport(app.engine, file));
+          if (store.project !== project) return [];
+        }
+        return ready;
+      }) ?? [];
     },
 
-    /** Add audio files to the sample library (drag them onto the playlist from the browser). */
-    async importSamples() {
-      const files = await a.pickSamples();
-      for (const f of files) {
-        const id = store.addSample(f.name, f.data);
-        await app.engine.ensureSample(id);
+    async addSamplerFromFile(files, target = null) {
+      const ready = await a.prepareSamples(files);
+      if (!ready.length || (target && store.channel(target.id) !== target)) return;
+      store.transaction(() => {
+        ready.forEach((file, i) => {
+          const sampleId = file.id ?? store.addSample(file.name, file.data, file.buffer);
+          const name = sampleTitle(file.name);
+          if (!i && target?.type === 'sampler') {
+            Object.assign(target, { name, sampleId });
+            delete target.slices;
+            delete target.zones;
+          } else {
+            const ch = store._addChannel({ name, type: 'sampler', sampleId });
+            store.project.selected.channel = ch.id;
+          }
+        });
+        store.emit('channels');
+        store.emit('selection');
+      });
+    },
+
+    /** Add audio files to the project library, or drop them onto consecutive playlist tracks. */
+    async importSamples(files, place = null) {
+      const ready = await a.prepareSamples(files);
+      if (!ready.length) return [];
+      if (place && place.track + ready.length > store.project.playlist.tracks.length) {
+        messageDialog('Not enough playlist tracks', 'Drop these files higher in the playlist so each one has a track.');
+        return [];
       }
-      store.emit('sampleReady');
+      return store.transaction(() => {
+        const items = ready.map((file, i) => {
+          const sampleId = file.id ?? store.addSample(file.name, file.data, file.buffer);
+          if (!place) return sampleId;
+          const start = Math.max(0, place.start);
+          const len = transport.tempo.stepsForDuration(start, file.buffer.duration);
+          return store.addClip({ type: 'audio', sampleId, track: place.track + i, start, len });
+        });
+        if (place) store.emit('playlist');
+        store.emit('sampleReady');
+        return items;
+      });
     },
 
     async renameChannel(id) {
@@ -394,8 +435,7 @@ export function createActions(app) {
       const tempo = transport.tempo;
       const clips = takes.map(({ buffer, step }, i) => {
         const taken = [...store.samples.values()].filter((s) => /^Take \d+/.test(s.name)).length;
-        const id = store.addSample(`Take ${taken + 1}.wav`, encodeWav(buffer, { float: true }));
-        store.samples.get(id).buffer = buffer;
+        const id = store.addSample(`Take ${taken + 1}.wav`, encodeWav(buffer, { float: true }), buffer);
         const start = Math.round(step * 1000) / 1000;
         const len = Math.max(0.25, Math.round((tempo.stepAt(tempo.timeAt(start) + buffer.duration) - start) * 1000) / 1000);
         const track = firstFreeTrack(start, len);
@@ -466,8 +506,7 @@ export function createActions(app) {
       const pat = sel.length === 1 && sel[0].type === 'pattern' ? store.pattern(sel[0].pat) : null;
       const name = `${pat ? pat.name : 'Clips'} (audio).wav`;
       store.checkpoint();
-      const id = store.addSample(name, encodeWav(buf, { float: true }));
-      store.samples.get(id).buffer = buf;
+      const id = store.addSample(name, encodeWav(buf, { float: true }), buf);
       for (const c of sel) c.mute = true;
       const tempo = new TempoMap(renderStore);
       const len = Math.round((tempo.stepAt(tempo.timeAt(start) + buf.duration) - start) * 1000) / 1000;
@@ -593,13 +632,13 @@ export function createActions(app) {
       for (const file of files) {
         if (/\.(osp|flp|json)$/i.test(file.name)) { await a.openDroppedProject(file); return; }
       }
+      const { session } = store;
       for (const file of files) {
         if (/\.(mid|midi|rmi)$/i.test(file.name)) await a.importMidiFile(file);
-        else if (/^audio\//.test(file.type) || /\.(wav|mp3|ogg|flac|aiff?|m4a|aac)$/i.test(file.name)) {
-          const id = store.addSample(file.name, await file.arrayBuffer());
-          store.addChannel({ name: file.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id });
-        }
+        if (session !== store.session) return;
       }
+      const audio = files.filter(isAudioFile);
+      if (audio.length) await a.addSamplerFromFile(audio);
     },
 
     async exportWav() { return a.exportAudio('wav'); },

@@ -75,6 +75,12 @@ export class TempoMap {
     return cum[whole] + (step - whole) * this.stepDur(whole);
   }
 
+  /** Audio clips end at the last frame, including under a tempo ramp. */
+  stepsForDuration(start, seconds) {
+    const length = this.stepAt(this.timeAt(start) + seconds) - start;
+    return Math.max(0.25, Math.round(length * 1e6) / 1e6);
+  }
+
   /** The (fractional) step that sounds `seconds` after the song start. */
   stepAt(seconds) {
     this._refresh();

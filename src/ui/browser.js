@@ -121,16 +121,8 @@ export function createBrowser(app) {
       console.warn('Preview failed', err);
     }
   }
-  async function addFileAsChannel(file) {
-    try {
-      const data = await readFile(file);
-      const name = baseName(file);
-      const id = store.addSample(name, data.slice(0));
-      store.addChannel({ name: name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id });
-    } catch (err) {
-      messageDialog('Could not load the sample', err.message);
-    }
-  }
+  const audioFile = (path) => ({ name: baseName(path), arrayBuffer: () => readFile(path), buffer: lib.decoded.get(path) });
+  const addFileAsChannel = (path) => actions.addSamplerFromFile([audioFile(path)]);
   function fileNode(path) {
     return {
       label: baseName(path), icon: 'wave', dragFile: path, favorite: `file:${path}`,
@@ -434,5 +426,5 @@ export function createBrowser(app) {
   });
   splitter.addEventListener('lostpointercapture', () => { drag = null; });
 
-  return { render, readFile, focusSearch };
+  return { render, readFile, audioFile, focusSearch };
 }

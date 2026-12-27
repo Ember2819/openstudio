@@ -341,7 +341,7 @@ test('audio clips take their length from the sample', async () => {
   const id = app.store.addSample('loop.wav', new ArrayBuffer(8));
   const r = await call(app, 'add_clips', { clips: [{ type: 'audio', sample: id, track: 2, start: 8, gain: 0.5 }] });
   // fake sample is 2 s long at 130 bpm: 2 / (60/130/4) steps
-  assert.equal(r.added[0].length, Math.round(2 / app.transport.stepDur));
+  assert.ok(Math.abs(r.added[0].length * app.transport.stepDur - 2) < 1e-6, 'the last fraction of a step is audible');
   assert.deepEqual([r.added[0].sample, r.added[0].gain], [id, 0.5]);
 });
 

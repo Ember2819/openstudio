@@ -159,14 +159,7 @@ export function createSettings(app) {
     const canvas = h('canvas', { class: 'cs-wave', 'data-hint': 'Drag the start / end (and loop) markers. With slices: click a slice to hear it, drag a line to move it, double-click to add one, right-click a line to remove it.' });
     const load = h('button', { class: 'btn' }, icon('open'), s ? s.name : 'Load sample…');
     load.addEventListener('click', async () => {
-      const files = await actions.pickSamples();
-      if (!files.length) return;
-      store.checkpoint();
-      ch.sampleId = store.addSample(files[0].name, files[0].data);
-      ch.name = files[0].name.replace(/\.[^.]+$/, '');
-      delete ch.slices;
-      delete ch.zones; // a new single sample
-      store.emit('channels');
+      await actions.addSamplerFromFile(undefined, ch);
       render();
     });
     const root = h('button', { class: 'dd', 'data-hint': 'Root note: the key that plays the sample at its own pitch (with slices: the key of the first slice)' }, h('span', {}, `Root ${noteName(ch.rootPitch ?? 60)}`), h('span', { class: 'caret' }, '▼'));
@@ -229,8 +222,8 @@ export function createSettings(app) {
 
   /** Load samples as zones: roots come from the file names (checked by ear) and the key ranges meet halfway. */
   async function addZones(ch) {
-    const files = await actions.pickSamples();
-    if (!files.length) return;
+    const files = await actions.prepareSamples();
+    if (!files.length || store.channel(ch.id) !== ch) return;
     const zones = ch.zones?.map((z) => ({ ...z })) ?? [];
     if (!zones.length && ch.sampleId != null) {
       // the sample already loaded becomes the first zone
@@ -239,15 +232,18 @@ export function createSettings(app) {
       const root = (ch.rootPitch ?? 60) !== 60 || !s ? (ch.rootPitch ?? 60) : guessRoot(s.name, b && monoOf(b), b?.sampleRate ?? 44100, 60);
       zones.push({ sampleId: ch.sampleId, root });
     }
-    for (const f of files) {
-      const id = store.addSample(f.name, f.data);
-      const b = await engine.ensureSample(id).catch(() => null);
-      zones.push({ sampleId: id, root: guessRoot(f.name, b && monoOf(b), b?.sampleRate ?? 44100, 60) });
-    }
-    ch.sampleId ??= zones[0].sampleId;
-    if (!ch.zones && files.length > 1 && /^Sampler( \d+)?$/.test(ch.name)) ch.name = files[0].name.replace(/[\s_-]*[a-g](#|b)?-?\d?\.[^.]+$/i, '') || ch.name;
-    delete ch.slices;
-    setZones(ch, spreadZones(zones));
+    if (store.channel(ch.id) !== ch) return;
+    const roots = files.map((f) => guessRoot(f.name, monoOf(f.buffer), f.buffer.sampleRate, 60));
+    store.transaction(() => {
+      files.forEach((f, i) => {
+        const sampleId = store.addSample(f.name, f.data, f.buffer);
+        zones.push({ sampleId, root: roots[i] });
+      });
+      ch.sampleId ??= zones[0].sampleId;
+      if (!ch.zones && files.length > 1 && /^Sampler( \d+)?$/.test(ch.name)) ch.name = files[0].name.replace(/[\s_-]*[a-g](#|b)?-?\d?\.[^.]+$/i, '') || ch.name;
+      delete ch.slices;
+      setZones(ch, spreadZones(zones));
+    });
   }
 
   const KEY_LO = 21; // A0 .. C8: the piano range is what the strip shows

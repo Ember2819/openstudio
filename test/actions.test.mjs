@@ -129,3 +129,54 @@ test('a change of selection during a save leaves the file clean', async () => {
   assert.equal(await app.actions.saveProject(), true);
   assert.equal(app.store.dirty, false);
 });
+
+test('library-only imports and rack drops each undo the whole batch, including sample bytes', async () => {
+  const files = ['take1.wav', 'take2.wav'].map((name) => new File([new Uint8Array(32)], name));
+  const app = setup({ openSamples: async () => files });
+  const { store } = app;
+  const before = store.serialize();
+  await app.actions.importSamples();
+  assert.equal(store.dirty, true);
+  assert.equal(store.samples.size, 2);
+  assert.equal(store.project.channels.length, 4);
+  assert.ok(store.undo());
+  assert.equal(store.serialize(), before);
+  await app.actions.dropFiles(files);
+  assert.equal(store.project.channels.length, 6);
+  assert.equal(store.selectedChannel.name, 'take2');
+  assert.equal(store.samples.size, 2);
+  assert.ok(store.undo());
+  assert.equal(store.serialize(), before);
+});
+
+test('a bad drop or a project switch during decoding leaves nothing in the sample bank', async () => {
+  const app = setup();
+  const { store } = app;
+  const files = ['ok.wav', 'bad.wav'].map((name) => new File([new Uint8Array(32)], name));
+  let count = 0;
+  app.engine.decodeSample = async () => (++count === 1 ? { duration: 1 } : null);
+  await app.actions.dropFiles(files);
+  assert.match(dialogs.join(), /bad.wav/);
+  assert.equal(store.samples.size, 0);
+  assert.equal(store.dirty, false);
+  app.engine.decodeSample = async () => { store.resetToDefault(); return { duration: 1 }; };
+  await app.actions.importSamples(files);
+  assert.equal(store.samples.size, 0);
+  assert.equal(store.dirty, false);
+});
+
+test('playlist drops keep fractional durations and refuse to place clips outside the playlist', async () => {
+  const app = setup();
+  const { store, actions, transport } = app;
+  const files = ['one.wav', 'two.wav'].map((name) => new File([new Uint8Array(32)], name));
+  await actions.importSamples(files, { start: 1, track: 124 });
+  assert.match(dialogs.join(), /tracks/);
+  assert.equal(store.samples.size, 0);
+  assert.equal(store.dirty, false);
+  const clips = await actions.importSamples(files, { start: 1, track: 123 });
+  assert.deepEqual(clips.map((c) => c.track), [123, 124]);
+  assert.ok(Math.abs(clips[0].len * transport.stepDur - 2) < 1e-6);
+  store.undo();
+  assert.equal(store.project.playlist.clips.length, 0);
+  assert.equal(store.samples.size, 0);
+});
