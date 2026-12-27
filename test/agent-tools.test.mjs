@@ -548,3 +548,43 @@ test('transform_notes joins same-pitch notes and mirrors the resulting pitches',
   const flipped = await call(app, 'transform_notes', { channel, op: 'flip_vertical' });
   assert.deepEqual(flipped.notes.map((n) => [n.pitch, n.length]), [[67, 2], [60, 1]]);
 });
+
+test('edit_clips moves, trims, slips and slices with fractional steps and one undo for the batch', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const clip = store.addClip({ pat: store.currentPattern.id, track: 2, start: 8, len: 16, offset: 1 });
+  const before = store.snapshot();
+  const args = (action, fields) => ({ tool: 'edit_clips', arguments: { action, ids: [clip.id], ...fields } });
+  const edits = [
+    args('move', { steps: -2, tracks: -1 }),
+    args('trim_left', { steps: 0.5 }),
+    args('trim_right', { steps: -4 }),
+    args('slip', { steps: -2 }),
+    args('slice', { at: 7.25 }),
+  ];
+  await call(app, 'apply_edits', { edits, dryRun: true });
+  assert.equal(store.snapshot(), before);
+  await call(app, 'apply_edits', { edits });
+  const [a, b] = store.project.playlist.clips;
+  assert.deepEqual([a.id, a.start, a.track, a.len, a.offset], [clip.id, 6.5, 1, 0.75, 15.5]);
+  assert.deepEqual([b.start, b.track, b.len, b.offset], [7.25, 1, 10.75, 0.25]);
+  const { added } = await call(app, 'edit_clips', { action: 'slice', track: 1, at: 7.25 });
+  assert.equal(added.length, 0);
+  store.undo();
+  assert.equal(store.snapshot(), before);
+});
+
+test('edit_clips rejects an ambiguous or out-of-range move before modifying any clips', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const pair = [0, 124].map((track) => store.addClip({ track, pat: store.currentPattern.id, start: 0, len: 3.125 }));
+  const ids = pair.map((c) => c.id);
+  const before = store.snapshot();
+  for (const args of [
+    { action: 'move', tracks: 1 }, { action: 'move', steps: -1 }, { action: 'move' }, { action: 'slip' },
+    { action: 'duplicate', steps: 0 }, { action: 'remove', steps: 1 }, { action: 'slice' }, { action: 'slice', at: 1, tracks: 2 },
+  ]) await callFails(app, 'edit_clips', { ...args, ids });
+  assert.equal(store.snapshot(), before);
+  const result = await call(app, 'edit_clips', { ids, action: 'duplicate' });
+  assert.deepEqual(result.added.map((c) => c.start), [3.125, 3.125]);
+});

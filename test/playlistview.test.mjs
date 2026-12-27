@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laneHeight, clipBounds, overviewScale, fitSelection, playlistGrid, MIN_SCALE, MAX_SCALE } from '../src/ui/playlistview.js';
+import { clipBounds } from '../src/clipedit.js';
+import { laneHeight, overviewScale, fitSelection, playlistGrid, MIN_SCALE, MAX_SCALE } from '../src/ui/playlistview.js';
 
 test('short arrangements and four populated tracks fit at laptop sizes', () => {
   for (const [w, h] of [[478, 164], [882, 285], [1400, 560]]) {

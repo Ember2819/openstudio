@@ -2,7 +2,9 @@ import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../sche
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
-import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
+import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
+import { clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
+import { MAX_STEP } from '../../timeline.js';
 import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
 
@@ -191,17 +193,26 @@ export const tools = [
   {
     name: 'edit_clips',
     title: 'Edit clips',
-    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "group" (move selected clips together), "ungroup", "duplicate" (copies placed right after the originals, or `steps` later), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
+    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
     inputSchema: obj({
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
-      action: choice(['remove', 'group', 'ungroup', 'duplicate', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
-      steps: step('duplicate: offset in steps (default: the span of the selection)', { minimum: 0.25 }),
+      action: choice(['remove', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
+      steps: step('Signed step offset. Duplicate takes a positive offset or defaults to the selection span.', { minimum: -MAX_STEP }),
+      tracks: int('Move by this many tracks (positive is down)', { minimum: -124, maximum: 124 }),
+      at: step('Absolute position to slice at, in steps'),
     }, ['action']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Edit clips' },
     async run(a, app) {
       const { store } = app;
       if ((a.ids === undefined) === (a.track === undefined)) fail('Pass either ids or track');
+      if (a.action === 'slice' && a.at == null) fail('slice needs an absolute position in at');
+      if (a.action !== 'slice' && a.at != null) fail('at is only used by slice');
+      if (['slip', 'trim_left', 'trim_right'].includes(a.action) && a.steps == null) fail(`${a.action} needs steps`);
+      if (a.action === 'move' && a.steps == null && a.tracks == null) fail('move needs steps or tracks');
+      if (a.action !== 'move' && a.tracks != null) fail('tracks is only used by move');
+      if (a.action === 'duplicate' && a.steps != null && a.steps <= 0) fail('duplicate needs a positive step offset');
+      if (a.steps != null && !['slip', 'trim_left', 'trim_right', 'move', 'duplicate'].includes(a.action)) fail(`${a.action} does not take steps`);
       const all = store.project.playlist.clips;
       const sel = a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
       if (!sel.length) return { changed: 0 };
@@ -231,13 +242,37 @@ export const tools = [
             return { changed };
           }
           case 'duplicate': {
-            const start = Math.min(...sel.map((c) => c.start));
-            const end = Math.max(...sel.map((c) => c.start + c.len));
-            const span = a.steps ?? Math.max(1, Math.ceil(end - start - 1e-6));
-            const copies = sel.map((c) => store.addClip({ ...c, start: c.start + span }));
-            remapGroups(copies, store);
+            const { start, end } = clipBounds(sel);
+            const copies = copyClips(store, sel, a.steps ?? end - start);
             pruneGroups(store);
             return { added: copies.map(clipInfo) };
+          }
+          case 'slice': {
+            const added = [], updated = [];
+            for (const c of sel) {
+              const right = sliceClip(store, c, a.at);
+              if (right) { added.push(clipInfo(right)); updated.push(clipInfo(c)); }
+            }
+            return { added, updated };
+          }
+          case 'move': {
+            const { start, end, top, bottom } = clipBounds(sel);
+            const dx = a.steps ?? 0, dy = a.tracks ?? 0;
+            if (start + dx < 0 || end + dx > MAX_STEP || top + dy < 0 || bottom + dy > store.project.playlist.tracks.length)
+              fail('The move would place part of the selection outside the playlist');
+            for (const c of sel) { c.start += dx; c.track += dy; }
+            return { updated: sel.map(clipInfo) };
+          }
+          case 'slip': {
+            const map = new TempoMap(store, 'song');
+            const offsets = sel.map((c) => slipOffset(store, c, a.steps, map));
+            sel.forEach((c, i) => { c.offset = offsets[i]; });
+            return { updated: sel.map(clipInfo) };
+          }
+          case 'trim_left':
+          case 'trim_right': {
+            for (const c of sel) Object.assign(c, trimClip(store, c, a.action === 'trim_left' ? 'left' : 'right', a.steps));
+            return { updated: sel.map(clipInfo) };
           }
           case 'make_unique': {
             const made = [];
@@ -263,9 +298,11 @@ export const tools = [
             pruneGroups(store);
             return { added: made.map(clipInfo) };
           }
-          case 'fit_to_pattern':
-            for (const c of sel) if (c.type === 'pattern') { c.len = store.patternSteps(store.pattern(c.pat)); c.offset = 0; }
-            return { changed: sel.length };
+          case 'fit_to_pattern': {
+            const patterns = sel.filter((c) => c.type === 'pattern');
+            for (const c of patterns) { c.len = store.patternSteps(store.pattern(c.pat)); c.offset = 0; }
+            return { changed: patterns.length };
+          }
           default:
             for (const c of sel) c.mute = a.action === 'mute';
             return { changed: sel.length };

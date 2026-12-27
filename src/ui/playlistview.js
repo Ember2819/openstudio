@@ -8,17 +8,6 @@ export function laneHeight(height) {
   return clamp(Math.floor((height - 3) / 4), 36, 56);
 }
 
-export function clipBounds(clips) {
-  let start = Infinity, end = 0, top = Infinity, bottom = 0;
-  for (const c of clips) {
-    start = Math.min(start, c.start);
-    end = Math.max(end, c.start + c.len);
-    top = Math.min(top, c.track);
-    bottom = Math.max(bottom, c.track + 1);
-  }
-  return Number.isFinite(start) ? { start, end, top, bottom } : null;
-}
-
 /**
  * A short arrangement (including the demo) opens in full. Keep longer songs
  * editable on first open. The explicit fit command can zoom out much farther.
