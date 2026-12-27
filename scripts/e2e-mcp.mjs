@@ -15,20 +15,53 @@ const work = mkdtempSync(join(tmpdir(), 'openstudio-mcp-'));
 const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`, '--mcp-port=0']);
 // a process group of its own: xvfb-run does not pass signals on to the app
 const child = spawn(cmd, args, { cwd: root, detached: process.platform !== 'win32' });
-const stop = (signal) => { try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal); } catch { /* gone */ } };
+function stop(signal) {
+  if (!child.pid) return;
+  try {
+    if (process.platform === 'win32') child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch { /* process group already exited */ }
+}
 
-let log = '';
-const url = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error(`The app did not start the MCP server:\n${log.slice(-2000)}`)), 60000);
-  const onData = (d) => {
-    log += d;
-    const m = /\[mcp\] listening on (\S+)/.exec(log);
-    if (m) { clearTimeout(timer); resolve(m[1]); }
-  };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`The app exited early (${code}):\n${log.slice(-2000)}`)); });
-});
+// Include startup failures and interrupted runners in teardown. A detached
+// Xvfb, WebView and MCP server otherwise outlive the test process.
+const exited = new Promise((resolve) => child.once('close', resolve));
+let stopping;
+function shutdown() {
+  return stopping ??= (async () => {
+    stop('SIGTERM');
+    const grace = new Promise((resolve) => setTimeout(resolve, 3000).unref());
+    await Promise.race([exited, grace]);
+    stop('SIGKILL');
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  })();
+}
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  process.once(signal, () => shutdown().finally(() => process.exit(code)));
+}
+
+function serverUrl() {
+  return new Promise((resolve, reject) => {
+    let log = '', stdout = '';
+    const timer = setTimeout(() => reject(new Error(`The app did not start the MCP server:\n${log}`)), 60000);
+    const remember = (d) => { log = (log + d).slice(-2000); };
+    child.stderr.on('data', remember);
+    child.stdout.on('data', (d) => {
+      remember(d);
+      if (stdout === null) return;
+      // A pipe may deliver a URL split across reads, including mid-port.
+      stdout += d;
+      const m = /\[mcp\] listening on (\S+)\s/.exec(stdout);
+      if (m) { stdout = null; clearTimeout(timer); resolve(m[1]); }
+      else stdout = stdout.slice(-2000);
+    });
+    child.once('error', (err) => { clearTimeout(timer); reject(err); });
+    child.once('close', (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(`The app exited early (${signal ?? code}):\n${log}`));
+    });
+  });
+}
 
 const results = [];
 const ok = (name, cond, extra = '') => { results.push(cond); console.log(`${cond ? 'ok' : 'FAIL'} ${name}${cond ? '' : ` ${extra}`}`); };
@@ -36,6 +69,7 @@ const ok = (name, cond, extra = '') => { results.push(cond); console.log(`${cond
 const client = new Client({ name: 'openstudio-e2e', version: '1.0.0' });
 let failed = true;
 try {
+  const url = await serverUrl();
   // Exercise modern per-request metadata against the same live endpoint as
   // the handshake-based SDK client below.
   async function modern(method, params = {}) {
@@ -230,10 +264,7 @@ try {
   console.error(err.stack || err);
 } finally {
   await client.close().catch(() => {});
-  stop('SIGTERM');
-  await new Promise((res) => { child.once('exit', res); setTimeout(res, 3000); });
-  stop('SIGKILL');
-  rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await shutdown();
 }
 console.log(failed ? '\nMCP E2E FAILED' : '\nMCP E2E passed');
 process.exit(failed ? 1 : 0);
