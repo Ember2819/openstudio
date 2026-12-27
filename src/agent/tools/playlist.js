@@ -5,12 +5,42 @@ import { clipInfo } from '../describe.js';
 import { markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
 import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
 import { MAX_STEP } from '../../timeline.js';
+import { FADE_CURVES, FADE_KEYS, crossfade, crossfadePair, setFade } from '../../audio/clipfades.js';
 import { applyTiming, retimeAudio, sourceRange } from '../../audio/cliprange.js';
 import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TRACK = int('Playlist track, 0-124 (0 is the top track)', { minimum: 0, maximum: 124 });
+
+const TENSION = num('Curve bend from -1 (late) to 1 (early). Default 0.', { minimum: -1, maximum: 1 });
+const AUDIO_FIELDS = {
+  fadeInCurve: choice(FADE_CURVES, 'Fade-in shape'),
+  fadeOutCurve: choice(FADE_CURVES, 'Fade-out shape'),
+  fadeInTension: TENSION,
+  fadeOutTension: TENSION,
+  gain: num('Audio clip gain, 1 = unchanged', { minimum: 0, maximum: 4 }),
+  fadeIn: step('Audio clip fade-in length in steps (0 = none)'),
+  fadeOut: step('Audio clip fade-out length in steps (0 = none)'),
+  reverse: bool('Play the audio clip backwards'),
+  pitch: num('Audio clip pitch shift in semitones, keeping its length (0 = none)', { minimum: -24, maximum: 24 }),
+  stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off.', additionalProperties: false, properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
+};
+
+function applyAudioFields(clip, p) {
+  if (p.gain !== undefined) clip.gain = p.gain;
+  for (const key of FADE_KEYS) {
+    const curve = key + 'Curve', tension = key + 'Tension';
+    const duration = p[key] ?? clip[key];
+    if ((p[curve] != null || p[tension] != null) && !(duration > 0)) fail(`Give a positive ${key} length to set its curve.`);
+    if (p[key] != null || p[curve] != null || p[tension] != null) {
+      setFade(clip, key, duration, p[curve], p[tension]);
+    } else if (duration > clip.len) clip[key] = clip.len;
+  }
+  if (p.reverse !== undefined) { if (p.reverse) clip.reverse = true; else delete clip.reverse; }
+  if (p.pitch !== undefined) { if (p.pitch) clip.pitch = p.pitch; else delete clip.pitch; }
+  if (p.stretch !== undefined) { if (p.stretch) clip.stretch = { ...p.stretch }; else delete clip.stretch; }
+}
 
 const NEW_CLIP = obj({
   type: choice(['pattern', 'audio', 'automation'], 'What the clip plays'),
@@ -21,7 +51,7 @@ const NEW_CLIP = obj({
   start: step('Start in steps (16 per bar in 4/4)'),
   length: step('Length in steps (default: the pattern / sample / automation length)', { minimum: 0.000001 }),
   offset: step('Steps into the source where playback starts'),
-  gain: num('Audio clip gain, 1 = unchanged', { minimum: 0, maximum: 4 }),
+  ...AUDIO_FIELDS,
 }, ['type', 'track', 'start']);
 
 const CLIP_PATCH = obj({
@@ -31,13 +61,8 @@ const CLIP_PATCH = obj({
   length: step('New length in steps', { minimum: 0.000001 }),
   offset: step('Steps into the source where playback starts'),
   mute: bool('Mute the clip'),
-  gain: num('Audio clip gain', { minimum: 0, maximum: 4 }),
-  fadeIn: step('Audio clip fade-in length in steps (0 = none)'),
-  fadeOut: step('Audio clip fade-out length in steps (0 = none)'),
-  reverse: bool('Play the audio clip backwards'),
-  pitch: num('Audio clip pitch shift in semitones, keeping its length (0 = none)', { minimum: -24, maximum: 24 }),
   preserveSource: bool('When changing start or stretch on audio, keep the same recorded segment and fades. Omit length and offset. Default false.'),
-  stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off. Length stays fixed unless you also set length or preserveSource.', additionalProperties: false, properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
+  ...AUDIO_FIELDS,
 }, ['id']);
 
 export const tools = [
@@ -113,8 +138,11 @@ export const tools = [
       for (const [i, c] of a.clips.entries()) {
         playlistTrackOf(store, c.track);
         const at = `clips[${i}]`;
-        for (const [field, type] of Object.entries({ pattern: 'pattern', sample: 'audio', gain: 'audio', automation: 'automation' })) {
+        for (const [field, type] of Object.entries({ pattern: 'pattern', sample: 'audio', automation: 'automation' })) {
           if (c[field] !== undefined && c.type !== type) fail(`${at}.${field} is for ${type} clips only.`);
+        }
+        if (c.type !== 'audio') {
+          for (const key of Object.keys(AUDIO_FIELDS)) if (c[key] !== undefined) fail(`${at}.${key} is for audio clips only.`);
         }
         if (c.type === 'pattern') {
           if (c.pattern === undefined) fail(`${at}: pattern clips need pattern`);
@@ -126,7 +154,7 @@ export const tools = [
           app.signal?.throwIfAborted();
           if (!buf) fail(`${at}: sample ${c.sample} could not be decoded`);
           if (c.length == null) lengths.set(i, buf.duration);
-          planned.push({ type: 'audio', sampleId: c.sample, len: 0.25, ...(c.gain !== undefined ? { gain: c.gain } : {}) });
+          planned.push({ type: 'audio', sampleId: c.sample, len: 1e-6 });
         } else {
           if (c.automation === undefined) fail(`${at}: automation clips need automation`);
           planned.push({ type: 'auto', autoId: automationOf(store, c.automation).id, len: automationOf(store, c.automation).len });
@@ -142,8 +170,13 @@ export const tools = [
         const map = new TempoMap(store, 'song');
         for (const [i, duration] of lengths) {
           const clip = added[i];
-          clip.len = map.stepsForDuration(clip.start, duration, clip.offset);
+          const sourceTempo = a.clips[i].stretch?.bpm;
+          const consumed = sourceTempo ? clip.offset * 15 / sourceTempo : map.timeAt(clip.start) - map.timeAt(clip.start - clip.offset);
+          if (!(consumed < duration)) fail(`clips[${i}].offset starts beyond the recording.`);
+          clip.len = sourceTempo ? Math.max(1e-6, duration * sourceTempo / 15 - clip.offset)
+            : map.stepsForDuration(clip.start, duration, clip.offset);
         }
+        added.forEach((clip, i) => { if (clip.type === 'audio') applyAudioFields(clip, a.clips[i]); });
         return added.map(clipInfo);
       });
       store.emit('playlist');
@@ -166,7 +199,7 @@ export const tools = [
         if (p.track !== undefined) playlistTrackOf(store, p.track);
         if (p.preserveSource && (p.length !== undefined || p.offset !== undefined)) fail('Omit length and offset with preserveSource.');
         if (clip.type !== 'audio') {
-          for (const key of ['gain', 'fadeIn', 'fadeOut', 'reverse', 'pitch', 'stretch', 'preserveSource']) {
+          for (const key of [...Object.keys(AUDIO_FIELDS), 'preserveSource']) {
             if (p[key] !== undefined) fail(`${key} is only available on audio clips.`);
           }
         }
@@ -188,15 +221,7 @@ export const tools = [
         const destination = new TempoMap(store, 'song');
         for (const { p, clip, range } of targets) {
           if (range) applyTiming(clip, retimeAudio(clip, destination, { stretch: p.stretch, range }));
-          if (p.gain !== undefined) clip.gain = p.gain;
-          for (const k of ['fadeIn', 'fadeOut']) {
-            const duration = p[k] ?? clip[k];
-            if (duration > 0) clip[k] = Math.min(duration, clip.len);
-            else delete clip[k];
-          }
-          if (p.reverse !== undefined) { if (p.reverse) clip.reverse = true; else delete clip.reverse; }
-          if (p.pitch !== undefined) { if (p.pitch) clip.pitch = p.pitch; else delete clip.pitch; }
-          if (p.stretch !== undefined) { if (p.stretch) clip.stretch = { mode: p.stretch.mode, bpm: p.stretch.bpm }; else delete clip.stretch; }
+          if (clip.type === 'audio') applyAudioFields(clip, p);
         }
         store.emit('playlist');
       });
@@ -206,19 +231,22 @@ export const tools = [
   {
     name: 'edit_clips',
     title: 'Edit clips',
-    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
+    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
     inputSchema: obj({
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
-      action: choice(['remove', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
+      action: choice(['remove', 'crossfade', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
       steps: step('Signed step offset. Duplicate takes a positive offset or defaults to the selection span.', { minimum: -MAX_STEP }),
       tracks: int('Move by this many tracks (positive is down)', { minimum: -124, maximum: 124 }),
       at: step('Absolute position to slice at, in steps'),
+      curve: choice(FADE_CURVES, 'Crossfade curve (default equalPower)'),
+      tension: TENSION,
     }, ['action']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Edit clips' },
     async run(a, app) {
       const { store } = app;
       if ((a.ids === undefined) === (a.track === undefined)) fail('Pass either ids or track');
+      if (a.action !== 'crossfade' && (a.curve != null || a.tension != null)) fail('curve and tension are for crossfade only.');
       if (a.action === 'slice' && a.at == null) fail('slice needs an absolute position in at');
       if (a.action !== 'slice' && a.at != null) fail('at is only used by slice');
       if (['slip', 'trim_left', 'trim_right'].includes(a.action) && a.steps == null) fail(`${a.action} needs steps`);
@@ -228,6 +256,13 @@ export const tools = [
       if (a.steps != null && !['slip', 'trim_left', 'trim_right', 'move', 'duplicate'].includes(a.action)) fail(`${a.action} does not take steps`);
       const all = store.project.playlist.clips;
       const sel = a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
+      if (a.action === 'crossfade') {
+        const pair = sel.length === 2 && crossfadePair(...sel);
+        if (!pair) fail('Select two overlapping audio clips. One must start and end earlier than the other.');
+        edit(store, () => crossfade(pair, a.curve, a.tension));
+        store.emit('playlist');
+        return { overlap: pair.overlap, updated: [clipInfo(pair.left), clipInfo(pair.right)] };
+      }
       if (!sel.length) return { changed: 0 };
       if (a.action === 'group' && sel.length < 2) fail('Select at least two distinct clips to group');
       if (a.action === 'render_to_audio') {

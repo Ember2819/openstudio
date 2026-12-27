@@ -153,6 +153,27 @@ to keep working in steps.
 {"clips":[{"id":24,"start":32,"stretch":{"mode":"stretch","bpm":92.5},"preserveSource":true}]}
 ```
 
+### Control clip fades
+
+`add_clips` and `update_clips` accept `gain` (linear, 0–4), `pitch` (semitones), `reverse`, `stretch`
+and fades on audio. Use `fadeIn` or `fadeOut` for lengths in steps, including fractional steps.
+Set the length to zero to remove that fade. The corresponding `fadeInCurve` or `fadeOutCurve` is
+`linear`, `smooth` or `equalPower`. For each side, tension runs from −1 to 1 with zero at the
+default shape. A positive `fadeInTension` gives a faster attack. A positive `fadeOutTension`
+holds a higher level until closer to the end.
+
+Crossfade two overlapping audio clips using `edit_clips`. The earlier clip has to end first.
+The shared duration sets both fades, with mirrored tension. The curve defaults to equal power.
+The clips can sit on different tracks. The outer fades stay intact.
+
+```json
+{"action":"crossfade","ids":[24,27],"curve":"smooth","tension":0.3}
+```
+
+When slicing through a fade, the result may include a read-only `fadeInRange` or `fadeOutRange`.
+These are the fractions of the original curve played by this piece, measured from the quiet edge.
+Setting a new fade replaces that partial shape.
+
 ### Audition and edit a sample
 
 Use `import_sample` or `get_project` to find the source id. `edit_sample` uses frames in the

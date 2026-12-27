@@ -19,6 +19,22 @@ export function setFade(clip, key, length, curve = clip[key + 'Curve'], tension 
   if (tension) clip[key + 'Tension'] = tension;
 }
 
+/** A crossfade spans exactly the shared time between an outgoing and an incoming recording. */
+export function crossfadePair(a, b) {
+  if (a?.type !== 'audio' || b?.type !== 'audio') return null;
+  const [left, right] = a.start < b.start ? [a, b] : [b, a];
+  const end = left.start + left.len;
+  const overlap = end - right.start;
+  return left.start < right.start && overlap > 1e-6 && end < right.start + right.len ? { left, right, overlap } : null;
+}
+
+export function crossfade(pair, curve = 'equalPower', tension = 0) {
+  // The second side runs backwards. Negating its tension keeps the bend
+  // complementary for both constant-level and equal-power transitions.
+  setFade(pair.left, 'fadeOut', pair.overlap, curve, -tension);
+  setFade(pair.right, 'fadeIn', pair.overlap, curve, tension);
+}
+
 export function writePhase(clip, key, a, b) {
   if (a === 0 && b === 1) delete clip[key + 'Range'];
   else clip[key + 'Range'] = [a, b];

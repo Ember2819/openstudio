@@ -52,8 +52,11 @@ export function clipInfo(c) {
   else if (c.type === 'audio') {
     out.sample = c.sampleId;
     out.gain = c.gain ?? 1;
-    if (c.fadeIn) out.fadeIn = c.fadeIn;
-    if (c.fadeOut) out.fadeOut = c.fadeOut;
+    for (const k of ['fadeIn', 'fadeOut']) {
+      if (!c[k]) continue;
+      out[k] = c[k];
+      for (const suffix of ['Curve', 'Tension', 'Range']) if (c[k + suffix] != null) out[k + suffix] = c[k + suffix];
+    }
     if (c.reverse) out.reverse = true;
     if (c.stretch) out.stretch = c.stretch;
     if (c.pitch) out.pitch = c.pitch;

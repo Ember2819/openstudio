@@ -117,3 +117,48 @@ test('a simultaneous MCP update resolves natural lengths after changing the temp
   ] });
   for (const [key, value] of Object.entries(sourceRange(audio, m))) close(expected[key], value);
 });
+
+test('an agent can prepare a stretched clip pair and crossfade it in a single reversible edit', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const sample = store.addSample('Take', new ArrayBuffer(8));
+  const before = store.snapshot();
+  const edits = [
+    { tool: 'add_clips', as: 'takes', arguments: { clips: [
+      { type: 'audio', sample, track: 0, start: 2.5, offset: 1, stretch: { mode: 'stretch', bpm: 90 },
+        fadeIn: 2, fadeInCurve: 'smooth', fadeInTension: 0.3, reverse: true, pitch: 1.25 },
+      { type: 'audio', sample, track: 1, start: 10.125, length: 7, gain: 0.7 },
+    ] } },
+    { tool: 'edit_clips', arguments: { action: 'crossfade', tension: 0.5, ids: [
+      { $ref: 'takes.added.1.id' }, { $ref: 'takes.added.0.id' },
+    ] } },
+  ];
+  const draft = await call(app, 'apply_edits', { edits, dryRun: true });
+  assert.equal(store.snapshot(), before);
+  const result = await call(app, 'apply_edits', { edits, expectedRevision: draft.revision });
+  assert.deepEqual(result.results, draft.results);
+  const [left, right] = result.results[1].value.updated;
+  assert.equal(result.results[1].value.overlap, 3.375);
+  assert.deepEqual([left.length, left.pitch, left.reverse, left.fadeInCurve, left.fadeInTension], [11, 1.25, true, 'smooth', 0.3]);
+  assert.deepEqual([left.fadeOut, left.fadeOutCurve, left.fadeOutTension], [3.375, 'equalPower', -0.5]);
+  assert.deepEqual([right.fadeIn, right.fadeInCurve, right.fadeInTension], [3.375, 'equalPower', 0.5]);
+  assert.equal(right.gain, 0.7);
+  assert.equal(store.undoStack.length, 1);
+  assert.ok(store.undo());
+  assert.equal(store.snapshot(), before);
+});
+
+test('crossfade and clip shape errors are specific and keep the session unchanged', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const sample = store.addSample('Take', new ArrayBuffer(8));
+  const a = store.addClip({ type: 'audio', sampleId: sample, track: 0, start: 0, len: 12 });
+  const b = store.addClip({ type: 'audio', sampleId: sample, track: 0, start: 12, len: 12 });
+  const before = store.snapshot();
+  assert.match(await callFails(app, 'edit_clips', { ids: [a.id, b.id], action: 'crossfade' }), /overlapping/);
+  assert.match(await callFails(app, 'update_clips', { clips: [{ id: a.id, fadeInCurve: 'smooth' }] }), /positive fadeIn/);
+  assert.match(await callFails(app, 'add_clips', { clips: [{ type: 'audio', sample, start: 0, track: 2, offset: 128 }] }), /beyond/);
+  assert.match(await callFails(app, 'add_clips', { clips: [{ type: 'pattern', pattern: store.currentPattern.id, start: 0, track: 2, pitch: 2 }] }), /audio/);
+  assert.equal(store.snapshot(), before);
+  assert.equal(store.undoStack.length, 0);
+});

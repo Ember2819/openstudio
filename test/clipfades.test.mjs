@@ -4,7 +4,7 @@ import { Store } from '../src/state.js';
 import { sliceClip } from '../src/clipedit.js';
 import { TempoMap } from '../src/tempo.js';
 import { valueToNorm } from '../src/automation.js';
-import { audioJoins, setFade } from '../src/audio/clipfades.js';
+import { audioJoins, crossfade, crossfadePair, setFade } from '../src/audio/clipfades.js';
 import { clipEnvelope } from '../src/audio/clipgain.js';
 
 function setup() {
@@ -87,4 +87,26 @@ test('loading a damaged envelope drops malformed phase data before scheduling', 
   assert.equal(c.fadeOut, undefined);
   assert.equal(c.fadeOutCurve, undefined);
   assert.ok(Number.isFinite(clipEnvelope(0.3, c.len, c)));
+});
+
+test('crossfades keep level or power complementary for every supported bend', () => {
+  const left = { type: 'audio', start: 1.25, len: 10.5, fadeIn: 1 };
+  const right = { type: 'audio', start: 8, len: 10, fadeOut: 2 };
+  const pair = crossfadePair(right, left);
+  assert.equal(pair.overlap, 3.75);
+  for (const curve of ['linear', 'smooth', 'equalPower']) for (const tension of [-1, -0.7, 0, 0.33, 1]) {
+    crossfade(pair, curve, tension);
+    assert.equal(left.fadeIn, 1);
+    assert.equal(right.fadeOut, 2);
+    const power = curve === 'equalPower' ? 2 : 1;
+    for (let i = 0; i <= 100; i++) {
+      const x = pair.overlap * i / 100;
+      const a = clipEnvelope(right.start + x - left.start, left.len, left);
+      const b = clipEnvelope(x, right.len, right);
+      assert.ok(Math.abs(a ** power + b ** power - 1) < 1e-10);
+    }
+  }
+  for (const b of [{ start: 11.75 }, { start: 1.25 }, { len: 2 }, { type: 'pattern' }]) {
+    assert.equal(crossfadePair(left, { ...right, ...b }), null);
+  }
 });
