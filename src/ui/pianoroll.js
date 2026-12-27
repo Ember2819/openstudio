@@ -143,7 +143,7 @@ export function createPianoRoll(app) {
     ]);
   });
   const status = h('span', { class: 'pr-status', role: 'status' });
-  win.titleExtra.append(chanBtn, status, h('span', { class: 'tb-flex' }),
+  win.titleExtra.append(chanBtn, status, h('span', { class: 'tb-flex' }), app.follow.button(),
     h('div', { class: 'tb-group pr-zoom' }, zoomOut, fit, zoomIn));
 
   const toolbar = h('div', { class: 'pr-toolbar' },
@@ -165,6 +165,7 @@ export function createPianoRoll(app) {
   const scroller = h('div', { class: 'pr-scroller', role: 'application', 'aria-label': 'Piano roll notes' }, spacer);
   const gridWrap = h('div', { class: 'pr-gridwrap' }, cGrid, scroller);
   overlayScrollbars(scroller, { host: gridWrap });
+  app.follow.watch(win.body, '.pr-scroller, .pr-vel');
   scrollingToolbar(toolbar);
   const playhead = h('div', { class: 'pr-playhead' });
   const overlay = h('div', { class: 'pr-overlay' }, playhead);
@@ -231,7 +232,7 @@ export function createPianoRoll(app) {
   }
 
   function setView(view, remember = true) {
-    if (remember) previousView = captureView();
+    if (remember) { previousView = captureView(); app.follow.suspend(); }
     S.px = view.scale;
     S.rowH = view.row;
     updateSpacer();
@@ -926,6 +927,7 @@ export function createPianoRoll(app) {
   app.on('pianoJump', ({ step, pitch }) => {
     layout();
     openingView = null;
+    app.follow.suspend();
     scroller.scrollLeft = step * S.px - sizes.gw / 2;
     scroller.scrollTop = centeredPitch(pitch ?? chan()?.rootPitch ?? 60, S.rowH, sizes.gh);
     invalidate();
@@ -941,10 +943,9 @@ export function createPianoRoll(app) {
     const { pos, ghost } = transport.patternPlayhead();
     playhead.classList.toggle('ghost', ghost);
     playhead.style.display = 'block';
-    const x = pos * S.px - scroller.scrollLeft;
     const vw = scroller.clientWidth;
-    // follow the real playhead; the dimmed marker never drags the grid around
-    if (!ghost && transport.playing && (x > vw - 30 || x < 0)) scroller.scrollLeft = Math.max(0, pos * S.px - 60);
+    // Only an audible instance can move the grid.
+    if (!ghost && transport.playing && document.activeElement !== scroller) app.follow.move(scroller, pos * S.px, vw);
     const vx = pos * S.px - scroller.scrollLeft;
     playhead.style.display = vx < 0 || vx > vw ? 'none' : 'block';
     playhead.style.transform = `translateX(${vx + KEYS_W}px)`;

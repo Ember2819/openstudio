@@ -2,6 +2,7 @@ import { h, clamp, rgba, COLORS, fmtDb } from '../util.js';
 import { acceptsAudio, droppedAudio, droppedId } from '../samples.js';
 import { icon } from './icons.js';
 import { clipColors } from './clipcolors.js';
+import { arrangementOverview } from './arrangementoverview.js';
 import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { messageDialog } from './dialog.js';
@@ -107,18 +108,18 @@ export function createPlaylist(app) {
   }, icon('pattern'), selPatLabel, icon('chevronDown'));
   const selectionStatus = h('span', { class: 'pl-selection', role: 'status' });
   const status = h('span', { class: 'pr-status pl-status', role: 'status' });
-  win.titleExtra.append(status, h('span', { class: 'tb-flex' }));
+  win.titleExtra.append(status, h('span', { class: 'tb-flex' }), app.follow.button());
 
   const handles = createClipHandles(app, S, invalidate);
   const automation = playlistAutomation(app, S, invalidate);
+  const overviewSpace = h('div', { class: 'tb-flex pl-map-space' });
   const toolbar = h('div', { class: 'pr-toolbar' },
     pickerToggle,
     h('div', { class: 'pr-sep' }),
     h('div', { class: 'tb-group pl-tools', role: 'group', 'aria-label': 'Playlist tools' }, toolBtns),
     h('div', { class: 'pr-sep' }),
     createSnapSelect(app), handles.button,
-    selPat, selectionStatus,
-    h('div', { class: 'tb-flex' }),
+    selPat, selectionStatus, overviewSpace,
     h('div', { class: 'tb-group pl-zoom' }, zoomOut, fit, zoomIn));
 
   const picker = h('div', { class: 'pl-picker', id: 'playlist-patterns', role: 'group', 'aria-label': 'Pattern picker' });
@@ -130,6 +131,7 @@ export function createPlaylist(app) {
   const scroller = h('div', { class: 'pr-scroller', role: 'application', 'aria-label': 'Playlist arrangement' }, spacer);
   const gridWrap = h('div', { class: 'pr-gridwrap' }, cGrid, scroller);
   overlayScrollbars(scroller, { host: gridWrap });
+  app.follow.watch(win.body, '.pr-scroller');
   scrollingToolbar(toolbar);
   const playhead = h('div', { class: 'pr-playhead' });
   const overlay = h('div', { class: 'pl-overlay' }, playhead);
@@ -147,6 +149,19 @@ export function createPlaylist(app) {
 
   const g = { grid: cGrid.getContext('2d'), ruler: cRuler.getContext('2d') };
   const sizes = { gw: 0, gh: 0 };
+  const overview = arrangementOverview(store, overviewSpace, {
+    read: () => ({ left: scroller.scrollLeft / pxStep(), span: sizes.gw / pxStep(), width: sizes.gw }),
+    move(left, span, remember) {
+      app.follow.suspend();
+      if (remember) previousView = captureView();
+      openingEnd = null;
+      S.scale = clamp(sizes.gw / span, MIN_SCALE, MAX_SCALE);
+      updateSpacer();
+      scroller.scrollLeft = left * pxStep();
+      invalidate();
+    },
+    fit: () => fitView(), restore: restoreView, invalidate,
+  });
 
   function layout() {
     const gw = gridWrap.clientWidth;
@@ -183,6 +198,7 @@ export function createPlaylist(app) {
     spacer.style.height = `${PLAYLIST_TRACKS * trackHeight}px`;
   }
   function zoom(f, anchorX = sizes.gw / 2) {
+    app.follow.suspend();
     const worldStep = (scroller.scrollLeft + anchorX) / pxStep();
     openingEnd = null;
     S.scale = clamp(S.scale * f, MIN_SCALE, MAX_SCALE);
@@ -204,6 +220,7 @@ export function createPlaylist(app) {
     return { scale: S.scale, row: manualHeight, left: scroller.scrollLeft, y: scroller.scrollTop, openingEnd };
   }
   function setView(view) {
+    app.follow.suspend();
     previousView = captureView();
     openingEnd = view.openingEnd ?? null;
     S.scale = view.scale;
@@ -332,6 +349,7 @@ export function createPlaylist(app) {
     if (selected !== selectionStatus.textContent) selectionStatus.textContent = selected;
     const summary = cursor.draw();
     if (status.textContent !== summary) status.textContent = summary;
+    overview.draw();
     drawGrid();
     ruler.draw(sizes.gw);
     positionHeaders();
@@ -1293,18 +1311,17 @@ export function createPlaylist(app) {
     // song mode with something to play (an empty song falls back to the edited pattern, which has no place on the grid)
     const show = transport.effectiveMode === 'song';
     playhead.style.display = show ? 'block' : 'none';
-    if (!show) return;
+    if (!show) { overview.playhead(null); return; }
     const pos = transport.position();
-    let x = pos * pxStep() - scroller.scrollLeft;
-    if (transport.playing && !cursor.active() && (x > scroller.clientWidth - 30 || x < 0)) {
-      scroller.scrollLeft = Math.max(0, pos * pxStep() - 60);
-      x = pos * pxStep() - scroller.scrollLeft;
-    }
+    overview.playhead(pos);
+    if (transport.playing && !cursor.active()) app.follow.move(scroller, pos * pxStep(), scroller.clientWidth);
+    const x = pos * pxStep() - scroller.scrollLeft;
     playhead.style.display = x < 0 || x > scroller.clientWidth ? 'none' : 'block';
     playhead.style.transform = `translateX(${x}px)`;
   }
 
   function reveal(clip) {
+    app.follow.suspend();
     win.show();
     selectClip(clip);
     const x = clip.start * pxStep(), y = clip.track * trackHeight;

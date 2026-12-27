@@ -118,6 +118,9 @@ export function createToolbar(app) {
       { label: 'Playlist', shortcut: keymap.label('playlist'), checked: wm.get('playlist').visible, action: () => wm.get('playlist').toggle() },
       { label: 'Mixer', shortcut: keymap.label('mixer'), checked: wm.get('mixer').visible, action: () => wm.get('mixer').toggle() },
       { separator: true },
+      { label: 'Follow playback', checked: app.follow.active(), shortcut: keymap.label('follow'), action: app.follow.toggle },
+      { label: 'Playback scrolling', submenu: app.follow.menu },
+      { separator: true },
       { label: 'Reset window layout', action: () => wm.resetLayout() },
     ],
     OPTIONS: () => [

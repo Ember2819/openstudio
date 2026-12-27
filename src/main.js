@@ -8,6 +8,7 @@ import { snapSize } from './ui/snap.js';
 import { Transport } from './audio/transport.js';
 import { WindowManager } from './ui/windows.js';
 import { installWorkspace } from './ui/workspace.js';
+import { createFollow } from './ui/follow.js';
 import { createToolbar } from './ui/toolbar.js';
 import { createChannelRack } from './ui/channelrack.js';
 import { createPianoRoll } from './ui/pianoroll.js';
@@ -81,6 +82,7 @@ app.input = createInput(app);
 app.appearance = appearance;
 
 // the toolbar must exist first so windows are laid out against the real desktop size
+app.follow = createFollow(app.transport);
 app.toolbar = createToolbar(app);
 const updater = createUpdater(app);
 app.actions.checkForUpdates = () => updater.check();

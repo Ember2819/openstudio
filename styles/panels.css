@@ -110,6 +110,15 @@
 .pr-chan .pr-chan-name { flex: 1; text-align: left; text-overflow: ellipsis; overflow: hidden; }
 .pr-status { min-width: 0; color: var(--text-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .win-title-extra .pr-status { flex: 0 1 auto; }
+.tl-follow {
+  height: 23px; display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim);
+  font-size: 11px; border: 0; background: transparent; padding: 0 6px; border-radius: var(--radius);
+}
+.tl-follow .ico { width: 14px; height: 14px; }
+.tl-follow.on { color: var(--accent); background: var(--sel-fill); }
+.tl-follow.suspended { text-decoration: underline dotted; text-underline-offset: 3px; }
+.tl-follow:hover { background: var(--hover); color: var(--text); }
+@container piano (max-width: 680px) { .tl-follow span { display: none; } }
 .pr-zoom .tbtn { background: transparent; border-color: transparent; }
 .pr-zoom .tbtn:hover { background: var(--hover); }
 .pr-zoom .pr-fit { width: auto; gap: 5px; padding: 0 6px; font-size: 11px; }
@@ -279,6 +288,19 @@
   .pl-tools .tbtn { width: auto; padding: 0 7px; gap: 5px; }
   .pl-tools .tbtn span { display: inline; font-size: 11.5px; }
 }
+.pl-map-space { container: overview / inline-size; min-width: 0; display: flex; justify-content: flex-end; }
+.pl-map {
+  position: relative; width: 100%; max-width: 460px; height: 25px; overflow: hidden;
+  border-radius: 3px; background: var(--inset); cursor: grab; touch-action: none;
+}
+@container overview (max-width: 108px) { .pl-map { display: none; } }
+.pl-map canvas { display: block; opacity: .82; }
+.pl-map-view {
+  position: absolute; inset-block: 0; min-width: 3px; border: 1px solid var(--text-dim);
+  border-inline-width: 2px; background: rgba(150,165,175,.14); pointer-events: none; border-radius: 2px;
+}
+.pl-map:hover .pl-map-view, .pl-map:focus-visible .pl-map-view { border-color: var(--text); }
+.pl-map-play { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--green); pointer-events: none; }
 .pl-zoom .pl-fit { width: auto; gap: 5px; padding: 0 8px; font-size: 11px; }
 .pl-corner {
   display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 10px;

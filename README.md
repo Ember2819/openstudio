@@ -112,6 +112,12 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   Tab to the clip list and use the arrows to visit clips by time or track. **Shift** and arrows move a selection.
   **F2** edits placement and trim. **Enter** opens the source. Use **Ctrl+Shift+L** to set a precise ruler range,
   then **Ctrl+Insert** to insert space, **Ctrl+Delete** to close the gap or **Ctrl+Shift+B** to repeat the section.
+- **Song overview**. Drag the box above the Playlist to pan, pull its edges to zoom, or Shift-drag
+  across the bars you want to see. Double-click to fit the song. With the overview focused, use the
+  arrows to move a bar, **+** and **−** to zoom and **Enter** to fit.
+- **Follow**. Use the button on either timeline or **Scroll Lock** to follow playback in the Playlist,
+  Piano roll and Channel rack. Right-click the button for page turns or continuous scrolling. Moving
+  the view by hand while playing pauses following. Click **Follow** to resume or stop and restart.
 - **Fit tempo**. Right-click an audio clip and choose **Detect tempo and fit**, or use **Fit tempo**
   inside clip properties. Compare pulse estimates from the first 90 seconds, tap along to the source
   or type the intended length in bars. Choose whether pitch follows speed. Fitting preserves trims and
@@ -254,6 +260,7 @@ Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and 
 | <kbd>P</kbd> <kbd>B</kbd> <kbd>D</kbd> <kbd>T</kbd> <kbd>C</kbd> <kbd>E</kbd> | Draw, Paint, Delete, Mute, Slice, Select with the typing piano off |
 | <kbd>S</kbd> / <kbd>N</kbd> | Slip in the playlist / Drum paint in the piano roll with the typing piano off |
 | <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Zoom in / out in either timeline |
+| <kbd>Scroll Lock</kbd> | Toggle playback scrolling |
 | <kbd>F5</kbd> <kbd>F6</kbd> <kbd>F7</kbd> <kbd>F9</kbd> | Playlist, Channel rack, Piano roll, Mixer |
 | <kbd>Z</kbd>…<kbd>M</kbd> / <kbd>Q</kbd>…<kbd>U</kbd> | Play the selected channel from the keyboard |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> | Undo / redo |

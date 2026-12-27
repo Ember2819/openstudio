@@ -114,7 +114,7 @@ export function appShortcut(combo) {
 const CODE_KEYS = {
   ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', BracketLeft: '[', BracketRight: ']',
   Comma: ',', Period: '.', Minus: '-', Equal: '=', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: '\'', Backquote: '`',
-  Space: 'Space', Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+  ScrollLock: 'ScrollLock', Space: 'Space', Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
   Delete: 'Delete', Backspace: 'Backspace', Insert: 'Insert', NumpadAdd: 'Num+', NumpadSubtract: 'Num-', Escape: 'Escape',
 };
 /** Physical key name of an event ("H", "1", "[", "Left", "F5"), or null for bare modifiers. */

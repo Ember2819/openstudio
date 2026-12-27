@@ -71,6 +71,7 @@ export function createChannelRack(app) {
   win.body.append(scroll, instructions(rowsEl,
     'Use the arrow keys to move, Shift and up or down to select rows, Space to toggle a step, Enter to edit notes and Escape to return to playback shortcuts.'));
   overlayScrollbars(scroll, { host: win.body });
+  app.follow.watch(win.body, '.cr-pads, .cr-leds, .cr-graph');
   win.body.classList.add('cr-body');
   scroll.style.setProperty('--pad-width', `${PAD_WIDTH}px`);
   scroll.style.setProperty('--pad-gap', `${PAD_GAP}px`);
@@ -605,7 +606,14 @@ export function createChannelRack(app) {
     let cur = -1;
     if (transport.playing) {
       const { pos, ghost } = transport.patternPlayhead(viewport.count);
-      if (!ghost) cur = Math.floor(pos);
+      if (!ghost) {
+        cur = Math.floor(pos);
+        if (app.follow.active() && scroll.scrollWidth > scroll.clientWidth && !rowsEl.contains(document.activeElement)) {
+          const { count, group } = viewport;
+          const grid = previewGrid({ first: 0, end: count, group }, ledsEl.offsetWidth - 12);
+          app.follow.move(scroll, grid.x(pos), scroll.clientWidth - header.firstChild.offsetWidth);
+        }
+      }
     }
     if (cur >= 0) cur = cur >= viewport.first && cur < viewport.end ? cur - viewport.first : -1;
     if (cur === lastLed) return; // nothing to move
