@@ -1,12 +1,9 @@
 import { clamp, h, noteName } from '../util.js';
 import { padAudible, padName, padNumber } from '../audio/pads.js';
-import { isAudioFile } from '../samples.js';
+import { acceptsAudio, droppedAudio } from '../samples.js';
 import { showMenu } from './menu.js';
 
 const source = 'pads';
-const dropTypes = ['text/openstudio-file', 'text/openstudio-sample', 'Files'];
-const accepts = (e) => dropTypes.some((t) => e.dataTransfer?.types.includes(t));
-
 // Keep the buttons mounted while changing selection and editing a sound.
 // Each finger owns a separate note until its own pointer is released.
 export function createPadGrid(app, ch, state, { select, load, menu, edit }) {
@@ -91,7 +88,7 @@ export function createPadGrid(app, ch, state, { select, load, menu, edit }) {
       showMenu(menu(), e.clientX, e.clientY, { trigger: btn });
     });
     btn.addEventListener('dragover', (e) => {
-      if (!accepts(e)) return;
+      if (!acceptsAudio(e.dataTransfer)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       btn.classList.add('drop');
@@ -99,11 +96,8 @@ export function createPadGrid(app, ch, state, { select, load, menu, edit }) {
     btn.addEventListener('dragleave', (e) => { if (!btn.contains(e.relatedTarget)) btn.classList.remove('drop'); });
     btn.addEventListener('drop', (e) => {
       btn.classList.remove('drop');
-      if (!accepts(e)) return;
-      const dt = e.dataTransfer;
-      const file = dt.getData('text/openstudio-file');
-      const id = dt.getData('text/openstudio-sample');
-      const files = file ? [app.browser.audioFile(file)] : id ? [{ id: Number(id) }] : [...dt.files].filter(isAudioFile);
+      if (!acceptsAudio(e.dataTransfer)) return;
+      const files = droppedAudio(e.dataTransfer, app.browser);
       if (!files.length) return;
       e.preventDefault();
       select(index());

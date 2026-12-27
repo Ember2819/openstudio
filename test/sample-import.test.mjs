@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { acceptsAudio, droppedAudio, droppedId } from '../src/samples.js';
 import { makeApp, call, callFails } from './agent-fixture.mjs';
 
 function setup() {
@@ -123,4 +124,30 @@ test('a slice analysis cannot overwrite edits made during decoding', async () =>
   assert.match(await callFails(app, 'slice_sample', { channel: ch.id, mode: 'auto' }), /changed/);
   assert.deepEqual(ch.slices, [0, 0.5]);
   assert.equal(store.undoStack.length, 0);
+});
+
+test('desktop audio, project id zero, patterns and file-library drags remain distinct', () => {
+  const wav = { name: 'Mic.wav' };
+  const dt = { types: ['Files'], files: [wav, { name: 'Piano.mid', type: 'audio/midi' }], getData: () => '' };
+  assert.ok(acceptsAudio(dt));
+  assert.equal(droppedId(dt, 'sample'), null);
+  assert.equal(droppedId(dt, 'pattern'), null);
+  assert.deepEqual(droppedAudio(dt), [wav]);
+  dt.getData = (kind) => kind === 'text/openstudio-sample' ? '0' : '';
+  assert.equal(droppedId(dt, 'pattern'), null);
+  assert.deepEqual(droppedAudio(dt), [{ id: 0 }]);
+  dt.getData = (kind) => kind === 'text/openstudio-file' ? '/recording.wav' : '';
+  assert.deepEqual(droppedAudio(dt, { audioFile: (path) => ({ path }) }), [{ path: '/recording.wav' }]);
+});
+
+test('invalid sampler and loop boundaries are refused without changing the project', async () => {
+  const app = setup();
+  const sampleId = app.store.addSample('test.wav', new ArrayBuffer(8));
+  const ch = app.store._addChannel({ type: 'sampler', name: 'Test', sampleId });
+  const original = app.store.snapshot();
+  for (const params of [{ start: 0.82, end: 0.19 }, { loopStart: 0.5, loopEnd: 0.5 }]) {
+    assert.match(await callFails(app, 'update_channel', { channel: ch.id, params }), /before/);
+    assert.equal(app.store.snapshot(), original);
+    assert.equal(app.store.undoStack.length, 0);
+  }
 });

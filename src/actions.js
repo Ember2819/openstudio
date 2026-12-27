@@ -396,8 +396,13 @@ export function createActions(app) {
     },
 
     async addSamplerFromFile(files, target = null) {
+      const before = target?.type === 'sampler' ? JSON.stringify(target) : null;
       const ready = await a.prepareSamples(files);
       if (!ready.length || (target && store.channel(target.id) !== target)) return;
+      if (before && JSON.stringify(target) !== before) {
+        messageDialog('Load sample', 'Sampler changed during import. Check the channel and try again.');
+        return;
+      }
       store.transaction(() => {
         ready.forEach((file, i) => {
           const sampleId = file.id ?? store.addSample(file.name, file.data, file.buffer);

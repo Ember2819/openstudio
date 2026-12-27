@@ -1,5 +1,5 @@
 import { h, clamp, rgba, COLORS } from '../util.js';
-import { isAudioFile } from '../samples.js';
+import { acceptsAudio, droppedAudio, droppedId } from '../samples.js';
 import { icon } from './icons.js';
 import { clipColors } from './clipcolors.js';
 import { createTrackHeaders } from './playlisttracks.js';
@@ -1120,10 +1120,7 @@ export function createPlaylist(app) {
   picker.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
   // drag & drop: patterns, library samples, and audio files from the desktop
-  const accepts = (e) => {
-    const t = e.dataTransfer.types;
-    return t.includes('text/openstudio-pattern') || t.includes('text/openstudio-sample') || t.includes('text/openstudio-file') || t.includes('Files');
-  };
+  const accepts = (e) => e.dataTransfer.types.includes('text/openstudio-pattern') || acceptsAudio(e.dataTransfer);
   scroller.addEventListener('dragover', (e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
   scroller.addEventListener('drop', async (e) => {
     if (!accepts(e)) return;
@@ -1135,20 +1132,14 @@ export function createPlaylist(app) {
     const sz = snap();
     const start = snapFloor(w.x / pxStep(), sz || 1);
     let track = trackAt(w.y);
-    const patId = Number(e.dataTransfer.getData('text/openstudio-pattern'));
-    const sampleId = Number(e.dataTransfer.getData('text/openstudio-sample'));
-    const libFile = e.dataTransfer.getData('text/openstudio-file');
-    if (libFile) {
-      await app.actions.importSamples([app.browser.audioFile(libFile)], { track, start });
-    } else if (store.pattern(patId)) {
+    const patId = droppedId(e.dataTransfer, 'pattern');
+    if (patId != null && store.pattern(patId)) {
       store.checkpoint();
       placeClip(patId, track, start, patLen(patId));
       store.emit('playlist');
-    } else if (store.samples.has(sampleId)) {
-      await app.actions.importSamples([{ id: sampleId }], { track, start });
     } else {
       const midi = files.filter((f) => /\.(mid|midi|rmi)$/i.test(f.name));
-      const audio = files.filter(isAudioFile);
+      const audio = droppedAudio(e.dataTransfer, app.browser);
       if (midi.length + audio.length + track > PLAYLIST_TRACKS) {
         messageDialog('Not enough playlist tracks', 'Drop these files higher in the playlist so each one has a track.');
         return;

@@ -1,12 +1,15 @@
 import { h, noteName, rgba } from '../util.js';
+import { acceptsAudio, droppedAudio } from '../samples.js';
 import { showToast } from './toast.js';
 import { assignSlices, sampleOnsets, equalSlices } from '../audio/slicing.js';
 import { guessRoot, spreadZones } from '../audio/zones.js';
 import { icon } from './icons.js';
 import { createDrumPads } from './drumpads.js';
+import { instrumentControls } from './instrumentcontrols.js';
+import { samplerWave } from './samplerwave.js';
 import { createKnob } from './knob.js';
 import { showMenu } from './menu.js';
-import { PARAM_META, ENGINES, ENGINE_PRESETS, defaultParams } from '../audio/instruments.js';
+import { ENGINES, ENGINE_PRESETS, defaultParams } from '../audio/instruments.js';
 import { sizeCanvas } from './draw.js';
 import { T, appearance } from '../theme.js';
 
@@ -22,7 +25,7 @@ export function createSettings(app) {
   });
   win.body.classList.add('cs-body');
 
-  let chId = null, editor = null;
+  let chId = null, editor = null, wave = null, controls = null;
   const padMemory = new Map();
   let session = store.session;
   let knobs = new Map(); // param key (or 'vol' / 'pan') -> knob, to follow changes made elsewhere
@@ -47,12 +50,15 @@ export function createSettings(app) {
     const wasKit = !!editor;
     editor?.dispose();
     editor = null;
+    wave?.dispose();
+    wave = controls = null;
     win.body.replaceChildren();
+    win.body.classList.toggle('cs-sampling', ch?.type === 'sampler');
     win.body.classList.toggle('cs-pads', ch?.type === 'pads');
     if (!ch) { win.setTitle('Channel settings'); return; }
     win.setTitle(`Channel settings — ${ch.name}`);
 
-    const nameBtn = h('button', { class: 'btn cs-name', style: { borderLeft: `4px solid ${ch.color}` } }, icon(iconFor(ch)), ch.name);
+    const nameBtn = h('button', { class: 'btn cs-name', style: { borderLeft: `4px solid ${ch.color}` } }, icon(iconFor(ch)), h('span', { title: ch.name }, ch.name));
     nameBtn.addEventListener('click', () => actions.renameChannel(ch.id));
 
     const vol = createKnob({ value: ch.vol, min: 0, max: 1, def: 0.78, size: 38, label: 'Volume', target: { kind: 'channel', id: ch.id, param: 'vol' }, fmt: (v) => `${Math.round((v / 0.78) * 100)}%`, onStart: () => store.checkpoint(), onChange: (v) => { ch.vol = v; store.emit('channelMix'); } });
@@ -81,42 +87,20 @@ export function createSettings(app) {
     }
     if (ch.type === 'sampler') win.body.append(samplerPanel(ch));
 
-    const grid = h('div', { class: 'cs-grid' });
-    for (const meta of PARAM_META[ch.type]) {
-      if (meta.type === 'select') {
-        const btn = h('button', { class: 'dd' }, h('span', {}, meta.labels?.[ch.params[meta.key]] ?? ch.params[meta.key]), h('span', { class: 'caret' }, '▼'));
-        btn.addEventListener('click', () => {
-          const r = btn.getBoundingClientRect();
-          showMenu(meta.options.map((o) => ({ label: meta.labels?.[o] ?? o, checked: ch.params[meta.key] === o, action: () => { store.checkpoint(); ch.params[meta.key] = o; touch(); render(); } })), r.left, r.bottom);
-        });
-        grid.append(h('div', { class: 'cs-param' }, btn, h('span', {}, meta.label)));
-      } else if (meta.type === 'toggle') {
-        const b = h('button', { class: `btn cs-toggle${ch.params[meta.key] ? ' on' : ''}` }, ch.params[meta.key] ? 'On' : 'Off');
-        b.addEventListener('click', () => { store.checkpoint(); ch.params[meta.key] = !ch.params[meta.key]; touch(); render(); });
-        grid.append(h('div', { class: 'cs-param' }, b, h('span', {}, meta.label)));
-      } else {
-        const k = createKnob({
-          value: ch.params[meta.key], min: meta.min, max: meta.max, def: meta.def, size: 42, log: meta.log, step: meta.step || 0,
-          label: meta.label, fmt: meta.fmt, onStart: () => store.checkpoint(),
-          target: { kind: 'chparam', id: ch.id, key: meta.key },
-          onChange: (v) => { ch.params[meta.key] = v; touch(); },
-        });
-        knobs.set(meta.key, k);
-        grid.append(h('div', { class: 'cs-param' }, k, h('span', {}, meta.label)));
+    controls = instrumentControls(store, ch);
+    win.body.append(controls.grid);
+    const test = h('button', { class: 'btn cs-test' }, icon('play'), 'Test note');
+    test.addEventListener('click', () => engine.preview(ch, ch.rootPitch ?? 60, 0.85, 0.6));
+    head.querySelector('.tb-flex').after(test);
+    if (!wm.tiling && !win.maximized) {
+      const room = wm.desktop.clientHeight;
+      const rows = Math.ceil(controls.count / 6);
+      const want = Math.min(room, 125 + rows * 91 + (ch.type === 'sampler' ? 166 + (ch.zones ? 42 : 0) : 0));
+      if (win.h < want) {
+        win.setRect(win.x, win.y, win.w, want);
+        win.clampToDesktop();
       }
     }
-    win.body.append(grid);
-    // engines with many parameters (organ, FM, synth) need more room than the default window gives
-    if (!wm.tiling) {
-      const rows = Math.ceil(PARAM_META[ch.type].length / 6);
-      const room = (document.getElementById('desktop')?.clientHeight ?? 700) - 24;
-      const want = Math.min(room, 170 + rows * 90 + (ch.type === 'sampler' ? 150 + (ch.zones ? 42 : 0) : 0));
-      if (win.h < want) win.setRect(win.x, Math.max(0, Math.min(win.y, room - want)), win.w, want);
-    }
-
-    const test = h('button', { class: 'btn cs-test' }, icon('play'), 'Test note');
-    test.addEventListener('click', () => engine.preview(ch, 60, 0.85, 0.6));
-    win.body.append(h('div', { class: 'cs-foot' }, test));
   }
 
   /** Preset chooser for SoundFont channels (instrument family → preset, or drum kit → piece). */
@@ -177,12 +161,11 @@ export function createSettings(app) {
 
   function samplerPanel(ch) {
     const s = store.samples.get(ch.sampleId);
-    const canvas = h('canvas', { class: 'cs-wave', 'data-hint': 'Drag the start / end (and loop) markers. With slices: click a slice to hear it, drag a line to move it, double-click to add one, right-click a line to remove it.' });
-    const load = h('button', { class: 'btn' }, icon('open'), s ? s.name : 'Load sample…');
-    load.addEventListener('click', async () => {
-      await actions.addSamplerFromFile(undefined, ch);
-      render();
-    });
+    wave = samplerWave(app, ch, s, setSlices);
+    const { canvas } = wave;
+    const load = h('button', { class: 'btn cs-load', 'data-hint': 'Load a sample or drop audio on the waveform' },
+      icon('open'), h('span', { title: s?.name }, s ? s.name : 'Load sample…'));
+    load.addEventListener('click', () => actions.addSamplerFromFile(undefined, ch));
     const root = h('button', { class: 'dd', 'data-hint': 'Root note: the key that plays the sample at its own pitch (with slices: the key of the first slice)' }, h('span', {}, `Root ${noteName(ch.rootPitch ?? 60)}`), h('span', { class: 'caret' }, '▼'));
     root.addEventListener('click', () => {
       const r = root.getBoundingClientRect();
@@ -228,12 +211,26 @@ export function createSettings(app) {
     const edit = h('button', { class: 'btn', disabled: !s, onClick: () => actions.editSample(ch.sampleId,
       zoned || ch.slices?.length ? undefined : { kind: 'sampler', channel: ch.id }) }, icon('wave'), 'Edit sample');
     const tools = h('div', { class: 'cs-sampler-tools' }, load, edit, ...(zoned ? [] : [root, sliceBtn]), zonesBtn);
-    const wrap = h('div', { class: 'cs-sampler' }, canvas, tools);
-    requestAnimationFrame(() => drawWave(canvas, s, ch));
-    waveInteraction(canvas, s, ch);
+    const wrap = h('div', { class: 'cs-sampler' }, tools, canvas);
+    wrap.addEventListener('dragover', (e) => {
+      if (!acceptsAudio(e.dataTransfer)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      wrap.classList.add('drop');
+    });
+    wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) wrap.classList.remove('drop'); });
+    wrap.addEventListener('drop', (e) => {
+      wrap.classList.remove('drop');
+      if (!acceptsAudio(e.dataTransfer)) return;
+      const files = droppedAudio(e.dataTransfer, app.browser);
+      if (!files.length) return;
+      e.preventDefault();
+      if (e.shiftKey) addZones(ch, files);
+      else actions.addSamplerFromFile(files, ch);
+    });
     if (zoned) {
       const map = h('canvas', { class: 'cs-keymap', 'data-hint': 'Zones across the keyboard — click to hear a key, right-click a zone to change its root or velocity range or remove it' });
-      wrap.insertBefore(map, tools);
+      wrap.append(map);
       requestAnimationFrame(() => drawKeymap(map, ch));
       keymapInteraction(map, ch);
     }
@@ -256,8 +253,9 @@ export function createSettings(app) {
   };
 
   /** Load samples as zones: roots come from the file names (checked by ear) and the key ranges meet halfway. */
-  async function addZones(ch) {
-    const files = await actions.prepareSamples();
+  async function addZones(ch, input) {
+    const previous = JSON.stringify(ch);
+    const files = await actions.prepareSamples(input);
     if (!files.length || store.channel(ch.id) !== ch) return;
     const zones = ch.zones?.map((z) => ({ ...z })) ?? [];
     if (!zones.length && ch.sampleId != null) {
@@ -268,10 +266,11 @@ export function createSettings(app) {
       zones.push({ sampleId: ch.sampleId, root });
     }
     if (store.channel(ch.id) !== ch) return;
+    if (JSON.stringify(ch) !== previous) { showToast('Sampler changed during import. Check the zones and try again.'); return; }
     const roots = files.map((f) => guessRoot(f.name, monoOf(f.buffer), f.buffer.sampleRate, 60));
     store.transaction(() => {
       files.forEach((f, i) => {
-        const sampleId = store.addSample(f.name, f.data, f.buffer);
+        const sampleId = f.id ?? store.addSample(f.name, f.data, f.buffer);
         zones.push({ sampleId, root: roots[i] });
       });
       ch.sampleId ??= zones[0].sampleId;
@@ -350,126 +349,13 @@ export function createSettings(app) {
     if (buffer) setSlices(ch, sampleOnsets(buffer, { reverse: ch.params.reverse, sensitivity }));
   }
 
-  /** Markers on the waveform: start / end / loop points, or slice lines. */
-  function waveInteraction(canvas, s, ch) {
-    let drag = null;
-    const fracAt = (e) => { const r = canvas.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
-    const near = (e, f) => Math.abs((fracAt(e) - f) * canvas.getBoundingClientRect().width) < 6;
-    const markers = () => {
-      if (ch.slices?.length) return ch.slices.map((f, i) => ({ key: i, f })).filter((m) => m.key > 0);
-      const out = [{ key: 'start', f: ch.params.start || 0 }, { key: 'end', f: ch.params.end ?? 1 }];
-      if (ch.params.loop) out.push({ key: 'loopStart', f: ch.params.loopStart ?? 0 }, { key: 'loopEnd', f: ch.params.loopEnd ?? 1 });
-      return out;
-    };
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!s?.buffer || e.button !== 0) return;
-      const hit = markers().find((m) => near(e, m.f));
-      if (hit) {
-        store.checkpoint();
-        canvas.setPointerCapture(e.pointerId);
-        drag = hit.key;
-        return;
-      }
-      if (ch.slices?.length) {
-        // audition the slice under the pointer
-        const f = fracAt(e);
-        let i = 0;
-        while (i + 1 < ch.slices.length && ch.slices[i + 1] <= f) i++;
-        engine.preview(ch, (ch.rootPitch ?? 60) + i, 0.85, 2);
-      }
-    });
-    canvas.addEventListener('pointermove', (e) => {
-      if (drag == null) { canvas.style.cursor = s?.buffer && markers().some((m) => near(e, m.f)) ? 'ew-resize' : ''; return; }
-      const f = fracAt(e);
-      if (typeof drag === 'number') {
-        const lo = ch.slices[drag - 1] + 0.002;
-        const hi = (ch.slices[drag + 1] ?? 1) - 0.002;
-        ch.slices[drag] = Math.round(Math.min(hi, Math.max(lo, f)) * 1e5) / 1e5;
-      } else {
-        const p = ch.params;
-        if (drag === 'start') p.start = Math.min(f, (p.end ?? 1) - 0.01, 0.95);
-        else if (drag === 'end') p.end = Math.max(f, (p.start || 0) + 0.01, 0.05);
-        else if (drag === 'loopStart') p.loopStart = Math.min(f, (p.loopEnd ?? 1) - 0.01);
-        else if (drag === 'loopEnd') p.loopEnd = Math.max(f, (p.loopStart ?? 0) + 0.01);
-      }
-      store.dirty = true;
-      drawWave(canvas, s, ch);
-    });
-    const end = () => { if (drag != null) { drag = null; touch(); render(); } };
-    canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('dblclick', (e) => {
-      if (!ch.slices?.length) return;
-      const f = fracAt(e);
-      if (f >= 0.99999 || ch.slices.some((x) => Math.abs(x - f) < 0.004)) return;
-      setSlices(ch, [...ch.slices, Math.round(f * 1e5) / 1e5].sort((a, b) => a - b));
-    });
-    canvas.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      const hit = ch.slices?.length ? markers().find((m) => near(e, m.f)) : null;
-      if (hit) setSlices(ch, ch.slices.filter((_, i) => i !== hit.key));
-    });
-  }
-
-  function drawWave(canvas, s, ch) {
-    const w = canvas.clientWidth || 560;
-    const hh = 90;
-    const ctx = canvas.getContext('2d');
-    sizeCanvas(canvas, ctx, w, hh);
-    ctx.fillStyle = T.waveBg;
-    ctx.fillRect(0, 0, w, hh);
-    if (!s?.buffer) {
-      ctx.fillStyle = T.textDim;
-      ctx.font = '12px "Noto Sans", sans-serif';
-      ctx.fillText(s ? 'Decoding…' : 'No sample loaded', 12, hh / 2 + 4);
-      return;
-    }
-    const data = s.buffer.getChannelData(0);
-    const step = Math.max(1, Math.floor(data.length / w));
-    ctx.fillStyle = ch.color;
-    for (let x = 0; x < w; x++) {
-      let min = 1, max = -1;
-      for (let i = 0; i < step; i++) { const v = data[x * step + i] || 0; if (v < min) min = v; if (v > max) max = v; }
-      ctx.fillRect(x, hh / 2 - max * (hh / 2 - 3), 1, Math.max(1, (max - min) * (hh / 2 - 3)));
-    }
-    ctx.font = '10px "Noto Sans", sans-serif';
-    ctx.textBaseline = 'top';
-    if (ch.slices?.length) {
-      ch.slices.forEach((f, i) => {
-        const x = Math.round(f * w) + 0.5;
-        ctx.strokeStyle = T.accent;
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, hh); ctx.stroke();
-        ctx.fillStyle = T.text;
-        ctx.fillText(noteName((ch.rootPitch ?? 60) + i), x + 3, 3);
-      });
-      return;
-    }
-    const p = ch.params;
-    const sx = (p.start || 0) * w;
-    const ex = (p.end ?? 1) * w;
-    ctx.fillStyle = 'rgba(0,0,0,.5)';
-    ctx.fillRect(0, 0, sx, hh);
-    ctx.fillRect(ex, 0, w - ex, hh);
-    if (p.loop) {
-      const lx = (p.loopStart ?? 0) * w;
-      const rx = (p.loopEnd ?? 1) * w;
-      ctx.fillStyle = rgba(T.accent, 0.12);
-      ctx.fillRect(lx, 0, rx - lx, hh);
-      ctx.strokeStyle = T.accent;
-      for (const x of [lx, rx]) { ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, hh); ctx.stroke(); }
-      ctx.fillStyle = T.text;
-      ctx.fillText('loop', lx + 3, hh - 13);
-    }
-    ctx.strokeStyle = T.text;
-    for (const x of [sx, ex]) { ctx.beginPath(); ctx.moveTo(Math.round(Math.min(w - 1, x)) + 0.5, 0); ctx.lineTo(Math.round(Math.min(w - 1, x)) + 0.5, hh); ctx.stroke(); }
-  }
-
   // a MIDI controller, automation editing or an agent changed a value: move the knobs, don't rebuild
   store.on('channelParams', (id) => {
     const ch = channel();
     if (!win.visible || id !== chId || !ch) return;
     editor?.syncParams();
-    for (const [key, k] of knobs) if (ch.params[key] !== undefined && typeof ch.params[key] === 'number') k.setValue(ch.params[key]);
+    controls?.refresh();
+    wave?.refresh();
   });
   store.on('channelMix', () => {
     const ch = channel();
@@ -480,14 +366,16 @@ export function createSettings(app) {
   store.on('selection', () => { if (win.visible && store.selectedChannel && store.selectedChannel.id !== chId) { chId = store.selectedChannel.id; render(); } });
   store.on('channels', () => { if (win.visible) render(); });
   appearance.on('change', () => { if (win.visible) render(); });
-  store.on('soundfontReady', () => { if (win.visible && !editor) render(); });
-  store.on('sampleReady', () => { if (win.visible && !editor) render(); });
+  store.on('soundfontReady', () => { if (win.visible && channel()?.type === 'sf') render(); });
+  store.on('sampleReady', (id) => { if (win.visible && channel()?.sampleId === id) wave?.refresh(); });
   store.on('project', () => {
     if (session !== store.session) { padMemory.clear(); session = store.session; }
     if (win.visible) { chId = store.selectedChannel?.id ?? null; render(); }
   });
-  win.on('hide', () => { editor?.dispose(); editor = null; });
-  win.on('show', () => { if (!editor && channel()?.type === 'pads') render(); });
+  win.on('hide', () => { editor?.dispose(); editor = null; wave?.dispose(); wave = null; });
+  win.on('show', () => {
+    if (!editor && !wave && ['sampler', 'pads'].includes(channel()?.type)) render();
+  });
 
   return { open, win, update: () => { if (win.visible && !win.collapsed) editor?.update(); } };
 }

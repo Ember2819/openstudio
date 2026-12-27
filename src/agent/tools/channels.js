@@ -65,6 +65,10 @@ function resolvePiece(kit, piece) {
 function applyParams(ch, params) {
   const meta = PARAM_META[ch.type] || [];
   for (const [key, value] of Object.entries(params)) ch.params[key] = checkParam(meta, key, value, `${ch.type} channels`);
+  if (ch.type === 'sampler') {
+    if (ch.params.start >= ch.params.end) fail('Set sample start before end.');
+    if (ch.params.loopStart >= ch.params.loopEnd) fail('Set loopStart before loopEnd.');
+  }
 }
 
 function touched(store, ch) {

@@ -2,7 +2,7 @@ import { h, COLORS, clamp } from '../util.js';
 import { noteStep } from '../stepedit.js';
 import { MAX_EDIT_NOTES } from '../notetools.js';
 import { messageDialog } from './dialog.js';
-import { isAudioFile } from '../samples.js';
+import { acceptsAudio, droppedAudio } from '../samples.js';
 import { icon } from './icons.js';
 import { createKnob } from './knob.js';
 import { showMenu, showMenuBelow } from './menu.js';
@@ -222,17 +222,13 @@ export function createChannelRack(app) {
 
   // drop samples (browser sample folders, the project's samples, or files from the desktop): onto a sampler row it
   // replaces that channel's sample, anywhere else it makes a new sampler channel
-  const dropTypes = ['text/openstudio-file', 'text/openstudio-sample', 'Files'];
-  scroll.addEventListener('dragover', (e) => { if (dropTypes.some((t) => e.dataTransfer.types.includes(t))) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  scroll.addEventListener('dragover', (e) => { if (acceptsAudio(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
   scroll.addEventListener('drop', async (e) => {
-    if (!dropTypes.some((t) => e.dataTransfer.types.includes(t))) return;
-    const files = [...e.dataTransfer.files];
-    if (files.length && !files.some(isAudioFile)) return;
+    if (!acceptsAudio(e.dataTransfer)) return;
+    const samples = droppedAudio(e.dataTransfer, app.browser);
+    if (!samples.length) return;
     e.preventDefault();
     const target = store.channel(Number(e.target.closest?.('.cr-row')?.dataset.ch));
-    const libFile = e.dataTransfer.getData('text/openstudio-file');
-    const id = Number(e.dataTransfer.getData('text/openstudio-sample'));
-    const samples = libFile ? [app.browser.audioFile(libFile)] : store.samples.has(id) ? [{ id }] : files.filter(isAudioFile);
     if (target?.type === 'pads') {
       const loaded = await actions.loadPads(target, 0, 'empty', samples);
       if (loaded.length) {
