@@ -67,6 +67,9 @@ if (tauri) {
     },
     copyText: (text) => call('clipboard_write', { text }),
     setTitle: (title) => call('window_title', { title }),
+    watchClose: (fn) => call('window_watch_close', { onRequest: listen(fn) }),
+    requestClose: () => call('window_request_close'),
+    exit: () => call('window_exit'),
     /** MIDI input: resolves to the devices; `onEvent` gets { type: 'message', id, data } and { type: 'devices', devices }. */
     openMidi: (onEvent) => call('midi_open', { onEvent: listen(onEvent) }),
     // MCP (src/agent): the native side hosts the server, the page owns the project and runs the tools

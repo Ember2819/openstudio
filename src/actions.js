@@ -1,5 +1,5 @@
-import { promptDialog, confirmDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
-import { saveSnapshot, watchProject } from './projectio.js';
+import { promptDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
+import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps, renderStems } from './audio/render.js';
 import { encodeWav } from './audio/wav.js';
@@ -85,7 +85,14 @@ export function createActions(app) {
     try { return await fn(); } catch (err) { messageDialog(title, err.message); return undefined; }
   };
 
-  const confirmDiscard = async () => !store.dirty || confirmDialog('Unsaved changes', 'Discard the current project?', 'Discard');
+  const { mayLeave, exit } = createLeaveGuard(app, (name, reason, recording) => customDialog(
+    'Unsaved changes',
+    [`Save changes to “${name}” before ${reason}?`, recording ? 'Saving will stop recording and include the current take.' : null],
+    [
+      { label: 'Discard', value: 'discard' },
+      { label: 'Cancel', value: null },
+      { label: 'Save', value: 'save', primary: true },
+    ], 'modal-unsaved'), messageDialog);
 
   function canOpen(unchanged) {
     if (unchanged()) return true;
@@ -102,11 +109,12 @@ export function createActions(app) {
   };
 
   const a = {
+    exit,
     undo() { store.undo(); },
     redo() { store.redo(); },
 
     async newProject() {
-      if (!(await confirmDiscard())) return;
+      if (!(await mayLeave())) return;
       transport.stop();
       store.resetToDefault();
       store.filePath = null;
@@ -118,7 +126,7 @@ export function createActions(app) {
      * the producer tools use for that style (agents' setup_song), with empty patterns.
      */
     async newFromTemplate(style) {
-      if (!(await confirmDiscard())) return false;
+      if (!(await mayLeave())) return false;
       if (!a.catalog()) { messageDialog('New from template', 'The instrument bank is still loading — try again in a moment.'); return false; }
       transport.stop();
       store.resetToDefault();
@@ -140,7 +148,7 @@ export function createActions(app) {
     },
 
     async openProject(recentPath = null) {
-      if (!(await confirmDiscard())) return;
+      if (!(await mayLeave())) return;
       const unchanged = watchProject(store);
       const res = await tryFile('Could not open project', () => (recentPath ? window.studioAPI.recent.open(recentPath) : window.studioAPI.openProject()));
       if (!res) { if (res === null && recentPath) messageDialog('Could not open project', `${recentPath} is no longer there.`); return; }
@@ -151,7 +159,7 @@ export function createActions(app) {
 
     /** Open a project dropped on the window. The page only gets its contents, not where it is: Save asks for a place. */
     async openDroppedProject(file) {
-      if (!(await confirmDiscard())) return;
+      if (!(await mayLeave())) return;
       const unchanged = watchProject(store);
       const flp = /\.flp$/i.test(file.name);
       const data = await tryFile('Could not open project', () => flp ? file.arrayBuffer() : file.text());
@@ -530,7 +538,7 @@ export function createActions(app) {
       app.autosave?.discard();
     },
 
-    async openDemo() { if (await confirmDiscard()) a.loadDemo(); },
+    async openDemo() { if (await mayLeave()) a.loadDemo(); },
 
     /** Mixer tracks worth a stem: anything a channel, a playlist track or a send feeds, or that has effects. */
     stemTracks() {

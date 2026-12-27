@@ -41,6 +41,7 @@ export function installAutosave(app, opts = {}) {
   let last = null; // project snapshot (without samples) that was last written
   let busy = false; // a write is in flight
   let pending = false; // an edit landed while the write was in flight
+  let clearing = Promise.resolve();
   let epoch = 0; // bumped by discard: a write started before it must not mark the record as current
 
   async function save() {
@@ -78,7 +79,9 @@ export function installAutosave(app, opts = {}) {
   const discard = () => {
     epoch++; // the in-flight write, if any, must not mark the discarded record as current
     last = null;
-    clear().catch(() => {});
+    pending = false;
+    clearing = clear().catch(() => {});
+    return clearing;
   };
 
   /** Best-effort write of what is unsaved right now (used when the window is going away). */
@@ -117,5 +120,5 @@ export function installAutosave(app, opts = {}) {
     }
   }
 
-  return { save, discard, offerRecovery, flush };
+  return { save, discard, offerRecovery, flush, whenCleared: () => clearing };
 }

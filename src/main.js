@@ -118,6 +118,7 @@ app.actions.togglePreferences = prefs.toggle;
 initMidi(app);
 app.toolbar.refreshProject();
 app.autosave = installAutosave(app);
+window.studioAPI?.watchClose(() => app.actions.exit(window.studioAPI.exit));
 const welcome = createWelcome(app);
 
 splashSay('Loading instruments…');

@@ -56,25 +56,32 @@ export function installAudioRecording(app) {
     take = first && first.time >= ctx.currentTime - 0.01
       ? { t0: first.time, step0: first.step, jumps: [] }
       : { t0: ctx.currentTime, step0: transport.position(), jumps: [] };
+    take.session = app.store.session;
     rec.start(take.t0);
     app.emit?.('recording', true);
   }
 
   async function finishTake() {
     if (!take) return;
-    const { t0, step0, jumps } = take;
+    const { t0, step0, jumps, session } = take;
     take = null;
     const ctx = engine.ctx;
     const latency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
     const end = ctx.currentTime;
     const buffer = await rec.stop(end, latency);
     app.emit?.('recording', false);
-    if (!buffer) return;
+    if (!buffer || app.store.session !== session) return;
     const passes = splitTake(buffer, t0, step0, jumps.filter((j) => j.time > t0 && j.time < end));
     if (passes.length) app.actions.addAudioTakes(passes);
   }
 
+  // Save/close must wait for the worklet's final batch after Stop, including a
+  // recording that started in an otherwise clean project.
+  rec.whenFinished = () => busy;
   transport.on('change', () => { sync(); });
+  transport.on('seek', ({ time }) => {
+    if (take) take.jumps = take.jumps.filter((j) => j.time < time);
+  });
   transport.on('jump', (j) => { if (take && j.time > take.t0) take.jumps.push(j); });
   return rec;
 }

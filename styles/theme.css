@@ -134,6 +134,8 @@ input, select { font: inherit; color: inherit; user-select: text; -webkit-user-s
 .modal-buttons .btn.primary:hover { background: var(--accent-hover); }
 
 /* keyboard shortcuts */
+.modal-unsaved { width: 440px; overflow-wrap: anywhere; }
+.modal-unsaved .btn:first-child { margin-right: auto; }
 .modal-wide { width: 860px; }
 .modal-wide .modal-title { padding: 16px 20px 4px; }
 .modal-wide .modal-body { padding: 8px 20px 4px; }

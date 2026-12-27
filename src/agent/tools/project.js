@@ -11,13 +11,19 @@ const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 /** Refuse to throw away the user's unsaved work unless the agent says so explicitly. */
-function guardUnsaved(store, force, what) {
-  if (store.dirty && !force) fail(`The project has unsaved changes. Save it first (save_project), or pass force: true to ${what} anyway and discard them.`);
+function guardRecording(app) {
+  if (app.recorder?.capturing || (app.transport.recording && app.transport.playing)) fail('A recording is in progress. Stop the transport and wait for the take to finish first.');
+}
+
+function guardUnsaved(app, force, what) {
+  guardRecording(app);
+  if (app.store.dirty && !force) fail(`The project has unsaved changes. Save it first (save_project), or pass force: true to ${what} anyway and discard them.`);
 }
 
 const setTitle = (app) => globalThis.window?.studioAPI?.setTitle(`${app.store.dirty ? '*' : ''}${app.store.project.name} — OpenStudio`);
 
-function checkOpen(unchanged) {
+function checkOpen(app, unchanged) {
+  guardRecording(app);
   if (!unchanged()) fail('The project changed while opening the file. Review the current project and try again.');
 }
 
@@ -33,7 +39,7 @@ async function openFlp(app, path, unchanged) {
       try { samples.set(ref, { name: base, data: await app.files.read(candidate) }); break; } catch { /* try the next place */ }
     }
   }
-  checkOpen(unchanged);
+  checkOpen(app, unchanged);
   app.transport.stop();
   const report = importFlp(app.store, flp, { name: path.split(/[\\/]/).pop().replace(/\.flp$/i, ''), samples });
   app.store.filePath = null;
@@ -101,7 +107,7 @@ export const tools = [
     inputSchema: obj({ demo: bool('Load the demo song instead of an empty project'), force: bool('Discard unsaved changes') }),
     annotations: { ...WRITE, destructiveHint: true, title: 'New project' },
     run(a, app) {
-      guardUnsaved(app.store, a.force, 'start a new project');
+      guardUnsaved(app, a.force, 'start a new project');
       app.transport.stop();
       if (a.demo) app.actions.loadDemo(); else app.store.resetToDefault();
       app.store.filePath = null;
@@ -117,11 +123,11 @@ export const tools = [
     inputSchema: obj({ path: str('Absolute path of the .osp or .flp file'), force: bool('Discard unsaved changes') }, ['path']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Open project' },
     async run(a, app) {
-      guardUnsaved(app.store, a.force, 'open another project');
+      guardUnsaved(app, a.force, 'open another project');
       const unchanged = watchProject(app.store);
       if (/\.flp$/i.test(a.path)) return openFlp(app, a.path, unchanged);
       const text = new TextDecoder().decode(await app.files.read(a.path));
-      checkOpen(unchanged);
+      checkOpen(app, unchanged);
       app.transport.stop();
       try { app.store.load(text, a.path); } catch (err) { fail(`Could not open ${a.path}: ${err.message}`); }
       app.autosave?.discard();

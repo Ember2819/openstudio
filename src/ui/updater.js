@@ -90,12 +90,7 @@ export function createUpdater(app) {
         : `Saved to:\n${result.path}\n\nClose OpenStudio and run the new version to finish updating.`);
       return;
     }
-    // Installed in place — only the restart is left. Don't throw away unsaved work without asking.
-    if (app.store.dirty) {
-      const go = await confirmDialog('Update installed', 'Restart OpenStudio now to start the new version?\n\nYour current project has unsaved changes. Choose Cancel to keep working; the update applies the next time you start OpenStudio.', 'Restart now');
-      if (!go) return;
-    }
-    await api.restart();
+    await app.actions.exit(api.restart, 'restarting for the update');
   }
 
   // quiet startup check: only lights up the toolbar pill when something newer exists

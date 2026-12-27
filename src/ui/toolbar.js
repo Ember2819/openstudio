@@ -51,6 +51,8 @@ export function createToolbar(app) {
       { label: 'Export audio (MP3)', submenu: [320, 256, 192].map((kbps) => ({ label: `${kbps} kbps…`, shortcut: kbps === 320 ? keymap.label('export-mp3') : '', action: () => actions.exportMp3(kbps) })) },
       { label: 'Export stems (one WAV per mixer track)…', shortcut: keymap.label('export-stems'), action: actions.exportStems },
       { label: 'Export MIDI…', action: actions.exportMidi },
+      { separator: true },
+      { label: 'Quit OpenStudio', action: () => window.studioAPI.requestClose() },
     ],
     EDIT: () => [
       { label: 'Undo', shortcut: keymap.label('undo'), disabled: !store.undoStack.length, action: actions.undo },
