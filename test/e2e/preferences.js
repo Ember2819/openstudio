@@ -70,4 +70,26 @@
   press(active(), 'Escape');
   ok('Escape returns to the opener', active() === gear);
   return log.join('\n');
-})()
+})();
+
+// @relaunch
+(async () => {
+  const { keymap } = await import('./src/keymap.js');
+  const saved = window.openstudio.appearance.state.theme === 'paper' && keymap.binds('tap-tempo').includes('Ctrl+F12') &&
+    window.openstudio.tiler.bindingMap().get('Alt+Num+') === 'toggle-tiling';
+  localStorage.setItem('openstudio.appearance.v1', JSON.stringify({ theme: 'paper', base: { surface: null, accent: '#235468' } }));
+  localStorage.setItem('openstudio.tiling.v1', JSON.stringify({ cfg: { mode: 'tiling', orient: null, binds: { 'toggle-tiling': [null] } },
+    columns: [null, { ids: 'old' }, { ids: ['rack', 'playlist', 'rack'] }] }));
+  return (saved ? 'ok' : 'FAIL') + ' theme and both kinds of shortcuts survive restart';
+})();
+
+// @relaunch
+(async () => {
+  const a = window.openstudio;
+  a.prefs.open('windows');
+  const ids = a.tiler.columns.flatMap((c) => c.ids);
+  const ok = a.appearance.state.theme === 'paper' && a.appearance.base.accent === '#235468' && !!a.appearance.base.surface &&
+    a.tiler.active && ids.includes('playlist') && ids.filter((id) => id === 'rack').length === 1 &&
+    a.tiler.bindingMap().get('Alt+T') === 'toggle-tiling' && !!document.querySelector('.prefs-binds');
+  return (ok ? 'ok' : 'FAIL') + ' a damaged layout and palette still open a usable desktop and Settings';
+})();

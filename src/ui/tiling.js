@@ -164,6 +164,42 @@ const DEFAULTS = {
   orient: {}, // id -> 'auto' | 'wide' | 'tall' | 'square'
 };
 
+// Rebuild a saved layout field by field. Broken dimensions and missing
+// columns should not prevent a user from reaching Reset window layout.
+export function restoreTiling(saved) {
+  const cfg = structuredClone(DEFAULTS), raw = saved?.cfg;
+  if (raw?.mode === 'tiling') cfg.mode = raw.mode;
+  if (typeof raw?.mod === 'string' && Object.hasOwn(MODIFIERS, raw.mod)) cfg.mod = raw.mod;
+  if (Number.isFinite(raw?.gaps)) cfg.gaps = clamp(raw.gaps, 0, 24);
+  if (Number.isFinite(raw?.animMs)) cfg.animMs = clamp(raw.animMs, 0, 600);
+  if (['never', 'overflow', 'always'].includes(raw?.center)) cfg.center = raw.center;
+  for (const key of ['grow', 'animate']) if (typeof raw?.[key] === 'boolean') cfg[key] = raw[key];
+  for (const [id] of ACTIONS) {
+    const binds = raw?.binds?.[id];
+    if (Array.isArray(binds) && binds.every((b) => typeof b === 'string' && b.length)) cfg.binds[id] = binds;
+  }
+  for (const id of ORDER) {
+    const orient = raw?.orient?.[id];
+    if (['auto', 'square', 'wide', 'tall'].includes(orient)) cfg.orient[id] = orient;
+  }
+  const columns = [], seen = new Set();
+  const width = (v) => Number.isFinite(v?.frac) && v.frac > 0 ? { frac: Math.min(v.frac, 1) } : null;
+  for (const col of Array.isArray(saved?.columns) ? saved.columns : []) {
+    if (!Array.isArray(col?.ids)) continue;
+    const ids = [], heights = {};
+    for (const id of col.ids) {
+      if (!ORDER.includes(id) || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+      const h = col.heights?.[id];
+      if (Number.isFinite(h) && h > 0) heights[id] = h;
+    }
+    if (ids.length) columns.push({ ids, heights, active: ids.includes(col.active) ? col.active : ids[0],
+      width: width(col.width), prevWidth: width(col.prevWidth) });
+  }
+  return { cfg, columns, focus: seen.has(saved?.focus) ? saved.focus : null, manual: !!columns.length && saved.manual === true };
+}
+
 // ------------------------------------------------------------------ the tiler
 export class Tiler extends Emitter {
   constructor(app) {
@@ -173,11 +209,7 @@ export class Tiler extends Emitter {
     this.desk = this.wm.desktop;
     let saved;
     try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
-    this.cfg = { ...structuredClone(DEFAULTS), ...(saved?.cfg || {}) };
-    this.cfg.binds = { ...structuredClone(DEFAULTS.binds), ...(saved?.cfg?.binds || {}) };
-    this.columns = saved?.columns || []; // [{ ids: [], active, width: null | { frac } , heights: { id: px } }]
-    this.focus = saved?.focus || null;
-    this.manual = !!saved?.manual; // the user has moved things themselves: stop re-arranging on open / close
+    Object.assign(this, restoreTiling(saved));
     this.fullscreen = null;
     this.view = 0;
     this.pointerDown = false;
