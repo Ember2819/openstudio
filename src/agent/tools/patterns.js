@@ -1,4 +1,4 @@
-import { COLOR, PITCH, arr, bool, choice, int, num, obj, ref, str } from '../schema.js';
+import { COLOR, PITCH, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, round, MAX_PITCH } from '../helpers.js';
 import { patternInfo } from '../describe.js';
 import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
@@ -8,8 +8,8 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fals
 
 const NOTE = obj({
   pitch: PITCH,
-  start: num('Start in steps from the pattern start (16 steps = 1 bar, 4 = 1 beat)', { minimum: 0 }),
-  length: num('Length in steps (1 = a 16th note)', { minimum: 0.0625 }),
+  start: step('Start in steps from the pattern start (16 steps = 1 bar, 4 = 1 beat)'),
+  length: step('Length in steps (1 = a 16th note)', { minimum: 0.0625 }),
   velocity: num('0-1 (default 0.78)', { minimum: 0, maximum: 1 }),
   muted: bool('Note is muted'),
   pan: num('Per-note pan -1 (left) .. 1 (right), default 0', { minimum: -1, maximum: 1 }),
@@ -234,18 +234,18 @@ export const tools = [
       filter: FILTER,
       semitones: int('transpose: amount (12 = an octave)'),
       steps: num('shift: amount; duplicate: offset (default: the notes\' own span, rounded up to a whole step)'),
-      grid: num('quantize: grid size in steps (1 = 16th, 2 = 8th, 4 = quarter; default 1)', { minimum: 0.0625 }),
+      grid: step('quantize: grid size in steps (1 = 16th, 2 = 8th, 4 = quarter; default 1)', { minimum: 0.0625 }),
       startsOnly: bool('quantize: only move starts'),
       velocity: obj({ set: num('Set every velocity', { minimum: 0, maximum: 1 }), scale: num('Multiply velocities', { minimum: 0 }), add: num('Add to velocities', { minimum: -1, maximum: 1 }), from: num('velocity_ramp: first velocity', { minimum: 0, maximum: 1 }), to: num('velocity_ramp: last velocity', { minimum: 0, maximum: 1 }) }, [], 'velocity op: exactly one of set / scale / add; velocity_ramp: from / to'),
-      humanize: obj({ timing: num('Max start offset in steps (default 0.06)', { minimum: 0 }), velocity: num('Max velocity change (default 0.1)', { minimum: 0, maximum: 1 }) }),
+      humanize: obj({ timing: step('Max start offset in steps (default 0.06)'), velocity: num('Max velocity change (default 0.1)', { minimum: 0, maximum: 1 }) }),
       arp: obj({
-        rate: num('Steps between arp notes (1 = 16ths, 2 = 8ths, 4/3 = 8th triplets; default 1)', { minimum: 0.125 }),
+        rate: step('Steps between arp notes (1 = 16ths, 2 = 8ths, 4/3 = 8th triplets; default 1)', { minimum: 0.125 }),
         pattern: choice(['up', 'down', 'updown', 'downup', 'random'], 'Direction (default up)'),
         gate: num('Note length as a fraction of rate (default 0.9)', { minimum: 0.05, maximum: 1 }),
         octaves: int('Octaves to span (default 1)', { minimum: 1, maximum: 4 }),
       }),
       strum: obj({
-        spread: num('Steps from the first to the last chord note (default 0.5)', { minimum: 0 }),
+        spread: step('Steps from the first to the last chord note (default 0.5)'),
         direction: choice(['up', 'down'], 'up = lowest note first (default)'),
         taper: num('Velocity drop across the strum, 0-1 (default 0)', { minimum: 0, maximum: 1 }),
       }),

@@ -1,8 +1,11 @@
 // JSON Schema helpers for tool definitions, plus a small validator for the subset they use, so a wrong
 // argument comes back to the agent as a clear message instead of a stack trace deep inside a tool.
 
+import { MAX_STEP } from '../timeline.js';
+
 export const str = (description, extra) => ({ type: 'string', description, ...extra });
 export const num = (description, extra) => ({ type: 'number', description, ...extra });
+export const step = (description, extra) => num(description, { minimum: 0, maximum: MAX_STEP, ...extra });
 export const int = (description, extra) => ({ type: 'integer', description, ...extra });
 export const bool = (description, extra) => ({ type: 'boolean', description, ...extra });
 export const choice = (values, description) => ({ type: 'string', enum: values, description });

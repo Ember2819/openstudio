@@ -1,4 +1,4 @@
-import { COLOR, arr, bool, choice, int, num, obj, ref, str } from '../schema.js';
+import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
 import { clipInfo } from '../describe.js';
 import { markers, addMarker, removeMarker, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
@@ -12,22 +12,22 @@ const NEW_CLIP = obj({
   sample: int('Sample id from import_sample (for audio clips)'),
   automation: int('Automation id from create_automation (for automation clips)'),
   track: TRACK,
-  start: num('Start in steps (16 per bar)', { minimum: 0 }),
-  length: num('Length in steps (default: the pattern / sample / automation length)', { minimum: 0.25 }),
-  offset: num('Steps into the source where playback starts', { minimum: 0 }),
+  start: step('Start in steps (16 per bar)'),
+  length: step('Length in steps (default: the pattern / sample / automation length)', { minimum: 0.25 }),
+  offset: step('Steps into the source where playback starts'),
   gain: num('Audio clip gain, 1 = unchanged', { minimum: 0, maximum: 4 }),
 }, ['type', 'track', 'start']);
 
 const CLIP_PATCH = obj({
   id: int('Clip id'),
   track: TRACK,
-  start: num('New start in steps', { minimum: 0 }),
-  length: num('New length in steps', { minimum: 0.25 }),
-  offset: num('Steps into the source where playback starts', { minimum: 0 }),
+  start: step('New start in steps'),
+  length: step('New length in steps', { minimum: 0.25 }),
+  offset: step('Steps into the source where playback starts'),
   mute: bool('Mute the clip'),
   gain: num('Audio clip gain', { minimum: 0, maximum: 4 }),
-  fadeIn: num('Audio clip fade-in length in steps (0 = none)', { minimum: 0 }),
-  fadeOut: num('Audio clip fade-out length in steps (0 = none)', { minimum: 0 }),
+  fadeIn: step('Audio clip fade-in length in steps (0 = none)'),
+  fadeOut: step('Audio clip fade-out length in steps (0 = none)'),
   reverse: bool('Play the audio clip backwards'),
   pitch: num('Audio clip pitch shift in semitones, keeping its length (0 = none)', { minimum: -24, maximum: 24 }),
   stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off. The clip length is not changed — set length too.', properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
@@ -41,7 +41,7 @@ export const tools = [
     inputSchema: obj({
       action: choice(['list', 'add', 'rename', 'remove', 'jump', 'loop'], 'What to do'),
       id: int('Marker id'),
-      step: num('add: position in steps', { minimum: 0 }),
+      step: step('add: position in steps'),
       name: str('add / rename: the name'),
     }, ['action']),
     annotations: { ...WRITE, title: 'Time markers' },
@@ -163,7 +163,7 @@ export const tools = [
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
       action: choice(['remove', 'group', 'ungroup', 'duplicate', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
-      steps: num('duplicate: offset in steps (default: the span of the selection)', { minimum: 0.25 }),
+      steps: step('duplicate: offset in steps (default: the span of the selection)', { minimum: 0.25 }),
     }, ['action']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Edit clips' },
     async run(a, app) {

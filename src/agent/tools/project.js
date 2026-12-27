@@ -1,4 +1,4 @@
-import { arr, bool, choice, int, maybe, num, obj, str } from '../schema.js';
+import { arr, bool, choice, int, maybe, num, step, obj, str } from '../schema.js';
 import { edit, fail } from '../helpers.js';
 import { summarize, transportInfo } from '../describe.js';
 import { importMidiClip, parseMidi } from '../../midiimport.js';
@@ -70,7 +70,7 @@ export const tools = [
       swing: num('Swing amount 0-1 (shifts every second step)', { minimum: 0, maximum: 1 }),
       masterPitch: int('Master transposition in semitones', { minimum: -12, maximum: 12 }),
       mode: choice(['pattern', 'song'], '"pattern" loops the selected pattern, "song" plays the playlist'),
-      loop: maybe(obj({ start: num('Loop start in steps', { minimum: 0 }), end: num('Loop end in steps', { minimum: 0 }) }, ['start', 'end'])),
+      loop: maybe(obj({ start: step('Loop start in steps'), end: step('Loop end in steps') }, ['start', 'end'])),
       loopEnabled: bool('Whether playback honours the loop region (song mode)'),
       metronome: bool('Metronome click during playback'),
     }),
@@ -156,7 +156,7 @@ export const tools = [
     inputSchema: obj({
       path: str('Absolute path of the .mid file'),
       track: int('Playlist track for the new clip (default: first free track)', { minimum: 0, maximum: 124 }),
-      start: num('Playlist start in steps (default 0)', { minimum: 0 }),
+      start: step('Playlist start in steps (default 0)'),
     }, ['path']),
     annotations: { ...WRITE, title: 'Import MIDI' },
     async run(a, app) {
@@ -204,8 +204,8 @@ export const tools = [
     description: 'Control playback (it plays through the user\'s speakers) or read the position. "seek" moves the playhead to `step` (steps) or `bar` (1-based). Returns the transport state after the action.',
     inputSchema: obj({
       action: choice(['play', 'pause', 'stop', 'toggle', 'seek', 'status'], 'What to do'),
-      step: num('Seek target in steps', { minimum: 0 }),
-      bar: num('Seek target as a 1-based bar number (bar 1 = the start)', { minimum: 1 }),
+      step: step('Seek target in steps'),
+      bar: step('Seek target as a 1-based bar number (bar 1 = the start)', { minimum: 1 }),
     }, ['action']),
     annotations: { ...WRITE, idempotentHint: false, title: 'Transport' },
     run(a, app) {

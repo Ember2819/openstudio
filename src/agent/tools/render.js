@@ -1,4 +1,4 @@
-import { bool, choice, int, num, obj, ref, str } from '../schema.js';
+import { bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { channelOf, fail, patternOf } from '../helpers.js';
 import { analyze, BANDS } from '../analysis.js';
 import { TempoMap } from '../../tempo.js';
@@ -74,8 +74,8 @@ export const tools = [
       scope: choice(['auto', 'pattern', 'song'], 'What to render (default auto)'),
       pattern: ref('Pattern (with scope "pattern"; default the selected one)'),
       channel: ref('Render only this channel (others are silenced)'),
-      fromStep: num('Analyse from this step (default 0)', { minimum: 0 }),
-      toStep: num('Analyse up to this step (default the end)', { minimum: 0 }),
+      fromStep: step('Analyse from this step (default 0)'),
+      toStep: step('Analyse up to this step (default the end)'),
       tail: num('Seconds of release/reverb tail to include after the last step (default 2)', { minimum: 0, maximum: 20 }),
       path: str('Also write the render to this absolute path: .wav (16-bit), .flac (lossless, smaller) or .mp3 (320 kbps)'),
       sampleRate: int('Sample rate for the render (default 44100)', { minimum: 8000, maximum: 96000 }),

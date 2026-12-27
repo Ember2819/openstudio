@@ -2,6 +2,10 @@
 // Each returns the notes that should replace the input (the caller swaps them in as one undo step), so they are easy
 // to test and to share between the piano roll and agent tools.
 
+export const MAX_EDIT_NOTES = 1000000;
+const checkCount = (count) => {
+  if (count > MAX_EDIT_NOTES) throw new RangeError('This edit would create over a million notes. Select a shorter range or use a larger grid.');
+};
 const EPS = 1e-6;
 const round = (x) => Math.round(x * 10000) / 10000;
 const copy = (n, patch) => ({ ...n, ...patch });
@@ -15,7 +19,7 @@ export function chords(list, tol = 0.05) {
     if (last && n.s - last.s <= tol) last.notes.push(n);
     else out.push({ s: n.s, notes: [n] });
   }
-  for (const c of out) c.end = Math.max(...c.notes.map((n) => n.s + n.l));
+  for (const c of out) c.end = c.notes.reduce((end, n) => Math.max(end, n.s + n.l), c.s);
   return out;
 }
 
@@ -25,6 +29,7 @@ export function chords(list, tol = 0.05) {
  * octaves: extend the run up by whole octaves (1 = just the chord); seed: for 'random'.
  */
 export function arpeggiate(list, { rate = 1, pattern = 'up', gate = 0.9, octaves = 1, seed = 1 } = {}) {
+  if (!Number.isFinite(rate) || rate <= 0) throw new RangeError('Arpeggio rate must be positive');
   let r = seed >>> 0 || 1;
   const rand = () => { r = (r * 1664525 + 1013904223) >>> 0; return r / 2 ** 32; };
   const out = [];
@@ -39,6 +44,7 @@ export function arpeggiate(list, { rate = 1, pattern = 'up', gate = 0.9, octaves
     else seq = tones;
     if (!seq.length) continue;
     const steps = Math.max(1, Math.round((c.end - c.s) / rate - EPS) || 1);
+    checkCount(out.length + steps);
     for (let i = 0; i < steps; i++) {
       const t = pattern === 'random' ? tones[Math.floor(rand() * tones.length)] : seq[i % seq.length];
       const s = c.s + i * rate;
@@ -69,10 +75,15 @@ export function strum(list, { spread = 0.5, direction = 'up', taper = 0 } = {}) 
 
 /** Chop every note into pieces of `size` steps (the last piece takes what is left). */
 export function chop(list, size = 1) {
+  if (!Number.isFinite(size) || size <= 0) throw new RangeError('Chop size must be positive');
   const out = [];
   for (const n of list) {
     if (n.l <= size + EPS) { out.push(copy(n)); continue; }
-    for (let s = n.s; s < n.s + n.l - EPS; s += size) out.push(copy(n, { s: round(s), l: round(Math.min(size, n.s + n.l - s)) }));
+    const count = Math.ceil((n.l - EPS) / size);
+    checkCount(out.length + count);
+    for (let i = 0; i < count; i++) {
+      out.push(copy(n, { s: round(n.s + i * size), l: round(Math.min(size, n.l - i * size)) }));
+    }
   }
   return out;
 }

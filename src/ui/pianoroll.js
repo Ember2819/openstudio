@@ -849,7 +849,9 @@ export function createPianoRoll(app) {
   function transform(fn) {
     const target = S.selection.size ? [...S.selection] : notes();
     if (!target.length || !chan()) return;
-    const made = fn(target);
+    let made;
+    try { made = fn(target); }
+    catch (err) { messageDialog('Could not edit notes', err.message); return; }
     if (!made || !made.length) return;
     fixVelocities(made);
     if (sameNotes(made, target)) return;

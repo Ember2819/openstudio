@@ -5,6 +5,7 @@ import { PARAM_META } from './audio/instruments.js';
 import { EFFECT_DEFS } from './audio/effects.js';
 import { validZones } from './audio/zones.js';
 import { targetValid } from './automation.js';
+import { checkTimeline } from './timeline.js';
 import { pruneGroups } from './playlistops.js';
 
 const record = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -147,7 +148,7 @@ function normalizeClip(c, tracks) {
   if ('gain' in c) c.gain = number(c.gain, 0, 4, 1);
   if ('pitch' in c) c.pitch = number(c.pitch, -24, 24, 0);
   for (const key of ['fadeIn', 'fadeOut']) if (key in c) c[key] = number(c[key], 0, c.len, 0);
-  if (c.stretch && (!['stretch', 'resample'].includes(c.stretch.mode) || !Number.isFinite(c.stretch.bpm) || c.stretch.bpm <= 0)) delete c.stretch;
+  if (c.stretch && (!['stretch', 'resample'].includes(c.stretch.mode) || !Number.isFinite(c.stretch.bpm) || c.stretch.bpm < 1 || c.stretch.bpm > 1000)) delete c.stretch;
 }
 
 export function loadProjectData(store, base, raw, samples) {
@@ -193,6 +194,7 @@ export function loadProjectData(store, base, raw, samples) {
     for (const pt of a.points) pt.y = clamp(pt.y, 0, 1);
     if (!Number.isFinite(a.len) || a.len <= 0) a.len = a.points.at(-1).x || store.barSteps;
   }
+  checkTimeline(store);
   p.controllerLinks = (Array.isArray(p.controllerLinks) ? p.controllerLinks : []).filter((l) =>
     Number.isInteger(l?.cc) && l.cc >= 0 && l.cc <= 127 && Number.isInteger(l.channel) && l.channel >= -1 && l.channel <= 15 && targetValid(store, l.target));
 }

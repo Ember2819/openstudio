@@ -1,4 +1,5 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
+import { checkClipTime, checkTimeline } from './timeline.js';
 import { pruneGroups } from './playlistops.js';
 import { loadProjectData } from './projectload.js';
 import { defaultParams } from './audio/instruments.js';
@@ -155,6 +156,7 @@ export class Store extends Emitter {
     this.dirty = true;
     try {
       const result = fn();
+      checkTimeline(this);
       if (sameFrame(before, this._frame())) this.dirty = dirty;
       else this._remember(before);
       return result;
@@ -443,6 +445,7 @@ export class Store extends Emitter {
   }
 
   addClip(clip) {
+    checkClipTime(clip);
     if (!Number.isInteger(clip.track) || !this.project.playlist.tracks[clip.track]) throw new RangeError('Invalid playlist track');
     const c = { type: 'pattern', offset: 0, mute: false, ...clip, id: this.uid() };
     this.project.playlist.clips.push(c);

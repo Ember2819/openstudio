@@ -1,4 +1,6 @@
 import { h, COLORS, clamp } from '../util.js';
+import { MAX_EDIT_NOTES } from '../notetools.js';
+import { messageDialog } from './dialog.js';
 import { isAudioFile } from '../samples.js';
 import { icon } from './icons.js';
 import { createKnob } from './knob.js';
@@ -123,8 +125,9 @@ export function createChannelRack(app) {
   /** FL's "Fill each N steps": replace the channel's steps in this pattern with one hit every N steps. */
   function fill(ch, every) {
     const pat = store.currentPattern;
-    store.checkpoint();
     const n = store.patternSteps(pat);
+    if (Math.ceil(n / every) > MAX_EDIT_NOTES) return messageDialog('Could not fill pattern', 'This would create over a million notes. Choose a shorter pattern.');
+    store.checkpoint();
     const pitch = ch.rootPitch ?? 60;
     pat.notes[ch.id] = [];
     for (let s0 = 0; s0 < n; s0 += every) pat.notes[ch.id].push({ p: pitch, s: s0, l: 1, v: 0.78 });

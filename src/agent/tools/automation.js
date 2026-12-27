@@ -1,4 +1,4 @@
-import { COLOR, arr, choice, int, num, obj, str } from '../schema.js';
+import { COLOR, arr, choice, int, num, step, obj, str } from '../schema.js';
 import { automationOf, channelOf, edit, fail, mixerTrackOf, round } from '../helpers.js';
 import { pruneGroups } from '../../playlistops.js';
 import { resizeAutomation, describeTarget, readTarget, targetValid, normToValue, valueToNorm } from '../../automation.js';
@@ -15,7 +15,7 @@ const TARGET = obj({
 }, ['kind'], 'Automation target. mixer: {kind,track,param}; channel: {kind,id,param}; fx: {kind,track,slot,key}; chparam: {kind,id,key}; tempo: {kind} (40-240 BPM; the song keeps the last automated tempo after a clip ends). See list_catalog automation_targets.');
 
 const POINT = obj({
-  step: num('Position in steps from the start of the clip', { minimum: 0 }),
+  step: step('Position in steps from the start of the clip'),
   value: num('Value in the target\'s real units (e.g. 0.8 for a mixer fader, Hz for a cutoff); clamped to the target\'s range'),
   curve: choice(['linear', 'smooth', 'hold'], 'Shape of the segment that starts at this point (default linear)'),
 }, ['step', 'value']);
@@ -61,10 +61,10 @@ export const tools = [
     inputSchema: obj({
       target: TARGET,
       name: str('Name (default: describes the target)'),
-      length: num('Curve length in steps (default one project bar)', { minimum: 1 }),
+      length: step('Curve length in steps (default one project bar)', { minimum: 1 }),
       points: arr(POINT, 'Curve points (at least 2 recommended)', { minItems: 1 }),
       track: int('Playlist track for the clip (default: first free)', { minimum: 0, maximum: 124 }),
-      start: num('Clip start in steps (default 0)', { minimum: 0 }),
+      start: step('Clip start in steps (default 0)'),
       color: COLOR,
     }, ['target']),
     annotations: { ...WRITE, title: 'Create automation' },
@@ -101,7 +101,7 @@ export const tools = [
     inputSchema: obj({
       id: int('Automation id'),
       name: str('New name'),
-      length: num('New curve length in steps', { minimum: 1 }),
+      length: step('New curve length in steps', { minimum: 1 }),
       points: arr(POINT, 'The complete new curve', { minItems: 1 }),
       color: COLOR,
     }, ['id']),

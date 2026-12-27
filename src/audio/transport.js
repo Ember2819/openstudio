@@ -1,3 +1,4 @@
+import { checkStep } from '../timeline.js';
 import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
@@ -258,6 +259,7 @@ export class Transport extends Emitter {
   toggleMode() { this.setMode(this.mode === 'pattern' ? 'song' : 'pattern'); }
 
   setBpm(bpm) {
+    if (!Number.isFinite(bpm)) throw new RangeError('Tempo must be a finite number');
     this.store.project.bpm = Math.min(522, Math.max(10, Math.round(bpm * 1000) / 1000));
     this.store.dirty = true;
     this.emit('bpm');
@@ -360,8 +362,8 @@ export class Transport extends Emitter {
   }
 
   seek(step, { setStart = true } = {}) {
+    step = checkStep(Math.max(0, step));
     this.closeRecordNotes();
-    step = Math.max(0, step);
     this.resumeStep = step;
     if (setStart) this.startStep = step;
     if (this.playing) {
