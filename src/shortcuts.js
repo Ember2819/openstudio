@@ -35,6 +35,7 @@ export function installShortcuts(app) {
     open: () => actions.openProject(),
     save: () => actions.saveProject(false),
     'save-as': () => actions.saveProject(true),
+    'export-options': () => actions.exportOptions(),
     'export-wav': () => actions.exportWav(),
     'export-mp3': () => actions.exportMp3(320),
     'export-stems': () => actions.exportStems(),

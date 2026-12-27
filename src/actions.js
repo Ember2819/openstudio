@@ -6,6 +6,7 @@ import { renderableClips } from './playlistops.js';
 import { playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
+import { exportDialog } from './ui/exportdialog.js';
 import { exportStemFiles } from './audio/stem-export.js';
 import { encodeWav, encodeWavAsync } from './audio/wav.js';
 import { exportPlan, exportStore, renderExport, encodeExport } from './audio/export.js';
@@ -149,6 +150,7 @@ export function createActions(app) {
     }
   }
 
+  let exportDefaults = {};
   async function exportSnapshot(opts) {
     const { session } = store;
     transport.stop();
@@ -652,6 +654,25 @@ export function createActions(app) {
         if (m.fx.some(Boolean)) used.add(i);
       });
       return [...used].filter((i) => i > 0 && i < p.mixer.length).sort((x, y) => x - y);
+    },
+
+    async exportOptions() {
+      const { session } = store;
+      if (app.recorder?.capturing) {
+        transport.stop();
+        await app.recorder.whenFinished();
+        if (store.session !== session) return;
+      }
+      const unchanged = watchProject(store, { selection: true });
+      const choice = await exportDialog(store.renderCopy(), a.stemTracks(), transport.loopEnabled, exportDefaults);
+      if (!choice) return;
+      if (!unchanged()) {
+        messageDialog('Export audio', 'The project changed while you chose your settings. Reopen Export audio to review the new range.');
+        return;
+      }
+      const { format, sampleRate, bits, bitrate, dither, split } = choice;
+      exportDefaults = { format, sampleRate, bits, bitrate, dither };
+      return split ? a.exportStems(choice) : a.exportAudio(format, choice);
     },
 
     /** Export one file per used mixer track plus the master. */

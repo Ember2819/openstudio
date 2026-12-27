@@ -18,6 +18,7 @@ export const COMMANDS = [
   ['open', 'Open project', 'File', ['Ctrl+O']],
   ['save', 'Save', 'File', ['Ctrl+S']],
   ['save-as', 'Save as', 'File', ['Ctrl+Shift+S']],
+  ['export-options', 'Export audio with settings', 'File', ['Ctrl+Alt+R']],
   ['export-wav', 'Export audio (WAV)', 'File', ['Ctrl+R']],
   ['export-mp3', 'Export audio (MP3, 320 kbps)', 'File', []],
   ['export-stems', 'Export stems', 'File', ['Ctrl+Shift+R']],

@@ -32,11 +32,12 @@ export function createToolbar(app) {
   };
 
   // ------------------------------------------------------------------ menus
-  const exportMenu = () => [
-    { label: 'Export audio (WAV)…', shortcut: keymap.label('export-wav'), action: actions.exportWav },
-    { label: 'Export audio (FLAC, lossless)…', action: actions.exportFlac },
-    { label: 'Export audio (MP3)', submenu: [320, 256, 192].map((kbps) => ({ label: `${kbps} kbps…`, shortcut: kbps === 320 ? keymap.label('export-mp3') : '', action: () => actions.exportMp3(kbps) })) },
-    { label: 'Export stems (one WAV per mixer track)…', shortcut: keymap.label('export-stems'), action: actions.exportStems },
+  const exportOptions = () => ({ label: 'Export audio…', shortcut: keymap.label('export-options'), action: actions.exportOptions });
+  const quickExport = () => [
+    { label: 'WAV · 16-bit…', shortcut: keymap.label('export-wav'), action: actions.exportWav },
+    { label: 'FLAC · 16-bit…', action: actions.exportFlac },
+    { label: 'MP3', submenu: [320, 256, 192].map((kbps) => ({ label: `${kbps} kbps…`, shortcut: kbps === 320 ? keymap.label('export-mp3') : '', action: () => actions.exportMp3(kbps) })) },
+    { label: 'Mixer stems · WAV…', shortcut: keymap.label('export-stems'), action: actions.exportStems },
     { label: 'Export MIDI…', action: actions.exportMidi },
   ];
   const menus = {
@@ -57,7 +58,8 @@ export function createToolbar(app) {
       { label: 'Import sample…', action: actions.addSamplerFromFile },
       { label: 'Import MIDI file…', action: () => actions.importMidiFile() },
       { separator: true },
-      ...exportMenu(),
+      exportOptions(),
+      { label: 'Quick export', submenu: quickExport },
       { separator: true },
       { label: 'Quit OpenStudio', action: () => window.studioAPI.requestClose() },
     ],
@@ -326,7 +328,7 @@ export function createToolbar(app) {
   const saveBtn = h('button', { class: 'tbtn tb-save', 'aria-label': 'Save project', onClick: () => actions.saveProject(false) },
     icon('save'), h('span', {}, 'Save'));
   const exportBtn = h('button', { class: 'tbtn tb-export', 'aria-label': 'Export options', 'aria-haspopup': 'menu',
-    'data-hint': 'Export audio, stems or MIDI', onClick: () => showMenuBelow(exportBtn, exportMenu()) },
+    'data-hint': 'Export audio, stems or MIDI', onClick: () => showMenuBelow(exportBtn, [exportOptions(), { separator: true }, ...quickExport()]) },
   icon('export'), h('span', {}, 'Export'), icon('chevronDown'));
   const helpBtn = h('button', { class: 'tbtn tb-help', 'data-hint': 'Keyboard shortcuts (F1)', onClick: actions.showShortcuts }, icon('help'));
   const prefsBtn = h('button', { class: 'tbtn tb-prefs', 'data-hint': 'Settings — themes, colours and wallpaper (Ctrl+,)', onClick: () => actions.togglePreferences() }, icon('gear'));

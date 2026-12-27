@@ -71,7 +71,8 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Accessibility & remappable shortcuts** — knobs, faders and menus are focusable sliders that screen readers announce
   with their value, every dialog is reachable from the keyboard, the system's "reduce motion" setting turns animations
   off, and **Settings → Keys** lets you add, remove or reset the keys of any command (with clash detection).
-- **Export** to WAV, FLAC, MP3 (192-320 kbps, gapless), per-mixer-track stems and MIDI; `.osp` projects with autosave, recent files and undo/redo.
+- **Export** a song, pattern or range to WAV (16/24-bit PCM or 32-bit float), FLAC (16/24-bit), MP3 (128–320 kbps) or separate mixer stems. Drag across the overview to trim a selection, then leave, cut or wrap its release. MIDI export is available from Quick export.
+- **Projects** use `.osp` files with autosave, recent files and undo/redo.
 - **AI agents** can do everything you can through a built-in [MCP server](docs/AGENTS.md) — and they work like a producer:
   pick a style, get a matching set of instruments, write a whole arrangement in key and in form, have the writing reviewed
   by a music critic, mix from measured stems, then render. You watch it happen live and can undo any of it.
@@ -154,7 +155,9 @@ Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and 
 | <kbd>F5</kbd> <kbd>F6</kbd> <kbd>F7</kbd> <kbd>F9</kbd> | Playlist, Channel rack, Piano roll, Mixer |
 | <kbd>Z</kbd>…<kbd>M</kbd> / <kbd>Q</kbd>…<kbd>U</kbd> | Play the selected channel from the keyboard |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> | Undo / redo |
-| <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>O</kbd> / <kbd>R</kbd> | Save, open, export audio |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>O</kbd> / <kbd>R</kbd> | Save, open, quick WAV export |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> | Export audio with range, tail, format and effect settings |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Quick WAV stems plus the master |
 | Right-click a knob | Create an automation clip |
 
 ## Agents (MCP)

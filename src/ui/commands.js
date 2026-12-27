@@ -11,11 +11,12 @@ const groupIcon = { File: 'file', Transport: 'play', Windows: 'browser', Edit: '
 const commandIcon = {
   rack: 'channelrack', playlist: 'playlist', piano: 'pianoroll', mixer: 'mixer', preferences: 'gear',
   'browser-search': 'search', 'channel-settings': 'settings', 'new-pattern': 'plus', 'rename-channel': 'pencil',
-  'export-wav': 'export', 'export-mp3': 'export', 'export-stems': 'export', 'save-as': 'save',
+  'export-options': 'export', 'export-wav': 'export', 'export-mp3': 'export', 'export-stems': 'export', 'save-as': 'save',
   open: 'open', save: 'save', play: 'play', record: 'record', metronome: 'metronome', loop: 'loop',
   undo: 'undo', redo: 'redo', help: 'help', 'to-start': 'restart',
 };
 const aliases = {
+  'export-options': 'bounce render stems loop range tail sample rate dither wav flac mp3',
   'export-wav': 'render bounce audio', 'export-stems': 'render multitrack split tracks',
   'toggle-mode': 'pat song', 'browser-search': 'find sample instrument sound preset',
   'channel-settings': 'edit instrument', 'new-pattern': 'create add', preferences: 'options theme keys',
@@ -127,7 +128,7 @@ export function commandPicker(app, run) {
     };
     const rebuild = () => {
       const list = entries(app, run);
-      const preferred = [...recent, 'piano', 'browser-search', 'new-pattern', 'tempo', 'open-sample', 'export-wav', 'mixer', 'preferences', 'demo'];
+      const preferred = [...recent, 'piano', 'browser-search', 'new-pattern', 'tempo', 'open-sample', 'export-options', 'mixer', 'preferences', 'demo'];
       const rank = new Map([...new Set(preferred)].map((k, i) => [k, i]));
       list.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
       index = commandIndex(list);
