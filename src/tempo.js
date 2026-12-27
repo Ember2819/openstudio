@@ -6,6 +6,7 @@
 // always plays at the project tempo. The tempo is constant within a step (a 16th note), which is fine-grained enough
 // for ramps and keeps scheduling simple.
 import { STEPS_PER_BEAT } from './state.js';
+import { segmentBreaks } from './automationcurve.js';
 import { curveAt, normToValue } from './automation.js';
 
 /** Tempo automation clips that are playing (not muted, on an unmuted track), sorted by start. */
@@ -50,12 +51,31 @@ export function tempoCuts(clips) {
   for (const { clip, auto } of clips) {
     cut(clip.start);
     cut(clip.start + clip.len);
-    for (const pt of auto.points) {
-      const local = pt.x - (clip.offset || 0);
+    const inside = (x) => {
+      const local = x - (clip.offset || 0);
       if (local > 0 && local < clip.len) cut(clip.start + local);
+    };
+    for (let i = 0; i < auto.points.length; i++) {
+      const a = auto.points[i], b = auto.points[i + 1];
+      inside(a.x);
+      if (b && a.curve) for (const x of segmentBreaks(a, b)) inside(x);
     }
   }
   return [...cuts].sort((a, b) => a - b);
+}
+
+// Prioritize exact sums on short ramps, then share the remaining space
+// between large ones. A wave can add dozens of turns to a single clip.
+function runLimit(sizes) {
+  let budget = 1 << 20;
+  if (sizes.reduce((sum, n) => sum + n, 0) <= budget) return budget;
+  sizes.sort((a, b) => a - b);
+  for (let i = 0; i < sizes.length; i++) {
+    const limit = Math.floor(budget / (sizes.length - i));
+    if (sizes[i] >= limit) return Math.max(1, limit);
+    budget -= sizes[i];
+  }
+  return budget;
 }
 
 /**
@@ -95,20 +115,26 @@ export class TempoMap {
   _index() {
     if (this.runs) return this.runs;
     const starts = tempoCuts(this.clips);
-    let time = 0;
-    const runs = [];
-    for (let i = 0; i < starts.length; i++) {
-      const start = starts[i];
+    const sizes = [];
+    const runs = starts.map((start, i) => {
       const end = starts[i + 1] ?? Infinity;
       const dur = this.stepDur(start);
-      if (end === Infinity || dur === this.stepDur(end - 1)) {
-        runs.push({ start, time, dur });
-        time += dur * (end - start);
+      if (end === Infinity || dur === this.stepDur(end - 1)) return { start, dur };
+      sizes.push(end - start);
+      return { start, end };
+    });
+    const limit = runLimit(sizes);
+    let time = 0;
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i];
+      const { start, end, dur } = run;
+      run.time = time;
+      if (dur != null) {
+        if (i + 1 < runs.length) time += dur * (runs[i + 1].start - start);
         continue;
       }
-      // Keep even a wildly oversized ramp from an imported file bounded. Beyond
-      // one million changing steps per segment, sample at the block midpoint.
-      const stride = Math.ceil((end - start) / (1 << 20));
+      // On extremely long ramps, sample each block at its midpoint.
+      const stride = Math.ceil((end - start) / limit);
       const sums = new Float64Array(Math.ceil((end - start) / stride) + 1);
       for (let j = 1; j < sums.length; j++) {
         const a = start + (j - 1) * stride;
@@ -116,7 +142,8 @@ export class TempoMap {
         const bpm = bpmAt(this.store, a + (n - 1) / 2, this.clips, this.mode ?? this.store.project.mode);
         sums[j] = sums[j - 1] + n * 60 / bpm / STEPS_PER_BEAT;
       }
-      runs.push({ start, time, sums, stride, end });
+      run.sums = sums;
+      run.stride = stride;
       time += sums.at(-1);
     }
     return this.runs = runs;

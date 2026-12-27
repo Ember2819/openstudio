@@ -1,3 +1,4 @@
+import { cleanShape } from './automationcurve.js';
 // Repair old project records on a temporary store before any live listener sees them.
 // Unknown instruments, ambiguous references and invalid connections require an explicit error.
 import { COLORS, ROOT_NOTE, clamp, base64ToArrayBuffer } from './util.js';
@@ -212,7 +213,7 @@ export function loadProjectData(store, base, raw, samples) {
     a.name = label(a.name, 'Automation');
     a.color = color(a.color, '#c9a04f');
     a.points.sort((x, y) => x.x - y.x);
-    for (const pt of a.points) pt.y = clamp(pt.y, 0, 1);
+    for (const pt of a.points) { pt.y = clamp(pt.y, 0, 1); cleanShape(pt); }
     if (!Number.isFinite(a.len) || a.len <= 0) a.len = a.points.at(-1).x || store.barSteps;
   }
   checkTimeline(store);

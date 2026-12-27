@@ -1,3 +1,6 @@
+import { checkStep } from './timeline.js';
+import { splitCurve } from './automationcurve.js';
+export { curveAt } from './automationcurve.js';
 import { faderToGain, channelGain, clamp } from './util.js';
 import { EFFECT_DEFS } from './audio/effects.js';
 import { PARAM_META } from './audio/instruments.js';
@@ -140,40 +143,26 @@ export function formatTarget(store, t, v) {
 }
 
 /**
- * Evaluate sorted automation points. At a keyframe the new value wins, including
- * stacked points. A scheduled ramp ending at a jump needs the value just before it.
- */
-export function curveAt(points, x, before = false) {
-  if (!points.length) return 0;
-  let lo = 0, hi = points.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (before ? points[mid].x < x : points[mid].x <= x) lo = mid + 1;
-    else hi = mid;
-  }
-  if (lo === 0) return points[0].y;
-  const a = points[lo - 1], b = points[lo];
-  if (!b || a.curve === 'hold') return a.y;
-  const t = (x - a.x) / (b.x - a.x);
-  const k = a.curve === 'smooth' ? t * t * (3 - 2 * t) : t;
-  return a.y + (b.y - a.y) * k;
-}
-
-/**
  * Trim at the curve value under the cut, or extend at the last value. Only unsliced
  * instances that covered the whole curve follow the change in its length.
  */
 export function resizeAutomation(store, auto, len) {
   if (auto.len === len) return;
-  const end = curveAt(auto.points, len);
-  const first = curveAt(auto.points, 0);
-  for (const c of store.project.playlist.clips) {
-    if (c.type === 'auto' && c.autoId === auto.id && c.len === auto.len && !c.offset) c.len = len;
-  }
+  checkStep(len);
+  if (!(len > 0)) throw new RangeError('Automation length must be positive.');
+  const whole = store.project.playlist.clips.filter((c) =>
+    c.type === 'auto' && c.autoId === auto.id && c.len === auto.len && !c.offset);
+  for (const c of whole) checkStep(c.start + len);
+  const points = [...auto.points];
+  if (points[0].x > 0) splitCurve(points, 0);
+  const last = splitCurve(points, len);
+  points.length = last + 1;
+  // The outbound segment no longer exists. Extending the source later
+  // should hold this value, even if the original segment was periodic.
+  if (points[last].window) points[last] = { x: len, y: points[last].y };
+  for (const c of whole) c.len = len;
   auto.len = len;
-  auto.points = auto.points.filter((pt) => pt.x <= len);
-  if (!auto.points.length || auto.points[0].x > 0) auto.points.unshift({ x: 0, y: first });
-  if (auto.points.at(-1).x < len) auto.points.push({ x: len, y: end });
+  auto.points = points;
 }
 
 /** Apply `value` (real units) to the target. Audio params are ramped to value1 at time1 when given. */

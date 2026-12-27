@@ -1,8 +1,9 @@
+import { showToast } from './toast.js';
 import { h, clamp, rgba } from '../util.js';
 import { T, appearance } from '../theme.js';
 import { showMenu } from './menu.js';
 import { sizeCanvas } from './draw.js';
-import { snapSize, snapRound } from './snap.js';
+import { snapSize, snapRound, timeGrid } from './snap.js';
 import { curveAt, resizeAutomation, describeTarget, formatTarget, normToValue, targetValid } from '../automation.js';
 import { barSteps, beatSteps } from '../state.js';
 
@@ -65,13 +66,13 @@ export function createAutomationEditor(app) {
     // vertical grid
     ctx.font = '10px "Noto Sans", sans-serif';
     ctx.textBaseline = 'top';
-    for (let s = 0; s <= a.len; s++) {
-      const bar = s % BAR() === 0, beat = s % BEAT() === 0;
-      if (!bar && !beat && p.w / a.len < 9) continue;
-      const x = Math.round(toX(s)) + 0.5;
-      ctx.strokeStyle = bar ? T.gridLineBar : beat ? T.gridLineBeat : T.gridLineStep;
+    const { lines } = timeGrid(0, p.w, p.w / a.len, BEAT(), BAR(), sz());
+    for (const { step, level, x: pos, label } of lines) {
+      if (step > a.len) continue;
+      const x = p.x + pos;
+      ctx.strokeStyle = level === 'bar' ? T.gridLineBar : level === 'beat' ? T.gridLineBeat : T.gridLineStep;
       ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
-      if (bar) { ctx.fillStyle = T.rulerMajor; ctx.fillText(String(s / BAR() + 1), x + 4, p.y + p.h + 6); }
+      if (label) { ctx.fillStyle = T.rulerMajor; ctx.fillText(String(Math.round(step / BAR()) + 1), x + 4, p.y + p.h + 6); }
     }
     // horizontal grid + value labels (real units)
     for (let i = 0; i <= 4; i++) {
@@ -186,8 +187,8 @@ export function createAutomationEditor(app) {
     if (!a) return;
     const next = Math.max(Math.min(a.len, BAR()), a.len + delta);
     if (next === a.len) return;
-    store.checkpoint();
-    resizeAutomation(store, a, next);
+    try { store.transaction(() => resizeAutomation(store, a, next)); }
+    catch (error) { showToast(error.message); return; }
     refreshHeader();
     touch();
   }
