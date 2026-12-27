@@ -3,6 +3,7 @@
 // Transport / Engine the UI uses, so whatever an agent does shows up in the windows immediately and lands on
 // the undo stack.
 import { Emitter } from '../util.js';
+import { createEditTool } from './edits.js';
 import { ToolError } from './helpers.js';
 import { validate } from './schema.js';
 import { tools as projectTools } from './tools/project.js';
@@ -19,7 +20,7 @@ import { tools as composeTools } from './tools/compose.js';
 import { tools as produceTools } from './tools/produce.js';
 
 export const TOOLS = [
-  ...theoryTools, ...produceTools, ...composeTools, ...projectTools, ...catalogTools, ...channelTools, ...patternTools, ...playlistTools, ...mixerTools, ...automationTools, ...renderTools, ...uiTools,
+  createEditTool(runTool), ...theoryTools, ...produceTools, ...composeTools, ...projectTools, ...catalogTools, ...channelTools, ...patternTools, ...playlistTools, ...mixerTools, ...automationTools, ...renderTools, ...uiTools,
 ];
 
 /** What clients see in tools/list. */

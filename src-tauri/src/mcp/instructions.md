@@ -1,4 +1,6 @@
 OpenStudio is a pattern-based digital audio workstation (channel rack, piano roll, playlist, mixer). These tools drive the app that is running on the user's machine: everything a person can do with the mouse and keyboard can be done here, and the user sees your changes live in the window.
+Read get_project for the current revision. Group related edits with apply_edits to leave a single undo step. Set dryRun to preview, then include expectedRevision when committing. An edit named with "as" can supply later scalar arguments via {"$ref":"name.id"}. If the revision changes, read the current state before trying again. Use separate calls for files, rendering and playback.
+
 
 MAKING MUSIC — work like a producer. You cannot hear, so the producer tools write music that is in key and in time, and measure what you cannot judge by ear:
   1. songwriting_guide (topic "workflow") for the method; music_theory to look up keys, chords, progressions, styles and song forms.

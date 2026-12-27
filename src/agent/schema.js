@@ -22,7 +22,7 @@ export const COLOR = str('Colour as #rrggbb', { pattern: '^#[0-9a-fA-F]{6}$' });
 export const PITCH = { type: ['integer', 'string'], description: 'MIDI number (0-119) or note name such as "C5", "F#4", "Bb3" (MIDI 60 = C5)' };
 
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v);
-const matches = (type, v) => (type === 'number' ? typeof v === 'number' && Number.isFinite(v) : type === 'integer' ? Number.isInteger(v) : typeOf(v) === type);
+const matches = (type, v) => (type === 'number' ? typeof v === 'number' && Number.isFinite(v) : type === 'integer' ? Number.isSafeInteger(v) : typeOf(v) === type);
 
 /** Returns an error message, or null when `value` satisfies `schema`. */
 export function validate(schema, value, at = 'arguments') {
@@ -35,6 +35,10 @@ export function validate(schema, value, at = 'arguments') {
     if (schema.minimum != null && value < schema.minimum) return `${at} must be at least ${schema.minimum}`;
     if (schema.maximum != null && value > schema.maximum) return `${at} must be at most ${schema.maximum}`;
   }
+  if (typeof value === 'string') {
+    if (schema.maxLength != null && value.length > schema.maxLength) return `${at} takes at most ${schema.maxLength} characters`;
+    if (schema.minLength != null && value.length < schema.minLength) return `${at} needs at least ${schema.minLength} characters`;
+  }
   if (typeof value === 'string' && schema.pattern && !new RegExp(schema.pattern).test(value)) return `${at} has the wrong format (${schema.description || schema.pattern})`;
   if (Array.isArray(value)) {
     if (schema.minItems != null && value.length < schema.minItems) return `${at} needs at least ${schema.minItems} item(s)`;
@@ -42,9 +46,9 @@ export function validate(schema, value, at = 'arguments') {
     if (schema.items) for (let i = 0; i < value.length; i++) { const e = validate(schema.items, value[i], `${at}[${i}]`); if (e) return e; }
   }
   if (value && typeof value === 'object' && !Array.isArray(value) && schema.properties) {
-    for (const key of schema.required || []) if (value[key] === undefined) return `${at}.${key} is required`;
+    for (const key of schema.required || []) if (!Object.hasOwn(value, key) || value[key] === undefined) return `${at}.${key} is required`;
     for (const [key, v] of Object.entries(value)) {
-      const sub = schema.properties[key];
+      const sub = Object.hasOwn(schema.properties, key) ? schema.properties[key] : null;
       if (!sub) {
         if (schema.additionalProperties === false) return `${at} has an unknown field "${key}" (allowed: ${Object.keys(schema.properties).join(', ')})`;
         continue;

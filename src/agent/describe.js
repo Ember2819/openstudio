@@ -3,6 +3,7 @@ import { PARAM_META } from '../audio/instruments.js';
 import { noteName } from '../util.js';
 import { MIXER_TRACKS } from '../state.js';
 import { round } from './helpers.js';
+import { projectRevision } from './revision.js';
 import { roleOf } from './music/roles.js';
 
 export function channelInfo(app, ch) {
@@ -99,6 +100,7 @@ export function summarize(app) {
   for (let i = 0; i < MIXER_TRACKS; i++) if (used.has(i)) mixerTracks.push(mixerTrackInfo(store, i));
   return {
     name: p.name,
+    revision: projectRevision(store),
     filePath: store.filePath,
     unsavedChanges: store.dirty,
     bpm: p.bpm,

@@ -20,7 +20,7 @@ function guardUnsaved(app, force, what) {
   if (app.store.dirty && !force) fail(`The project has unsaved changes. Save it first (save_project), or pass force: true to ${what} anyway and discard them.`);
 }
 
-const setTitle = (app) => globalThis.window?.studioAPI?.setTitle(`${app.store.dirty ? '*' : ''}${app.store.project.name} — OpenStudio`);
+const setTitle = (app) => !app.staging && globalThis.window?.studioAPI?.setTitle(`${app.store.dirty ? '*' : ''}${app.store.project.name} — OpenStudio`);
 
 function checkOpen(app, unchanged) {
   app.signal?.throwIfAborted();
@@ -56,7 +56,7 @@ export const tools = [
   {
     name: 'get_project',
     title: 'Get project',
-    description: 'Overview of the open project: tempo, mode, loop, channels (with their settings), patterns, playlist summary, the mixer tracks in use, automations, samples, transport state and unsaved-changes flag. Call this first. Use get_pattern for notes, get_playlist for clips.',
+    description: 'Overview of the open project: tempo, mode, loop, channels (with their settings), patterns, playlist summary, the mixer tracks in use, automations, samples, transport state and unsaved-changes flag. Includes a revision token for apply_edits. Call this first. Use get_pattern for notes, get_playlist for clips.',
     inputSchema: obj({}),
     annotations: { ...RO, title: 'Get project' },
     run: (_, app) => summarize(app),

@@ -86,6 +86,21 @@ try {
   }
   ok('instrument bank is available to agents', catalog?.instruments?.[0]?.name === 'Grand Piano');
 
+  const beforeBatch = await must('get_project');
+  const edits = [
+    { tool: 'add_pattern', as: 'part', arguments: { name: 'Batch test' } },
+    { tool: 'add_clips', arguments: { clips: [{ type: 'pattern', pattern: { $ref: 'part.id' }, start: 24, track: 3 }] } },
+  ];
+  const preview = await must('apply_edits', { edits, expectedRevision: beforeBatch.revision, dryRun: true });
+  ok('preview has no side effects', preview.changed && !preview.applied && (await must('get_project')).revision === beforeBatch.revision);
+  const commit = await must('apply_edits', { edits, expectedRevision: preview.revision });
+  ok('batch resolves ids and publishes together', commit.applied && (await must('get_project')).playlist.clipCount === 1);
+  const stale = await run('apply_edits', { edits, expectedRevision: preview.revision });
+  ok('stale batch rejected', stale.error?.includes('revision'));
+  await must('history', { action: 'undo' });
+  const reverted = await must('get_project');
+  ok('one undo restores the original pattern and clip lists', reverted.patterns.length === beforeBatch.patterns.length && !reverted.playlist.clipCount);
+
   // compose a short piece
   await must('set_project', { name: 'MCP demo', bpm: 120, mode: 'song' });
   const piano = await must('add_channel', { type: 'instrument', instrument: 'Grand Piano', mixer: 6 });

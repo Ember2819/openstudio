@@ -128,6 +128,33 @@ Every channel is one of:
 | `drum` | 26 synthesized drum voices (808 / punchy / acoustic-style kicks and snares, claps, snaps, rimshots, hats, toms, congas, bongos, cowbell, wood block, triangle, cabasa, shakers, cymbals) |
 | `sampler` | Plays an audio file |
 
+### Preview and commit a group of edits
+
+Use `get_project` to read the current `revision`. A single `apply_edits` request can prepare up to
+64 related changes without making intermediate edits visible. For example, these arguments create
+a pattern and use its returned ID to place a clip.
+
+```json
+{
+  "dryRun": true,
+  "edits": [
+    { "tool": "add_pattern", "as": "fill", "arguments": { "name": "Fill", "bars": 1 } },
+    { "tool": "add_clips", "arguments": {
+      "clips": [{ "type": "pattern", "pattern": { "$ref": "fill.id" }, "track": 2, "start": 48 }]
+    } }
+  ]
+}
+```
+
+Each result has a `value`. Give the step a unique `as` name to reuse an ID or another scalar
+from that value. A path such as `part.added.0.id` reads the first ID in a list returned by `add_clips`.
+
+To commit, send the edits again with `dryRun: false` and set `expectedRevision` to the token returned by
+the preview. A conflict means the project or selection changed. Read the project again before retrying.
+A successful batch adds one undo step. A failed batch reports which edit needs attention and preserves
+the project and redo history. The tool schema lists supported edits. Keep playback, recording, files
+and renders separate. Import audio first and refer to it by sample ID.
+
 ### Safety rails
 
 - `new_project` and `open_project` refuse to discard unsaved changes unless the agent passes `force: true`.
