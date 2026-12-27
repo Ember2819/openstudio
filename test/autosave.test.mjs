@@ -188,6 +188,24 @@ test('an edit made while a write is in flight is saved right after it, not a ful
   assert.equal(fake.current().project, store.snapshot(), 'the record holds the newest state');
 });
 
+test('a flush during a slow autosave waits for the newly requested snapshot', async (t) => {
+  const { fake, store, autosave } = setup(t);
+  fake.pause();
+  edit(store);
+  const first = autosave.save();
+  edit(store);
+  let finished = false;
+  const latest = autosave.flush().then(() => { finished = true; });
+  await settle();
+  assert.equal(finished, false);
+  assert.equal(fake.pendingCount(), 1);
+  fake.resume();
+  await latest;
+  assert.equal(fake.current().project, store.snapshot());
+  assert.equal(fake.stats().puts, 2);
+  await first;
+});
+
 test('a record discarded while its write is in flight (project saved or replaced) stays gone and does not block the next save', async (t) => {
   const { fake, store, autosave } = setup(t);
   fake.pause();

@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildDebugApp, launcher, root } from './app.mjs';
 
-// every test/e2e/*.js script is run in its own app launch; a script is one IIFE that resolves to "ok …"/"FAIL …" lines
+// Each script has a private profile. Every launch is one IIFE returning
+// "ok …"/"FAIL …" lines. A // @relaunch line restarts with the same profile.
 // `npm run test:e2e -- voices` runs only the scripts whose names contain one of the arguments
 const only = process.argv.slice(2);
 const scripts = readdirSync(join(root, 'test/e2e')).filter((f) => f.endsWith('.js') && (!only.length || only.some((o) => f.includes(o)))).sort();
@@ -16,7 +17,21 @@ if (!scripts.length) throw new Error(`No desktop tests matched ${only.join(', ')
 const app = buildDebugApp();
 
 function runScript(name) {
-  const source = readFileSync(join(root, 'test/e2e', name), 'utf8');
+  const parts = readFileSync(join(root, 'test/e2e', name), 'utf8').split(/^\/\/ @relaunch[ \t]*\r?$/m);
+  const work = mkdtempSync(join(tmpdir(), 'openstudio-e2e-'));
+  try {
+    for (const [i, source] of parts.entries()) {
+      const label = parts.length === 1 ? name : name + ' (launch ' + (i + 1) + ')';
+      const errors = launch(label, source.trimEnd().replace(/;$/, ''), work);
+      if (errors.length) return errors;
+    }
+    return [];
+  } finally {
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+function launch(name, source, work) {
   // Instrument loading and the first layout can outlast the fixed start-up
   // delay, particularly on software-rendered WebKit in a hosted runner.
   const script = `(async () => {
@@ -28,16 +43,10 @@ function runScript(name) {
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     return (\n${source}\n);
   })()`;
-  const work = mkdtempSync(join(tmpdir(), 'openstudio-e2e-'));
-  let res;
-  try {
-    const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`,
-      '--no-mcp', `--screenshot=${join(work, 'screenshot.png')}`, '--wait=2500', `--eval=${script}`, '--after=300',
-      '--fake-audio-input']); // a test tone instead of a microphone, for the audio-recording test
-    res = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', timeout: 600000 });
-  } finally {
-    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }
+  const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`,
+    '--no-mcp', `--screenshot=${join(work, 'screenshot.png')}`, '--wait=2500', `--eval=${script}`, '--after=300',
+    '--fake-audio-input']); // a test tone instead of a microphone, for the audio-recording test
+  const res = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', timeout: 600000 });
   if (res.error) return [res.error.message];
   const out = `${res.stdout}\n${res.stderr}`;
   const output = out.split('\n');

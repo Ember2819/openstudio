@@ -29,7 +29,7 @@ export function installAutosave(app, opts = {}) {
   locks?.request(recoveryKey, () => new Promise(() => {})).catch(() => {});
 
   let last = null;
-  let busy = false;
+  let writing = null;
   let pending = false;
   let clearing = Promise.resolve();
   let epoch = 0;
@@ -54,12 +54,27 @@ export function installAutosave(app, opts = {}) {
     nextBackup = now() + minutes * 60000;
   }
 
-  async function save() {
-    if (busy) { pending = true; return; }
-    if (!store.dirty) return;
+  // A flush requested while IndexedDB is busy must resolve only once
+  // the newest requested snapshot has also finished writing.
+  function save() {
+    if (writing) { pending = true; return writing; }
+    if (!store.dirty) return Promise.resolve();
+    writing = drain();
+    return writing;
+  }
+
+  async function drain() {
+    try {
+      do {
+        pending = false;
+        await writeSnapshot();
+      } while (pending && store.dirty);
+    } finally { writing = null; }
+  }
+
+  async function writeSnapshot() {
     const run = epoch;
     const valid = () => epoch === run;
-    busy = true;
     try {
       let rec;
       if (!last?.unchanged() || last.path !== store.filePath) {
@@ -86,9 +101,6 @@ export function installAutosave(app, opts = {}) {
         console.warn('Autosave failed', err);
         status('Autosave failed. Save your project to a file now.');
       }
-    } finally {
-      busy = false;
-      if (pending) { pending = false; await save(); }
     }
   }
 
