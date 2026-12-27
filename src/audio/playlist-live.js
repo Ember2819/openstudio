@@ -1,7 +1,7 @@
 import { clipMuted, playlistSolo } from '../timeline.js';
 import { tempoClips } from '../tempo.js';
 import { playbackClips } from './crossfades.js';
-import { startAudioClip } from './cliptime.js';
+import { clipSource, startAudioClip } from './cliptime.js';
 
 // The audio engine schedules a whole recording at its first audible step.
 // Keep just the properties which can change the running sources. Renaming a
@@ -28,6 +28,22 @@ export function playlistSources(store) {
   const tempo = audio.size ? JSON.stringify([p.bpm, ...tempoClips(store).map(({ clip, auto }) =>
     [clip.start, clip.len, clip.offset, auto.points])]) : null;
   return { audio, notes, tempo, joins };
+}
+
+/** Prepare the audible part of a seek before assigning its start time.
+ * Otherwise even a single slow first decode can leave the song's queue
+ * running ahead of the audio heard at the speakers. */
+export function preparePlaylist(transport, step, horizon) {
+  const { playlist, engine, tempo } = transport;
+  if (!playlist?.audio.size || !engine.prepareAudio) return;
+  const map = tempo.varies ? tempo : null;
+  const until = tempo.stepAt(tempo.timeAt(step) + horizon);
+  for (const { clip, sample } of playlist.audio.values()) {
+    if (clip.start >= until || clip.start + clip.len <= step || !(clip.stretch || clip.pitch || clip.reverse)) continue;
+    const from = Math.max(clip.start, step);
+    const source = clipSource(engine, clip, sample, from, tempo.stepDur(from), map);
+    if (source) engine.prepareAudio(source);
+  }
 }
 
 /** Replace changed playlist sources without seeking, resetting effects or interrupting a take. */

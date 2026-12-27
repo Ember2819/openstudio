@@ -37,7 +37,7 @@ export function fadeSeconds(clip, end, sd, tempo) {
  * a tempo-locked loop consumes one source sixteenth per project step. Transposition uses
  * a compensating stretch so it doesn't shorten the loop.
  */
-export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo, until) {
+export function clipSource(engine, clip, sample, lo, sd, tempo, until) {
   const start = clip.start;
   const offset = clip.offset || 0;
   const elapsed = (a, b) => secondsBetween(tempo, sd, a, b);
@@ -90,7 +90,7 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
     }
   }
   let buffer = sample.buffer;
-  if ((warp || Math.abs(speed - 1) > 1e-9) && engine.stretchedBuffer) {
+  if ((warp || Math.abs(speed - 1) > 1e-9 || clip.reverse && buffer.duration > 1) && engine.stretchedBuffer) {
     const from = clipSourceTime(clip, start, sd, tempo);
     const to = clipSourceTime(clip, end, sd, tempo);
     buffer = engine.stretchedBuffer(sample, speed, warp, { from, to, reverse: !!clip.reverse });
@@ -98,6 +98,13 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
     sourceOffset = (unit && st.mode === 'resample' ? (lo - start) * unit : into) * pitch;
     options.reverse = false;
   }
+  return { buffer, sourceOffset, time, options };
+}
+
+export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo, until) {
+  const source = clipSource(engine, clip, sample, lo, sd, tempo, until);
+  if (!source) return;
+  const { buffer, sourceOffset, time, options } = source;
   const voice = engine.playAudio(buffer, mixer, when, sourceOffset, time, clip.gain ?? 1, options);
   if (voice && !voice.preview && typeof voice === 'object') voice.clipId = clip.id;
   return voice;

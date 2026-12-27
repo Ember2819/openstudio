@@ -2,7 +2,7 @@ import { checkStep, clipMuted, patternSongStep, playlistSolo } from '../timeline
 import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
-import { playlistSources, refreshPlaylist } from './playlist-live.js';
+import { playlistSources, preparePlaylist, refreshPlaylist } from './playlist-live.js';
 import { TempoMap } from '../tempo.js';
 import { secondsBetween, startAudioClip } from './cliptime.js';
 
@@ -297,6 +297,11 @@ export class Transport extends Emitter {
    */
   _arm(step) {
     this.playlist = this.mode === 'song' ? playlistSources(this.store) : null;
+    if (this.playlist?.audio.size) {
+      const loop = this._activeLoop();
+      const end = loop?.end ?? this._playlistEnd();
+      preparePlaylist(this, end && step >= end - 1e-6 ? loop?.start ?? 0 : step, LOOKAHEAD);
+    }
     this._point(step);
     this.elapsed = 0;
     this.queue = [];

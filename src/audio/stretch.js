@@ -73,7 +73,7 @@ function closest(channels, prev, nominal, length, min, max, tolerance, step) {
 
 // Map both ways so the attack boundaries and the intervening grains
 // follow exactly the same tempo landmarks. Anchors are in seconds.
-function positionMap(speed, warp, sampleRate) {
+export function positionMap(speed, warp, sampleRate) {
   if (!warp) return { source: (n) => n * speed, output: (n) => n / speed };
   const { anchors } = warp;
   function at(time, key) {

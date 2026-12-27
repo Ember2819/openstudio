@@ -156,3 +156,22 @@ test('an in-place audio cut does not restart a voice, but muting or editing eith
   store.emit('playlist');
   assert.equal(pieces().length, count + 1);
 });
+
+test('the transport timestamps playback only after the first cold stretch is ready', (ctx) => {
+  const { t, audio, engine, scheduled, store } = fixture();
+  ctx.after(() => t.stop());
+  audio.stretch = { mode: 'stretch', bpm: 160 };
+  const later = store.addClip({ type: 'audio', sampleId: audio.sampleId, track: 1, start: 96, len: 32, reverse: true });
+  const preparations = [];
+  engine.prepareAudio = ({ sourceOffset }) => {
+    preparations.push(sourceOffset);
+    engine.ctx.currentTime += 0.39;
+  };
+  t.play();
+  assert.equal(preparations.length, 1);
+  assert.equal(t.queue[0].time, engine.ctx.currentTime + 0.05);
+  assert.equal(scheduled[0].t0, t.queue[0].time);
+  t.seek(later.start + 2.5);
+  assert.equal(preparations.length, 2);
+  assert.equal(t.nextTime, engine.ctx.currentTime + 0.03);
+});

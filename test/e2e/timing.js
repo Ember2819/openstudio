@@ -125,6 +125,33 @@
       }
     }
   }
+  {
+    // A DC signal exposes even single-frame gaps or double starts where
+    // a long stretch switches blocks or a tempo change alters its rate.
+    const graph = new Store();
+    graph.project.mode = 'song';
+    graph.project.bpm = 123.5;
+    const signal = new AudioBuffer({ length: 5 * 48000, sampleRate: 48000 });
+    signal.getChannelData(0).fill(0.25);
+    const sampleId = graph.addSample('Constant level', new ArrayBuffer(1), signal);
+    const c = graph.addClip({ type: 'audio', sampleId, track: 0, start: 0, len: 25.25, offset: 0.25 });
+    const target = { kind: 'tempo' };
+    const a = graph.addAutomation({ name: 'Ramp', target, value: valueToNorm(graph, target, 142), len: 16 });
+    a.points[1].y = valueToNorm(graph, target, 89);
+    graph.addClip({ type: 'auto', autoId: a.id, start: 4, len: 16, track: 1 });
+    for (const mode of ['natural', 'stretch', 'resample']) {
+      if (mode !== 'natural') c.stretch = { mode, bpm: 149.6 };
+      for (const pitch of [-5, 0, 7]) {
+        c.pitch = pitch;
+        c.reverse = pitch < 0;
+        graph.emit('playlist');
+        const sampleRate = pitch < 0 ? 8000 : SR;
+        const data = await render(graph, c.len, { sampleRate, from: pitch ? 0 : 1.5 });
+        check(mode + ' blocks are continuous across a tempo ramp at ' + pitch + ' semitones',
+          data.subarray(16, -Math.ceil(sampleRate / 90)).every((v) => Math.abs(v - 0.25) < 0.00005));
+      }
+    }
+  }
   const target = { kind: 'tempo' };
   const auto = s.addAutomation({ name: 'Half tempo', target, value: valueToNorm(s, target, 60), len: 4 });
   s.addClip({ type: 'auto', autoId: auto.id, track: 2, start: 2, len: 4 });

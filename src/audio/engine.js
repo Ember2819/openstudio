@@ -1,6 +1,7 @@
 import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample, playWavetable, reversed, PARAM_META } from './instruments.js';
 import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
+import { clipBlocks, playBlocks } from './clipblocks.js';
 import { scheduleClipGain } from './clipgain.js';
 import { stretchBuffer } from './stretchbuffer.js';
 import { chokePads, padTap, strikePad } from './pad-playback.js';
@@ -34,6 +35,7 @@ function fadeVoice(v, when, fade) {
   if (v.cutAt != null && v.cutAt <= when) return;
   v.cutAt = when;
   v.cutEnd = when + fade * 2;
+  v.cancelPending?.();
   for (const output of v.outputs ?? [v.out]) {
     try {
       const g = output.gain;
@@ -44,6 +46,9 @@ function fadeVoice(v, when, fade) {
     } catch { /* an already released layer */ }
   }
   for (const n of v.nodes) {
+    // A second stop() replaces the first. Never extend a completed block
+    // into the next block when a queued loop pass is cut.
+    if (v.blockEnds?.get(n) <= v.cutEnd) continue;
     try { n.stop(when + fade * 2); } catch { /* already stopped */ }
   }
   if (v.bendSrc) { try { v.bendSrc.stop(v.cutEnd); } catch { /* stopped */ } }
@@ -564,6 +569,14 @@ export class Engine {
     return s.decoding;
   }
 
+  /** Fill the first block before the transport starts the audio clock. */
+  prepareAudio({ buffer, sourceOffset, time, options }) {
+    if (buffer.block) {
+      const block = clipBlocks(buffer, sourceOffset, time, options.rate, options.rates).next().value;
+      if (block) buffer.block(block.index);
+    } else if (options.reverse) reversed(this.ctx, buffer);
+  }
+
   /**
    * Play an audio-clip segment into a mixer track. opts: { reverse, fadeIn, fadeOut, into } — fades in seconds of the
    * whole clip, `into` = how far into the clip this segment starts (so a clip started half-way picks up its fade).
@@ -571,23 +584,38 @@ export class Engine {
   playAudio(buffer, mixer, when, offset, dur, gain = 1, opts = {}) {
     if (offset >= buffer.duration) return null;
     const ctx = this.ctx;
-    const t = Math.max(when, ctx.currentTime);
     const rate = opts.rate || 1; // resampling: speed and pitch together
     const length = opts.rates ? dur : Math.min(dur, (buffer.duration - offset) / rate);
-    const src = ctx.createBufferSource();
-    src.buffer = opts.reverse ? reversed(ctx, buffer) : buffer;
-    src.playbackRate.value = rate;
-    if (opts.rates) for (const change of opts.rates) src.playbackRate.setValueAtTime(change.rate, t + change.time);
+    let stream = buffer.block ? buffer : null;
+    if (!stream && opts.rates) {
+      const data = opts.reverse ? reversed(ctx, buffer) : buffer;
+      stream = { block: () => data, count: 1, sampleRate: data.sampleRate, span: data.length, duration: data.duration };
+    }
+    const parts = stream && clipBlocks(stream, offset, length, rate, opts.rates);
+    const piece = parts && parts.next().value;
+    if (parts && !piece) return null;
+    const first = piece && { piece, buffer: stream.block(piece.index) };
+    const t = Math.max(when, ctx.currentTime);
     const g = ctx.createGain();
     scheduleClipGain(g.gain, t, length, gain, opts);
     // Audition through the monitor input so an unrelated solo or a song
     // loop cannot silence the clip editor. The master fader still applies.
     const preview = mixer === 'preview';
-    src.connect(g).connect(preview ? this.track(0).input : this.track(mixer in this.store.project.mixer ? mixer : 0).source);
+    g.connect(preview ? this.track(0).input : this.track(mixer in this.store.project.mixer ? mixer : 0).source);
     const end = Math.min(t + length, opts.until ?? Infinity);
-    if (opts.rates || end < t + length) { src.start(t, offset); src.stop(end); }
-    else src.start(t, offset, length * rate);
-    const v = { nodes: [src], out: g, t0: t, end: end + 0.02, audio: true, preview, release() {} };
+    const v = { nodes: [], out: g, t0: t, end: end + 0.02, audio: true, preview, release() {} };
+    if (parts) {
+      if (end < t + length) v.cutEnd = end;
+      playBlocks(this, v, stream, parts, first);
+    } else {
+      const src = ctx.createBufferSource();
+      src.buffer = opts.reverse ? reversed(ctx, buffer) : buffer;
+      src.playbackRate.value = rate;
+      src.connect(g);
+      if (end < t + length) { src.start(t, offset); src.stop(end); }
+      else src.start(t, offset, length * rate);
+      v.nodes.push(src);
+    }
     this.voices.add(v);
     return v;
   }
