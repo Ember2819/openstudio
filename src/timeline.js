@@ -68,3 +68,32 @@ export function* channelEvents(store, ch, song, lengths) {
     }
   }
 }
+
+
+/**
+ * The inverse of the piano roll's local playhead, including clips cut mid-
+ * pattern. Prefer the current repetition of an audible instance. Otherwise
+ * choose the nearest occurrence without walking potentially billions of loops.
+ */
+export function patternSongStep(project, id, length, step, clock) {
+  const solo = playlistSolo(project);
+  let nearest = null, distance = Infinity;
+  for (const clip of project.playlist.clips) {
+    if ((clip.type || 'pattern') !== 'pattern' || clip.pat !== id || clipMuted(project, clip, solo)) continue;
+    const offset = clip.offset ?? 0;
+    const local = ((step - offset) % length + length) % length;
+    const relative = Math.abs(local - length) < 1e-6 ? 0 : local;
+    if (relative >= clip.len - 1e-6) continue;
+    const first = clip.start + relative;
+    const lastLoop = Math.floor((clip.len - relative - 1e-6) / length);
+    const inside = clock >= clip.start && clock < clip.start + clip.len;
+    const loop = inside
+      ? Math.floor((clock - clip.start + offset) / length) - Math.floor((relative + offset) / length)
+      : Math.round((clock - first) / length);
+    const at = first + Math.min(lastLoop, Math.max(0, loop)) * length;
+    if (inside) return at;
+    const gap = Math.abs(at - clock);
+    if (gap < distance) { distance = gap; nearest = at; }
+  }
+  return nearest;
+}

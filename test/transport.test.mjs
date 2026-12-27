@@ -480,3 +480,46 @@ test('piano roll, rack and recording follow the same active clip, offset and sol
   b.mute = true;
   assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 2, ghost: true });
 });
+
+
+test('seeking from a pattern ruler chooses an audible song instance and keeps the same loop during a scrub', () => {
+  const store = songStore(), t = new Transport(store, makeEngine());
+  const p = store.project, pat = store.currentPattern;
+  p.mode = 'song';
+  const clip = { start: 100, len: 32, offset: 4.5, track: 1, pat: pat.id };
+  p.playlist.clips.push({ ...clip, start: 4, mute: true }, clip);
+  t.seek(112.5); // local step 1 of the middle repeat
+  const anchor = t.position();
+  for (const step of [0, 12, 15.75, 0.5]) {
+    assert.equal(t.seekPattern(step, anchor), true);
+    assert.equal(t.position(), 111.5 + step);
+    assert.equal(t.patternPlayhead().pos, step);
+  }
+  clip.len = 3;
+  assert.equal(t.seekPattern(7.5), false);
+  assert.equal(t.position(), 112);
+  assert.equal(t.seekPattern(5.25), true);
+  assert.equal(t.position(), 100.75);
+  clip.offset = 0.1;
+  clip.len = 0.2;
+  assert.equal(t.seekPattern(0.3), false); // floating point subtraction must not sneak past the open end
+  clip.offset = 4;
+  clip.len = 3;
+  p.playlist.tracks[0].solo = true;
+  assert.equal(t.seekPattern(5), false);
+  p.mode = 'pattern';
+  assert.equal(t.seekPattern(5), true);
+  assert.equal(t.position(), 5);
+});
+
+test('ruler seek picks the closest repeat outside a clip, even in a very long arrangement', () => {
+  const store = songStore(), t = new Transport(store, makeEngine());
+  const p = store.project;
+  p.mode = 'song';
+  const c = { start: 0, len: 1e9, offset: 32, track: 0, pat: store.currentPattern.id };
+  p.playlist.clips.push(c, { ...c, start: 1e9 + 150, len: 8 });
+  assert.equal(t.seekPattern(5, 1e9 + 10), true);
+  assert.equal(t.position(), 1e9 - 11);
+  assert.equal(t.seekPattern(5, 1e9 + 149), true);
+  assert.equal(t.position(), 1e9 + 155);
+});

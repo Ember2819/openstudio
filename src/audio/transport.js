@@ -1,4 +1,4 @@
-import { checkStep, clipMuted, playlistSolo } from '../timeline.js';
+import { checkStep, clipMuted, patternSongStep, playlistSolo } from '../timeline.js';
 import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
@@ -423,6 +423,16 @@ export class Transport extends Emitter {
       if (!first || c.start < first.start) first = c;
     }
     return { pat, len, pos: first ? wrap(first) : pos % len, ghost: true };
+  }
+
+  /** Seek from an editor in pattern-local steps, preserving the chosen song instance during a scrub. */
+  seekPattern(step, anchor = this.position()) {
+    const pat = this.store.currentPattern;
+    const position = this.effectiveMode === 'pattern' ? step
+      : patternSongStep(this.store.project, pat.id, this.store.patternSteps(pat), step, anchor);
+    if (position == null) return false;
+    this.seek(position);
+    return true;
   }
 
   // ------------------------------------------------------------ scheduling

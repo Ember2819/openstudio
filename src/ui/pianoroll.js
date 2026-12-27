@@ -1,4 +1,5 @@
 import { h, clamp, isBlackKey, noteName, shade, rgba, MAX_PITCH } from '../util.js';
+import { showToast } from './toast.js';
 import { icon } from './icons.js';
 import { showMenuBelow } from './menu.js';
 import { createSnapSelect } from './snapselect.js';
@@ -158,7 +159,7 @@ export function createPianoRoll(app) {
     h('div', { class: 'tb-flex' }),
     h('div', { class: 'tb-group' }, zoomOut, zoomIn));
 
-  const cRuler = h('canvas', { class: 'pr-ruler' });
+  const cRuler = h('canvas', { class: 'pr-ruler', 'data-hint': 'Seek in the current pattern or its nearest audible song clip' });
   const cKeys = h('canvas', { class: 'pr-keys' });
   const cGrid = h('canvas', { class: 'pr-grid' });
   const cVel = h('canvas', { class: 'pr-vel' });
@@ -762,14 +763,34 @@ export function createPianoRoll(app) {
   cKeys.addEventListener('wheel', (e) => { scroller.scrollTop += e.deltaY; }, { passive: true });
 
   // ruler: click to move the playhead
+  let rulerDrag = null, seekNotice = null;
   const seekFromRuler = (e) => {
-    const step = Math.max(0, (e.offsetX + scroller.scrollLeft) / S.px);
-    transport.seek(snapRound(step, snap() || 0.25), { setStart: true });
+    if (rulerDrag?.id !== e.pointerId) return;
+    const step = snapRound(Math.max(0, (e.offsetX + scroller.scrollLeft) / S.px), e.altKey ? 0 : snap());
+    if (rulerDrag.step === step) return;
+    rulerDrag.step = step;
+    seekNotice?.close();
+    if (transport.seekPattern(step, rulerDrag.anchor)) return;
+    const pattern = pat();
+    seekNotice = showToast('No audible song clip contains this step.', {
+      action: 'Use Pattern mode',
+      onAction: () => {
+        if (pattern !== pat()) return;
+        transport.setMode('pattern');
+        transport.seek(step);
+      },
+    });
   };
-  let rulerDrag = false;
-  cRuler.addEventListener('pointerdown', (e) => { cRuler.setPointerCapture(e.pointerId); rulerDrag = true; seekFromRuler(e); });
-  cRuler.addEventListener('pointermove', (e) => { if (rulerDrag) seekFromRuler(e); });
-  cRuler.addEventListener('pointerup', () => { rulerDrag = false; });
+  cRuler.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    cRuler.setPointerCapture(e.pointerId);
+    rulerDrag = { id: e.pointerId, anchor: transport.position() };
+    seekFromRuler(e);
+  });
+  cRuler.addEventListener('pointermove', seekFromRuler);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    cRuler.addEventListener(type, () => { rulerDrag = null; });
+  }
 
   // velocity lane
   let velDrag = null;
