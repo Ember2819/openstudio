@@ -20,12 +20,12 @@ export function setFade(clip, key, length, curve = clip[key + 'Curve'], tension 
 }
 
 /** A crossfade spans exactly the shared time between an outgoing and an incoming recording. */
-export function crossfadePair(a, b) {
+export function crossfadePair(a, b, endAt = (c) => c.start + c.len) {
   if (a?.type !== 'audio' || b?.type !== 'audio') return null;
   const [left, right] = a.start < b.start ? [a, b] : [b, a];
-  const end = left.start + left.len;
+  const end = endAt(left);
   const overlap = end - right.start;
-  return left.start < right.start && overlap > 1e-6 && end < right.start + right.len ? { left, right, overlap } : null;
+  return left.start < right.start && overlap > 1e-6 && end < endAt(right) ? { left, right, overlap } : null;
 }
 
 export function crossfade(pair, curve = 'equalPower', tension = 0) {
@@ -93,29 +93,32 @@ function join(left, right) {
 
 /** Playback-only replacements keyed by original clip. Null means the preceding
  * source already plays this segment. Each piece stays editable and exportable. */
-export function audioJoins(clips, only) {
+export function audioJoins(clips, only, effective) {
   const eligible = clips.filter((c) => c.type === 'audio' && !c.mute && (!only || only.has(c.id)));
-  const joins = new Map();
+  const joins = new Map(effective);
   if (eligible.length < 2) return joins;
   const tails = new Map();
   const bin = (t) => Math.round(t * 1e6);
   for (const c of eligible.sort((a, b) => a.start - b.start)) {
-    const key = (t) => c.track + '/' + c.sampleId + '/' + t;
-    let first = c, run = c;
-    for (const delta of [0, -1, 1]) {
-      const bucket = tails.get(key(bin(c.start) + delta));
+    // Two overlapping instances of the same take can be sliced at the
+    // same song time. Match both the timeline and the source position.
+    const offset = c.offset || 0;
+    const key = (t, s) => c.track + '/' + c.sampleId + '/' + t + '/' + s;
+    let first = c, run = effective?.get(c) ?? c;
+    search: for (const delta of [0, -1, 1]) for (const shift of [0, -1, 1]) {
+      const bucket = tails.get(key(bin(c.start) + delta, bin(offset) + shift));
       if (!bucket?.length) continue;
       const previous = bucket.at(-1);
-      const combined = join(previous.run, c);
+      const combined = join(previous.run, run);
       if (!combined) continue;
       bucket.pop();
       first = previous.first;
       run = combined;
       joins.set(first, run);
       joins.set(c, null);
-      break;
+      break search;
     }
-    const end = key(bin(c.start + c.len));
+    const end = key(bin(c.start + c.len), bin(offset + c.len));
     if (!tails.has(end)) tails.set(end, []);
     tails.get(end).push({ first, run });
   }

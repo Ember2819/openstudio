@@ -154,6 +154,7 @@ function normalizeClip(c, tracks) {
   c.track = Number.isInteger(c.track) ? clamp(c.track, 0, tracks.length - 1) : 0;
   c.mute = c.mute === true;
   if (c.type !== 'audio') return;
+  if (c.manualFades !== true) delete c.manualFades;
   if ('gain' in c) c.gain = number(c.gain, 0, 4, 1);
   if ('pitch' in c) c.pitch = number(c.pitch, -24, 24, 0);
   for (const key of FADE_KEYS) {
@@ -187,6 +188,7 @@ export function loadProjectData(store, base, raw, samples) {
   for (const m of p.markers) m.name = label(m.name, 'Marker');
   const pl = p.playlist;
   p.playlist = {
+    ...(pl?.autoCrossfades === true ? { autoCrossfades: true } : {}),
     tracks: base.playlist.tracks.map((t, i) => {
       const saved = pl?.tracks?.[i];
       if (!record(saved)) return t;

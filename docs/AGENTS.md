@@ -162,6 +162,13 @@ Set the length to zero to remove that fade. The corresponding `fadeInCurve` or `
 default shape. A positive `fadeInTension` gives a faster attack. A positive `fadeOutTension`
 holds a higher level until closer to the end.
 
+`set_project` accepts `autoCrossfades` (off by default). When enabled, two overlapping recordings on
+one track get complementary smooth fades. Both clips must be unmuted. A third recording in the
+overlap, a manual fade on either shared edge or `manualFades: true` on either clip prevents the
+automatic transition. `get_playlist` reports the effective lengths and marks derived edges in
+`automaticFades`. Moving clips apart removes these derived fades. Slicing through a transition
+keeps the audible curve on both clips.
+
 Crossfade two overlapping audio clips using `edit_clips`. The earlier clip has to end first.
 The shared duration sets both fades, with mirrored tension. The curve defaults to equal power.
 The clips can sit on different tracks. The outer fades stay intact.

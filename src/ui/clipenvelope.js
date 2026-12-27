@@ -60,7 +60,7 @@ export function handleLabel(c, handle, fades) {
   return `${fadeName(key)}  ${+((c[key] ?? 0).toFixed(3))} steps · ${+(fades[key] * 1000).toFixed(1)} ms`;
 }
 
-function trace(ctx, view, colors) {
+function trace(ctx, view, colors, ghost = false) {
   const { clip, w, first, last, height, top, px } = view;
   if (!clip.fadeIn && !clip.fadeOut || last <= first) return;
   const a = Math.min(w, (clip.fadeIn || 0) * px);
@@ -75,6 +75,7 @@ function trace(ctx, view, colors) {
     ctx.lineWidth = height >= 20 ? 1.5 : 1;
     ctx.strokeStyle = colors.selected;
     ctx.stroke();
+    if (ghost) continue;
     ctx.lineTo(right, 0);
     ctx.lineTo(left, 0);
     ctx.closePath();
@@ -83,6 +84,30 @@ function trace(ctx, view, colors) {
     ctx.fill();
     ctx.globalAlpha = 1;
   }
+}
+
+// The topmost recording covers the other take on a shared playlist lane.
+// Show the actual shared time and the curve of the hidden recording.
+function drawOverlap(ctx, y, colors, { view, from, to, edge }) {
+  const { x, height } = view;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(from, y, to - from, height);
+  ctx.clip();
+  ctx.fillStyle = colors.selected;
+  ctx.globalAlpha = 0.09;
+  ctx.fillRect(from, y, to - from, height);
+  ctx.globalAlpha = 0.95;
+  ctx.setLineDash([3, 2]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = colors.selected;
+  ctx.beginPath();
+  ctx.moveTo(edge, y);
+  ctx.lineTo(edge, y + height);
+  ctx.stroke();
+  ctx.translate(x, y);
+  trace(ctx, view, colors, true);
+  ctx.restore();
 }
 
 function drawHandle(ctx, h, colors, active) {
@@ -104,13 +129,14 @@ function drawHandle(ctx, h, colors, active) {
 }
 
 /** Draw only the visible pixels, including when zoomed into a very long take. */
-export function drawEnvelope(ctx, view, y, colors, { controls = false, preview = true, active } = {}) {
+export function drawEnvelope(ctx, view, y, colors, { controls = false, preview = true, active, overlaps } = {}) {
   const { clip, buffer, x, width, height, viewport, level, sd, tempo, handles } = view;
   const gain = clip.gain ?? 1;
   const scale = preview && (clip.fadeIn || clip.fadeOut || gain !== 1) ? (u) => gain * level(u) : null;
   ctx.save();
   ctx.fillStyle = colors.note;
   if (buffer) drawWaveform(ctx, buffer, clip, x, y, width, height, viewport, sd, tempo, scale);
+  if (overlaps) for (const o of overlaps) drawOverlap(ctx, y, colors, o);
   ctx.translate(x, y);
   trace(ctx, view, colors);
   if (controls) {

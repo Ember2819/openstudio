@@ -80,6 +80,29 @@
         volume(isolated, 0.01, 0.3) < 0.00001 && volume(isolated, 0.47, 0.6) > 0.01 && volume(isolated, 1.05, 1.25) < 0.00001);
     }
   }
+  {
+    const graph = new Store();
+    graph.project.mode = 'song';
+    graph.project.bpm = 120;
+    graph.project.playlist.autoCrossfades = true;
+    const signal = new AudioBuffer({ length: SR * 2, sampleRate: SR });
+    signal.getChannelData(0).fill(0.25);
+    const sampleId = graph.addSample('Test level', new ArrayBuffer(1), signal);
+    const make = (start) => graph.addClip({ type: 'audio', sampleId, track: 0, start, len: 8 });
+    const a = make(0), b = make(4);
+    const both = await render(graph, 12);
+    const steady = (v) => Math.abs(v - 0.25) < 0.0002;
+    check('automatic crossfades hold a constant level throughout the overlap',
+      both.subarray(SR * 0.4, SR * 1.1).every(steady) && !a.fadeOut && !b.fadeIn);
+    const left = await render(graph, 12, { only: new Set([a.id]) });
+    const right = await render(graph, 12, { only: new Set([b.id]) });
+    check('isolated fades add back to the actual mix', left.every((v, i) => Math.abs(v + right[i] - both[i]) < 1e-6) &&
+      Math.abs(left[SR * 0.75] - 0.125) < 0.0002);
+    sliceClip(graph, b, 6.125);
+    sliceClip(graph, a, 5.75);
+    const cut = await render(graph, 12);
+    check('slices across an automatic blend preserve the exact output', cut.every((v, i) => v === both[i]));
+  }
   const target = { kind: 'tempo' };
   const auto = s.addAutomation({ name: 'Half tempo', target, value: valueToNorm(s, target, 60), len: 4 });
   s.addClip({ type: 'auto', autoId: auto.id, track: 2, start: 2, len: 4 });

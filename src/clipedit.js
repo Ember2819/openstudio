@@ -4,6 +4,7 @@ import { clamp } from './util.js';
 import { checkClipTime, MAX_STEP } from './timeline.js';
 import { sweepTest } from './sweep.js';
 import { applyTiming, retimeAudio, sourceRange } from './audio/cliprange.js';
+import { automaticLayout, fixCrossfade } from './audio/crossfades.js';
 import { splitFades } from './audio/clipfades.js';
 import { TempoMap } from './tempo.js';
 import { remapGroups } from './playlistops.js';
@@ -70,8 +71,13 @@ export function slipOffset(store, clip, steps, map) {
 }
 
 /** Keep the left id, make a new right id, and keep groups and source continuity. */
-export function sliceClip(store, clip, at) {
+export function sliceClip(store, clip, at, layout) {
   if (!(at > clip.start + 1e-6 && at < clip.start + clip.len - 1e-6)) return null;
+  if (clip.type === 'audio' && store.project.playlist.autoCrossfades) {
+    layout ??= automaticLayout(store);
+    fixCrossfade(layout, clip, 'fadeIn');
+    fixCrossfade(layout, clip, 'fadeOut');
+  }
   const into = at - clip.start;
   const right = store.addClip({ ...structuredClone(clip), start: at, len: clip.len - into,
     offset: sourceOffset(store, clip, into) });

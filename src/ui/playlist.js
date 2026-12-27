@@ -767,7 +767,7 @@ export function createPlaylist(app) {
       const at = cut.at + (cut.end - cut.at) * f;
       if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) continue;
       if (!selected.length) beginDragEdit();
-      const right = sliceClip(store, c, at);
+      const right = sliceClip(store, c, at, store.project.playlist.autoCrossfades ? handles.layout() : null);
       if (right) selected.push(right.id);
     }
     if (selected.length) S.selection = new Set(selected);

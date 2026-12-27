@@ -52,6 +52,7 @@ export function clipInfo(c) {
   else if (c.type === 'audio') {
     out.sample = c.sampleId;
     out.gain = c.gain ?? 1;
+    if (c.manualFades) out.manualFades = true;
     for (const k of ['fadeIn', 'fadeOut']) {
       if (!c[k]) continue;
       out[k] = c[k];
@@ -120,7 +121,7 @@ export function summarize(app, detail = 'full') {
     loop: p.loop ? { ...p.loop, enabled: app.transport.loopEnabled } : null,
     selected: { channel: p.selected.channel, pattern: p.selected.pattern, mixerTrack: p.selected.mixer },
     transport: transportInfo(app),
-    playlist: { clipCount: p.playlist.clips.length, endStep: end, endBar: end / store.barSteps },
+    playlist: { clipCount: p.playlist.clips.length, autoCrossfades: !!p.playlist.autoCrossfades, endStep: end, endBar: end / store.barSteps },
     counts: { channels: p.channels.length, patterns: p.patterns.length, markers: p.markers.length, automations: p.automations.length, samples: store.samples.size },
     history: { canUndo: store.undoStack.length > 0, canRedo: store.redoStack.length > 0, undoSteps: store.undoStack.length, redoSteps: store.redoStack.length },
   };

@@ -84,5 +84,27 @@
   pointer('pointerdown', 24 * px, 23);
   pointer('pointerup', 21.5 * px, 23, { altKey: true });
   ok('Alt after pointer-down temporarily frees the grid', Math.abs(first().fadeOut - 14.5) < 1.5 / px);
+  first().fadeOut = second().fadeIn = 0;
+  second().track = 0;
+  key('d', 'KeyD', { ctrlKey: true });
+  s.emit('playlist');
+  const auto = () => {
+    q('.pl-fades').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    choose('Automatic crossfades in this project');
+  };
+  auto();
+  await settle();
+  ok('automatic overlap is a project setting and leaves both recordings untouched',
+    s.project.playlist.autoCrossfades && !first().fadeOut && !second().fadeIn);
+  drag(30 * px, 19 + (row - 20) / 2, 0, -20);
+  ok('bending an automatic transition commits the linked sides together',
+    first().fadeOut === 12 && second().fadeIn === 12 && near(first().fadeOutTension, -0.4) && near(second().fadeInTension, 0.4));
+  s.undo();
+  await settle();
+  pointer('pointerdown', 36 * px, 23, { altKey: true });
+  ok('removing an automatic fade opts out for that clip', second().manualFades && !first().fadeOut);
+  s.undo();
+  auto();
+  ok('turning off automatic fades leaves no generated values', !s.project.playlist.autoCrossfades && !first().fadeOut && !second().fadeIn);
   return log.join('\n');
 })()

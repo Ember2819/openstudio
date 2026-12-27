@@ -1,5 +1,5 @@
 import { checkCancelled } from './encode.js';
-import { audioJoins } from './clipfades.js';
+import { playbackClips } from './crossfades.js';
 import { renderPlan } from './render-plan.js';
 import { Engine } from './engine.js';
 import { scheduleStep } from './transport.js';
@@ -90,7 +90,7 @@ export async function renderSteps(store, steps, {
     const first = Math.floor(from);
     let next = first;
     const lengths = new Map();
-    const joins = store.project.mode === 'song' ? audioJoins(store.project.playlist.clips, only) : null;
+    const joins = store.project.mode === 'song' ? playbackClips(store, only, tempo) : null;
     function schedule() {
       engine.pruneVoices();
       const limit = Math.min(next + 4, steps);

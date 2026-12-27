@@ -71,6 +71,7 @@ export const tools = [
       loop: maybe(obj({ start: step('Loop start in steps'), end: step('Loop end in steps') }, ['start', 'end'])),
       loopEnabled: bool('Whether playback honours the loop region (song mode)'),
       metronome: bool('Metronome click during playback'),
+      autoCrossfades: bool('Automatically crossfade pairs of overlapping recordings on the same track unless there are manual fades. Default off.'),
     }),
     annotations: { ...WRITE, idempotentHint: true, title: 'Project settings' },
     run(a, app) {
@@ -90,12 +91,17 @@ export const tools = [
         if (a.swing !== undefined) p.swing = a.swing;
         if (a.masterPitch !== undefined) p.masterPitch = a.masterPitch;
         if (a.mode !== undefined) transport.setMode(a.mode);
+        if (a.autoCrossfades !== undefined) {
+          if (a.autoCrossfades) p.playlist.autoCrossfades = true;
+          else delete p.playlist.autoCrossfades;
+          store.emit('playlist');
+        }
         if (a.loop !== undefined) { p.loop = a.loop ? { start: a.loop.start, end: a.loop.end } : null; store.emit('loop'); }
       });
       if (a.loopEnabled !== undefined) transport.setLoop(a.loopEnabled);
       if (a.metronome !== undefined) transport.setMetronome(a.metronome);
       store.emit('settings');
-      return { name: p.name, bpm: p.bpm, timeSig: p.timeSig, swing: p.swing, masterPitch: p.masterPitch, mode: p.mode, loop: p.loop, loopEnabled: transport.loopEnabled, metronome: transport.metronome };
+      return { name: p.name, bpm: p.bpm, autoCrossfades: !!p.playlist.autoCrossfades, timeSig: p.timeSig, swing: p.swing, masterPitch: p.masterPitch, mode: p.mode, loop: p.loop, loopEnabled: transport.loopEnabled, metronome: transport.metronome };
     },
   },
   {

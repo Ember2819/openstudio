@@ -7,6 +7,7 @@ import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from
 import { MAX_STEP } from '../../timeline.js';
 import { FADE_CURVES, FADE_KEYS, crossfade, crossfadePair, setFade } from '../../audio/clipfades.js';
 import { applyTiming, retimeAudio, sourceRange } from '../../audio/cliprange.js';
+import { audioEnd, automaticLayout } from '../../audio/crossfades.js';
 import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
 
@@ -15,6 +16,7 @@ const TRACK = int('Playlist track, 0-124 (0 is the top track)', { minimum: 0, ma
 
 const TENSION = num('Curve bend from -1 (late) to 1 (early). Default 0.', { minimum: -1, maximum: 1 });
 const AUDIO_FIELDS = {
+  manualFades: bool('Exclude this clip from automatic crossfades, including when there are no fades.'),
   fadeInCurve: choice(FADE_CURVES, 'Fade-in shape'),
   fadeOutCurve: choice(FADE_CURVES, 'Fade-out shape'),
   fadeInTension: TENSION,
@@ -28,6 +30,7 @@ const AUDIO_FIELDS = {
 };
 
 function applyAudioFields(clip, p) {
+  if (p.manualFades != null) { if (p.manualFades) clip.manualFades = true; else delete clip.manualFades; }
   if (p.gain !== undefined) clip.gain = p.gain;
   for (const key of FADE_KEYS) {
     const curve = key + 'Curve', tension = key + 'Tension';
@@ -115,12 +118,16 @@ export const tools = [
         used.add(c.track);
         return (a.track === undefined || c.track === a.track) && c.start + c.len > page.from && c.start < page.to;
       });
-      const clips = page.take(matches, (x, y) => x.track - y.track || x.start - y.start).map(clipInfo);
+      const layout = automaticLayout(store);
+      const clips = page.take(matches, (x, y) => x.track - y.track || x.start - y.start).map((c) => {
+        const shown = layout?.effective.get(c);
+        return shown ? { ...clipInfo(shown), automaticFades: Object.keys(layout.automatic.get(c)) } : clipInfo(c);
+      });
       const tracks = store.project.playlist.tracks
         .map((t, i) => ({ track: i, name: t.name, mute: t.mute, solo: !!t.solo, mixer: t.mixer, color: t.color }))
         .filter((t) => used.has(t.track) || t.mute || t.solo || t.mixer || t.color || t.name !== `Track ${t.track + 1}`);
       const end = store.playlistEndStep();
-      return { endStep: end, endBar: end / store.barSteps, tracks, clips, ...page.meta() };
+      return { endStep: end, endBar: end / store.barSteps, autoCrossfades: !!store.project.playlist.autoCrossfades, tracks, clips, ...page.meta() };
     },
   },
   {
@@ -257,7 +264,7 @@ export const tools = [
       const all = store.project.playlist.clips;
       const sel = a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
       if (a.action === 'crossfade') {
-        const pair = sel.length === 2 && crossfadePair(...sel);
+        const pair = sel.length === 2 && crossfadePair(...sel, audioEnd(store, new TempoMap(store, 'song')));
         if (!pair) fail('Select two overlapping audio clips. One must start and end earlier than the other.');
         edit(store, () => crossfade(pair, a.curve, a.tension));
         store.emit('playlist');
@@ -298,9 +305,10 @@ export const tools = [
             return { added: copies.map(clipInfo) };
           }
           case 'slice': {
+            const layout = automaticLayout(store);
             const added = [], updated = [];
             for (const c of sel) {
-              const right = sliceClip(store, c, a.at);
+              const right = sliceClip(store, c, a.at, layout);
               if (right) { added.push(clipInfo(right)); updated.push(clipInfo(c)); }
             }
             return { added, updated };

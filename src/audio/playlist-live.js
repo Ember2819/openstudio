@@ -1,6 +1,6 @@
 import { clipMuted, playlistSolo } from '../timeline.js';
 import { tempoClips } from '../tempo.js';
-import { audioJoins } from './clipfades.js';
+import { playbackClips } from './crossfades.js';
 import { startAudioClip } from './cliptime.js';
 
 // The audio engine schedules a whole recording at its first audible step.
@@ -11,7 +11,7 @@ export function playlistSources(store) {
   const solo = playlistSolo(p);
   const audio = new Map(), notes = new Set();
   if (!p.playlist.clips.length) notes.add(0); // empty-song pattern preview
-  const joins = audioJoins(p.playlist.clips);
+  const joins = playbackClips(store);
   for (const original of p.playlist.clips) {
     const clip = joins.has(original) ? joins.get(original) : original;
     if (!clip) continue;
