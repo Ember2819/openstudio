@@ -79,6 +79,7 @@ const settings = createSettings(app);
 app.actions.openChannelSettings = settings.open;
 app.browser = createBrowser(app);
 const rack = createChannelRack(app);
+app.rackSelection = rack.selection;
 const playlist = createPlaylist(app);
 app.actions.revealClip = playlist.reveal;
 const autoEditor = createAutomationEditor(app);

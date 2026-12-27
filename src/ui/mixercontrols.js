@@ -112,14 +112,9 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
     ];
   }
 
-  function assign(i) {
-    const list = [store.selectedChannel].filter(Boolean);
-    if (!list.length) return;
-    store.transaction(() => { for (const ch of list) ch.mixer = i; });
-    select(i);
-    store.emit('channels');
-    store.emit('mixer');
-    showToast(`${list.length === 1 ? list[0].name : list.length + ' channels'} → ${mixer()[i].name}`);
+  function assign(i, split = false) {
+    if (!store.selectedChannel) return;
+    if (app.rackSelection.route(split ? 'consecutive' : 'together', i)) select(i);
   }
 
   function bypass(i, alone = false) {
@@ -149,7 +144,9 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
     return [
       ...(routes.length ? [...routes, { separator: true }] : []),
       { label: 'Rename and color…', shortcut: 'F2', action: () => rename(i) },
-      { label: 'Route selected channel here', disabled: !store.selectedChannel, shortcut: 'Ctrl+L', action: () => assign(i) },
+      { label: 'Route selected channels here', disabled: !store.selectedChannel, shortcut: 'Ctrl+L', action: () => assign(i) },
+      { label: 'Route one per insert starting here', disabled: !i || !store.selectedChannel, shortcut: 'Ctrl+Shift+L', action: () => assign(i, true) },
+      { label: 'Select channels routed here', shortcut: 'Alt+L', action: () => app.rackSelection.routedTo(i) },
       ...(i ? [
         { label: 'Link faders', submenu: [
           { label: 'None', checked: targets.every((j) => !mixer()[j].group), action: () => group(0) },
@@ -185,7 +182,8 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
       const next = new Set(inserts.filter((k) => !used || used.has(k)));
       if (next.size) setSelection(next.has(i) ? i : [...next][0], next);
       focus();
-    } else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') assign(i);
+    } else if (ctrl && !e.altKey && e.key.toLowerCase() === 'l') { if (!e.repeat) assign(i, e.shiftKey); }
+    else if (e.altKey && !ctrl && e.key.toLowerCase() === 'l') app.rackSelection.routedTo(i);
     else if (e.key === 'F2') rename(i);
     else if (e.key === 'Escape' && selection.size > 1) { select(i); focus(); }
     else if (step && e.altKey && !ctrl) move(i, step);

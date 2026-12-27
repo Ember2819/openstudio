@@ -1,6 +1,6 @@
 /* Channel rack. Both header and rows use the same step geometry, including when scrolled. */
 .win[data-win=rack] { container: rack / inline-size; }
-.cr-body { --channel-width: 268px; background: var(--surface); }
+.cr-body { --channel-width: 295px; background: var(--surface); }
 .cr-scroll { flex: 1; overflow: auto; background: var(--surface); outline: none; }
 .cr-header { display: flex; align-items: center; height: 24px; position: sticky; top: 0; z-index: 3; background: var(--surface); border-bottom: 1px solid var(--line-soft); min-width: max-content; }
 .cr-left { width: var(--channel-width); display: flex; align-items: center; gap: 6px; padding: 0 9px; position: sticky; left: 0; z-index: 2; background: inherit; flex: none; }
@@ -20,7 +20,7 @@
 .cr-rows:focus .cursor { outline: 2px solid var(--accent); outline-offset: -1px; }
 .cr-rows { min-width: max-content; padding: 3px 0; }
 .cr-row { display: flex; align-items: center; height: var(--rack-row, 35px); position: relative; }
-.cr-left-head, .cr-row .cr-left { display: grid; grid-template-columns: 14px 24px 24px 28px minmax(0, 1fr) 22px; gap: 4px; padding: 0 8px; }
+.cr-left-head, .cr-row .cr-left { display: grid; grid-template-columns: 14px 24px 24px 28px minmax(0, 1fr) 12px 22px; gap: 4px; padding: 0 8px; }
 .cr-row .cr-left { height: 100%; background: var(--surface); }
 .cr-row:hover .cr-left { background: var(--surface-hover); }
 .cr-led { width: 10px; height: 10px; }
@@ -61,10 +61,14 @@
 .cr-steps { height: 20px; padding: 0 7px; font-size: 11px; color: var(--text); background: var(--inset); border: 1px solid var(--line); border-radius: 3px; }
 .cr-steps:hover { border-color: var(--border-hover); }
 @container rack (max-width: 830px) {
-  .cr-body { --channel-width: 250px; }
+  .cr-body { --channel-width: 275px; }
   .cr-name { padding-inline: 5px; gap: 5px; }
   .cr-name-txt { font-size: 11px; }
   .cr-pled { font-size: 9px; }
+}
+@container rack (max-width: 595px) {
+  .cr-body { --channel-width: 250px; }
+  .cr-name-ico { display: none; }
 }
 @container rack (max-width: 590px) {
   .cr-steps-lbl { display: none; }
@@ -425,7 +429,17 @@
 /* Rack column labels and per-step graph */
 .cr-left-head span { text-align: center; }
 .cr-left-head span:first-child { grid-column: 2; }
-.cr-left-head span:last-child { text-align: left; padding-left: 11px; }
+.cr-selection {
+  display: flex; align-items: center; gap: 6px; text-align: left; padding: 0 5px; height: 20px;
+  border: 0; background: transparent; color: inherit; font-size: 10.5px; white-space: nowrap; grid-column: 5 / -1;
+}
+.cr-selection::after { content: ''; border: 3px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
+.cr-selection:hover { color: var(--text-bright); }
+.cr-selector { display: grid; place-items: center; width: 14px; margin-left: -1px; height: 100%; padding: 0; background: transparent; border: 0; touch-action: none; }
+.cr-selector::before { content: ''; width: 7px; height: min(22px, 65%); background: var(--inset); border: 1px solid var(--line); border-radius: 2px; }
+.cr-selector:hover::before { border-color: var(--text-dim); }
+.cr-selector[aria-pressed="true"]::before { background: var(--green); border-color: var(--green-line); }
+.cr-row.chosen:not(.selected) .cr-name { color: var(--text-bright); background: color-mix(in srgb, var(--ch-color) 18%, var(--surface)); }
 .cr-led.solo { background: var(--solo); border-color: var(--solo-line); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--solo-line); }
 .cr-graph-toggle { background: none; border: 0; padding: 0 6px; height: 20px; display: flex; align-items: center; gap: 5px; border-radius: 3px; color: var(--text-dim); font-size: 11px; font-weight: 500; }
 .cr-graph-toggle .ico { width: 13px; }
