@@ -1,7 +1,7 @@
 import { h, clamp, shade, rgba, COLORS } from '../util.js';
 import { isAudioFile } from '../samples.js';
 import { icon } from './icons.js';
-import { mixerRouteItems } from './routemenu.js';
+import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { promptDialog, formDialog, messageDialog } from './dialog.js';
 import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
@@ -15,14 +15,13 @@ import { drawWaveform } from './peaks.js';
 import { curveAt, describeTarget } from '../automation.js';
 import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
 import { keymap } from '../keymap.js';
-import { MAX_STEP } from '../timeline.js';
+import { clipMuted, playlistSolo, MAX_STEP } from '../timeline.js';
 import { showToast } from './toast.js';
 import { clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, trimClip } from '../clipedit.js';
 import { fitSelection, laneHeight, overviewScale, playlistGrid, MIN_SCALE, MAX_SCALE } from './playlistview.js';
 
 const RULER_H = 26;
 const CLIP_HEAD = 17;
-const TRACK_COLORS = ['#7d3672', '#6a7b8b', '#638a6d', '#547b78', '#7c5769', '#8e7068', '#6c4f85', '#628986', '#8b7464'];
 
 const TOOLS = [
   ['draw', 'pencil', 'P', 'Draw', 'Place one pattern · Drag to move or trim · Shift-drag to copy'],
@@ -190,42 +189,20 @@ export function createPlaylist(app) {
     setView({ scale: overviewScale(sizes.gw, BAR(), store.playlistEndStep(), true), row: null, left: 0, y: 0 });
   }
 
-  // ------------------------------------------------------------ track heads
-  const trackColor = (i) => tracks()[i].color || 'transparent';
-
-  function buildHeads() {
-    headsInner.replaceChildren();
-    tracks().forEach((t, i) => {
-      const led = h('button', { class: `led pl-head-led${t.mute ? '' : ' on'}`, 'data-hint': 'Track enabled — click to mute' });
-      led.addEventListener('click', (e) => { e.stopPropagation(); store.checkpoint(); t.mute = !t.mute; led.classList.toggle('on', !t.mute); store.emit('playlist'); });
-      const el = h('div', { class: 'pl-head', dataset: { track: i } },
-        h('span', { class: 'pl-head-name' }, t.name), led);
-      el.style.setProperty('--tc', trackColor(i));
-      const rename = async () => {
-        const v = await promptDialog('Rename track', t.name);
-        if (v && v.trim()) { store.checkpoint(); t.name = v.trim(); buildHeads(); store.emit('playlist'); }
-      };
-      el.addEventListener('dblclick', rename);
-      el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        const routes = mixerRouteItems(store.project.mixer.map((m) => m.name), t.mixer || 0, (dest) => {
-          if ((t.mixer || 0) === dest) return;
-          store.checkpoint();
-          t.mixer = dest;
-          store.emit('playlist');
-        });
-        showMenu([
-          { label: 'Rename…', action: rename },
-          { label: 'Color', submenu: COLORS.concat(TRACK_COLORS).map((c) => ({ label: ' ', swatch: c, action: () => { store.checkpoint(); t.color = c; buildHeads(); store.emit('playlist'); } })) },
-          { label: 'Audio output', submenu: routes },
-          { label: t.mute ? 'Unmute' : 'Mute', action: () => { store.checkpoint(); t.mute = !t.mute; buildHeads(); store.emit('playlist'); } },
-          { separator: true },
-          { label: 'Clear track', action: () => { store.checkpoint(); store.project.playlist.clips = clips().filter((c) => c.track !== i); store.emit('playlist'); } },
-        ], e.clientX, e.clientY);
-      });
-      headsInner.append(el);
-    });
-  }
+  const trackHeaders = createTrackHeaders(store, headsInner, {
+    select(index, extend) {
+      if (!extend) S.selection.clear();
+      for (const c of clips()) if (c.track === index) S.selection.add(c.id);
+      invalidate();
+    },
+    reveal(index) {
+      const y = index * trackHeight;
+      scroller.scrollTop = clamp(scroller.scrollTop, y + trackHeight - sizes.gh, y);
+      // WebKit may also reveal the newly focused button in its parent.
+      // Move the labels now, before that deferred focus scroll runs.
+      positionHeaders();
+    },
+  });
 
   // ---------------------------------------------------------------- picker
   const pickerItems = new Map();
@@ -277,6 +254,11 @@ export function createPlaylist(app) {
     if (!sizes.gw) return;
     drawGrid();
     drawRuler();
+    positionHeaders();
+  }
+
+  function positionHeaders() {
+    if (heads.scrollTop) heads.scrollTop = 0;
     headsInner.style.transform = `translateY(${-scroller.scrollTop}px)`;
   }
 
@@ -316,8 +298,9 @@ export function createPlaylist(app) {
       const x = Math.round(s * px - sx) + 0.5;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, gh); ctx.stroke();
     }
+    const solo = playlistSolo(store.project);
     tracks().forEach((t, i) => {
-      if (!t.mute || i < t0 || i > t1) return;
+      if ((!t.mute && (!solo || t.solo)) || i < t0 || i > t1) return;
       ctx.fillStyle = T.gridShade;
       ctx.fillRect(0, i * trackHeight - sy, gw, trackHeight);
     });
@@ -343,7 +326,7 @@ export function createPlaylist(app) {
       const w = c.len * px;
       const y = c.track * trackHeight - sy;
       if (x > gw || x + w < 0 || y > gh || y + trackHeight < 0) continue;
-      drawClip(ctx, c, x, y + 1, w, trackHeight - 2, px, patInfo, gw);
+      drawClip(ctx, c, x, y + 1, w, trackHeight - 2, px, patInfo, gw, solo);
     }
 
     if (drag?.type === 'slice') {
@@ -367,9 +350,9 @@ export function createPlaylist(app) {
     }
   }
 
-  function clipLook(c) {
+  function clipLook(c, solo) {
     const type = typeOf(c);
-    const muted = c.mute || tracks()[c.track]?.mute;
+    const muted = clipMuted(store.project, c, solo);
     if (type === 'pattern') {
       const pat = store.pattern(c.pat);
       return pat ? { color: pat.color, name: pat.name, muted, pat } : null;
@@ -382,8 +365,8 @@ export function createPlaylist(app) {
     return auto ? { color: auto.color, name: describeTarget(store, auto.target), muted, auto } : null;
   }
 
-  function drawClip(ctx, c, x, y, w, hh, px, patInfo, gw) {
-    const look = clipLook(c);
+  function drawClip(ctx, c, x, y, w, hh, px, patInfo, gw, solo) {
+    const look = clipLook(c, solo);
     if (!look) return;
     const sel = S.selection.has(c.id);
     const color = look.muted ? T.clipMuted : look.color;
@@ -1219,12 +1202,12 @@ export function createPlaylist(app) {
       scroller.scrollLeft = scroller.scrollTop = 0;
       layout();
     }
-    buildHeads();
+    trackHeaders.refresh();
     buildPicker();
     updateSpacer();
     invalidate();
   });
-  store.on('playlist', () => { pruneGroups(store); updateSpacer(); invalidate(); });
+  store.on('playlist', () => { pruneGroups(store); trackHeaders.refresh(); updateSpacer(); invalidate(); });
   store.on('notes', invalidate);
   store.on('loop', invalidate);
   store.on('sampleReady', invalidate);
@@ -1233,7 +1216,7 @@ export function createPlaylist(app) {
   transport.on('change', invalidate);
   app.on('snap', invalidate);
   win.on('show', () => { layout(); invalidate(); });
-  buildHeads();
+  trackHeaders.refresh();
   buildPicker();
 
   function update() {

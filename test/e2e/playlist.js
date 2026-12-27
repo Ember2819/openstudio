@@ -53,6 +53,34 @@
   s.resetToDefault();
   key('v', 'KeyV', { ctrlKey: true });
   ok('clipboard cannot paste unresolved pattern IDs from another project', !s.project.playlist.clips.length);
+  const headerKey = (target, key) => target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+  const head = (i) => q('.pl-head[data-track="' + i + '"]');
+  const btn = (i, name) => head(i).querySelector('.pl-' + name);
+  const lanes = s.project.playlist.tracks;
+  btn(1, 'solo').click();
+  btn(2, 'solo').click();
+  ok('soloed playlist lanes can be combined', lanes[1].solo && lanes[2].solo && head(0).classList.contains('dim'));
+  btn(2, 'solo').dispatchEvent(new MouseEvent('click', { shiftKey: true }));
+  ok('Shift selects one solo lane', !lanes[1].solo && lanes[2].solo);
+  btn(2, 'solo').click();
+  Object.assign(lanes[124], { mute: true, mixer: 125, name: 'Renamed externally' });
+  s.emit('playlist');
+  ok('external playlist updates immediately refresh the controls',
+    btn(124, 'mute').getAttribute('aria-pressed') === 'true' && btn(124, 'route').textContent === 'FX 125' &&
+    btn(124, 'head-name').textContent === 'Renamed externally');
+  btn(0, 'track-title').focus();
+  headerKey(document.activeElement, 'End');
+  headerKey(document.activeElement, 'ArrowRight');
+  await settle();
+  ok('arrow navigation reaches mute on lane 125 and scrolls the grid with it', document.activeElement === btn(124, 'mute') &&
+    near(head(124).getBoundingClientRect().bottom, grid.getBoundingClientRect().bottom));
+  ok('all playlist track buttons share one tab stop', body.querySelectorAll('.pl-head button[tabindex="0"]').length === 1);
+  headerKey(document.activeElement, 'Home');
+  btn(0, 'more').click();
+  ok('track options include routing, rename and clear', ['Audio output', 'Rename', 'Clear track']
+    .every((s) => document.querySelector('.menu')?.textContent.includes(s)));
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  s.resetToDefault();
   // Synthetic events have no system pointer to capture. Exercise the same
   // WebView handlers and coordinate transforms with deterministic paths.
   grid.setPointerCapture = () => {};

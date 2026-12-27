@@ -32,6 +32,7 @@ const ICONS = {
   // ui
   plus: L('<path d="M8 3v10M3 8h10"/>'),
   minus: L('<path d="M3 8h10"/>'),
+  more: '<g fill="currentColor"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></g>',
   close: L('<path d="m4 4 8 8M12 4l-8 8"/>'),
   minimize: L('<path d="M4 11.5h8"/>'),
   maximize: L('<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>'),
