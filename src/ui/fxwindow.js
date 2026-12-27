@@ -3,6 +3,7 @@
 import { stripId, stripIndex } from '../mixerorder.js';
 import { h, clamp } from '../util.js';
 import { effectControl } from './effectcontrols.js';
+import { delayEditor } from './delay.js';
 import { equalizerEditor } from './equalizer.js';
 import { spectrumView } from './spectrum.js';
 import { EFFECT_DEFS, defaultEffectParams } from '../audio/effects.js';
@@ -94,6 +95,8 @@ export function createEffectWindow(app) {
 
     if (def.view === 'eq') {
       view = equalizerEditor(app, root, slot, live, knobFor, setParam, () => !!store.project.mixer[cur.track]?.bypass, band);
+    } else if (def.view === 'delay') {
+      view = delayEditor(app, root, slot, live, knobFor, setParam);
     } else {
       if (def.view === 'spectrum') {
         const spectrum = spectrumView(engine, live);
@@ -104,8 +107,8 @@ export function createEffectWindow(app) {
     }
   }
 
-  // Give meters and EQ curves room, but let a six-control delay sit above
-  // the faders. A user placement, maximized window or tiled layout wins.
+  // Keep simple processors close to their faders. Respect manual
+  // placement, maximized windows and the current tile layout.
   function fitEffect(type) {
     if (!win.autoPlace || win.maximized || wm.tiling) return;
     const def = EFFECT_DEFS[type];

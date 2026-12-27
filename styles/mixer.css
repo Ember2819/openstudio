@@ -293,6 +293,38 @@
   .fxw-head .fxw-btn { padding: 0 6px; }
 }
 
+/* Delay */
+.echo-figure { flex: 1; position: relative; min-height: 112px; border: 1px solid var(--line); border-radius: 4px; margin: 10px 10px 0; overflow: hidden; }
+.echo-graph { position: absolute; width: 100%; height: 100%; inset: 0; cursor: move; touch-action: none; }
+.echo-readout { flex: none; display: flex; align-items: center; gap: 12px; margin: 6px 11px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.echo-ms { font: 600 13px var(--font-mono); color: var(--text-bright); }
+.echo-bpm { border-left: 1px solid var(--line-soft); padding-left: 12px; }
+.echo-help { margin-left: auto; }
+.echo-readout .btn { font-size: 11.5px; width: 80px; height: 23px; }
+.echo-panel { flex: none; display: grid; grid-template-columns: 142px 1fr; gap: 10px; align-items: center; background: var(--surface-2); margin: 0 10px 10px; border-radius: 3px; padding: 10px; }
+.echo-mode { display: flex; flex-direction: column; align-items: stretch; gap: 7px; }
+.echo-mode .fxw-select > span { display: none; }
+.echo-mode .fxw-select .dd { width: 100%; justify-content: space-between; margin: 0; padding-inline: 10px; }
+.echo-mode .dd span { text-transform: capitalize; }
+.echo-source { display: flex; }
+.echo-source .btn { flex: 1; height: 26px; font-size: 12px; border-radius: 0 3px 3px 0; background: var(--surface); }
+.echo-source .btn:first-child { border-radius: 3px 0 0 3px; border-right: 0; }
+.echo-source .btn:hover { background: var(--surface-3); }
+.echo-source .btn.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.echo-bank { display: grid; grid-template-columns: 1.22fr repeat(3, minmax(0, 1fr)); border-left: 1px solid var(--line-soft); padding-left: 8px; }
+.echo-bank .fxw-select { grid-column: auto; align-self: stretch; }
+.echo-bank .fxw-select .dd { font-size: 11.5px; padding: 0 6px; gap: 6px; }
+.echo-bank [hidden] { display: none; }
+@container effect (width < 590px) {
+  .echo-panel { grid-template-columns: 1fr; gap: 8px; padding: 8px; }
+  .echo-mode { flex-direction: row; justify-content: space-between; }
+  .echo-mode > * { flex: 1; }
+  .echo-help { display: none; }
+  .echo-tap { margin-left: auto; }
+  .echo-bank { padding: 0; border: 0; grid-template-columns: 1.5fr repeat(3, minmax(0, 1fr)); }
+  .echo-bank .fxw-select .dd { font-size: 11px; gap: 3px; padding: 0 5px; }
+}
+
 /* Mixer destination search */
 .mx-chooser.cmd-dialog { width: min(420px, 94vw); }
 .mx-choice-heading {

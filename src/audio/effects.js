@@ -19,7 +19,7 @@ export const EFFECT_DEFS = {
     create: (ctx, p, instance) => createReverb(ctx, p, instance),
   },
   delay: {
-    name: 'Delay',
+    name: 'Delay', view: 'delay',
     params: [
       { key: 'sync', label: 'Timing', type: 'select', options: ['free', ...Object.keys(ECHO_STEPS)], def: 'free' },
       { key: 'time', label: 'Time', min: 20, max: 1200, def: 340, log: true, fmt: (v) => `${Math.round(v)} ms` },

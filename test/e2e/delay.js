@@ -72,5 +72,25 @@
     fx.calibrate(0, 30);
   });
   check('longer divisions work below the automation tempo range', near(at(slow, 2), 1));
+  // Two separate clips through the real song clock, with a tempo
+  // change in between. This also exercises the offline render batches.
+  const { Store } = await import('./src/state.js');
+  const { renderSteps } = await import('./src/audio/render.js');
+  const { defaultEffectParams } = await import('./src/audio/effects.js');
+  const s = new Store(), project = s.project;
+  project.mode = 'song';
+  project.bpm = 120;
+  const sample = new AudioBuffer({ length: 2048, sampleRate: rate });
+  sample.getChannelData(0)[0] = 0.2;
+  const sampleId = s.addSample('Impulse', new ArrayBuffer(1), sample);
+  project.playlist.tracks[0].mixer = 1;
+  for (const start of [0, 7]) s.addClip({ type: 'audio', track: 0, start, len: 1, sampleId });
+  const lane = s.addAutomation({ name: '60 BPM', target: { kind: 'tempo' }, len: 8, value: 0.1 });
+  s.addClip({ type: 'auto', autoId: lane.id, track: 1, start: 5, len: 8 });
+  project.mixer[1].fx[0] = { type: 'delay', on: true,
+    params: { ...defaultEffectParams('delay'), sync: '1/8', feedback: 0, mix: 1, tone: 8000 } };
+  const raw = (await renderSteps(s, 12, { sampleRate: rate, tail: 0, configure: (e) => e.bypassLimiter() })).getChannelData(0);
+  const levels = [0.25, 1.375, 1.625].map((t) => at(raw, t));
+  check('offline song and insert clock follow the same tempo lane', near(levels[0], 0.2) && near(levels[1], 0) && near(levels[2], 0.2), levels);
   return log.join('\n');
 })()

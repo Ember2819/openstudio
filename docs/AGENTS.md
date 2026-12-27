@@ -125,6 +125,26 @@ referred to by id (channels and patterns also by unique name).
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
 | Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `get_selection`, `set_selection` |
 
+### Effect parameters
+
+Use `list_catalog` with `{"kind":"effects","query":"peq"}` for parameter names, choices and limits.
+Slot numbers start at zero. To put a 75 Hz low cut and a small bell cut on insert 2, use `set_effect`
+with these arguments.
+
+```json
+{"track":2,"slot":0,"type":"peq","params":{"type1":"highpass","f1":75,"slope1":"24 dB/oct","f4":640,"g4":-2,"q4":1.2}}
+```
+
+Band numbers run from 1 to 7. Use `enabled4: false` to bypass just band 4. Frequency (Hz), gain (dB),
+Q and output (dB) accept automation. A new EQ starts flat. Cut resonance uses linear Q, with about 0.707
+giving a Butterworth response. Original project curves and controller links keep their existing scaling.
+
+For a dotted eighth-note echo use `{"track":2,"slot":1,"type":"delay","params":{"sync":"1/8 dotted","mode":"ping-pong","feedback":0.35}}`.
+The return field `delayMsAtProjectTempo` uses the project's base BPM. Sync follows tempo automation during
+playback and rendering. The saved `time` in milliseconds takes effect with `sync` set to `"free"`.
+The slot's `wet` value blends the whole effect with its input. On a dedicated send use `params.mix` of 1
+to omit the effect's internal dry path.
+
 ### Instruments
 
 Call `list_catalog` with `{"kind":"synth_presets"}` to find patches for a built-in generator.

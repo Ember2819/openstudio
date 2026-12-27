@@ -36,9 +36,17 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   a pad to replace consecutive sounds. Shift-drop to layer them on one pad. Drop onto the rack channel to fill
   only empty pads.
 - Mixer effects, each in its own window: parametric EQ (graphical, with a live spectrum), spectrum analyser, reverb,
-  delay (stereo / ping-pong), chorus, phaser, flanger, tremolo, distortion, bitcrusher, filter, 3-band EQ, compressor,
+  delay (stereo, mono or ping-pong), chorus, phaser, flanger, tremolo, distortion, bitcrusher, filter, 3-band EQ, compressor,
   multiband compressor, sidechain compressor, volume shaper (tempo-synced pumps and gates), gate, limiter, stereo width,
   pitch shifter, pitch correction (key / scale, from natural to robot) and a 16-band vocoder.
+- **Parametric EQ** starts flat. Drag any of seven numbered bands for frequency and gain. Hold Ctrl
+  or Cmd to keep the frequency fixed, Alt to keep the gain fixed, or Shift to listen without editing.
+  Scroll over a band for Q. Select its number to change filter shape, bypass it or choose a cut slope
+  from 12 to 48 dB/octave. Double-click the point to reset one band. **Peak hold** and **Freeze** work
+  on the spectrum while the music and controls stay live.
+- **Delay** follows the song tempo in Sync mode, including changes from automation. Choose a straight,
+  dotted or triplet division, or switch to Free and tap the time in milliseconds. Drag the repeat graph
+  horizontally for time or vertically for feedback. The two rows show the left and right repeats before filtering.
 
 **Workflow**
 - **Open FL Studio projects** with File → Open or drop an `.flp` or zipped project onto the workspace.
