@@ -199,8 +199,22 @@ export function applyTarget(store, engine, t, value, time, value1 = null, time1 
     time += delay;
     if (time1 != null) time1 += delay;
   }
-  const ramp = (param, v0, v1) => {
-    if (!engine.offline) (engine.automatedParams ??= new Set()).add(param);
+  const ramp = (param, v0, v1, dry = false) => {
+    if (!engine.offline) {
+      // Capture the underlying control on the first write. AudioParam
+      // wrappers can outlive (or be recreated without) a cached level.
+      const active = engine.automatedParams ??= new Map();
+      if (!active.has(param)) {
+        let base = engine.levels?.get(param);
+        if (base == null) {
+          const saved = readTarget(store, t);
+          base = t.kind === 'send' || (t.kind === 'mixer' && t.param === 'vol') ? faderToGain(saved)
+            : t.kind === 'channel' && t.param === 'vol' ? channelGain(saved) : dry ? 1 - saved : saved;
+          engine.levels?.set(param, base);
+        }
+        active.set(param, base);
+      }
+    }
     param.setValueAtTime(v0, time);
     if (v1 != null && time1 != null) param.linearRampToValueAtTime(v1, time1);
   };
@@ -214,7 +228,7 @@ export function applyTarget(store, engine, t, value, time, value1 = null, time1 
       const blend = engine.fxInstances.get(`${t.track}:${t.slot}`)?.blend;
       if (!blend) break;
       ramp(blend.wet.gain, value, value1);
-      ramp(blend.dry.gain, 1 - value, value1 == null ? null : 1 - value1);
+      ramp(blend.dry.gain, 1 - value, value1 == null ? null : 1 - value1, true);
       break;
     }
     case 'mixer': {

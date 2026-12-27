@@ -109,6 +109,8 @@
     transport.setMode('song');
     engine.ensure();
     const pan = engine.track(1).pan.pan;
+    // Also exercise a recreated AudioParam without its old WeakMap key.
+    engine.levels.delete(pan);
     const waitFor = async (value) => {
       for (let i = 0; i < 120 && Math.abs(pan.value - value) > 1e-4; i++) await new Promise((done) => setTimeout(done, 10));
       return Math.abs(pan.value - value) <= 1e-4;
@@ -123,6 +125,7 @@
       movement.points.forEach((pt) => { pt.y = 0.25; });
       s.emit('playlist');
       ok('unmuting follows the new curve while playing', await waitFor(-0.5));
+      engine.levels.delete(pan);
     } finally { transport.stop(); }
     ok('stopping restores the saved setting', await waitFor(0));
   }

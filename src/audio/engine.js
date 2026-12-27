@@ -370,10 +370,10 @@ export class Engine {
     }
     if (this.automatedParams) {
       const now = this.ctx.currentTime;
-      for (const param of this.automatedParams) {
+      for (const [param, initial] of this.automatedParams) {
         param.cancelScheduledValues(now);
-        const base = this.levels.get(param);
-        if (base != null) param.setValueAtTime(base, now);
+        // Prefer a manual change made since automation began.
+        param.setValueAtTime(this.levels.get(param) ?? initial, now);
       }
       this.automatedParams.clear();
     }

@@ -599,7 +599,11 @@
   // loading a damaged project doesn't throw and repairs ids/selection
   let loaded = true;
   try { s.load(JSON.stringify({ channels: [{ id: 3, type: 'synth', name: 'x' }], patterns: [{ id: 3, name: 'p', notes: {} }] })); } catch { loaded = false; }
-  ok('damaged project loads with sane defaults', loaded && s.project.playlist.tracks.length === 125 && s.project.nextId > 3 && s.project.patterns[0].bars === 1);
+  const { PLAYLIST_TRACKS, MIXER_TRACKS } = await import('./src/limits.js');
+  const { playlist, mixer } = s.project;
+  ok('damaged project loads with sane defaults', loaded && playlist.tracks.length === PLAYLIST_TRACKS &&
+    playlist.tracks.at(-1).mixer === 0 && mixer.length === MIXER_TRACKS && !mixer.at(-1).mute &&
+    s.project.nextId > 3 && s.project.patterns[0].bars === 1);
 
   return log.join('\n');
 })()
