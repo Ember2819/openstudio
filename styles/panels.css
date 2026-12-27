@@ -1,12 +1,13 @@
 /* Channel rack. Both header and rows use the same step geometry, including when scrolled. */
 .win[data-win=rack] { container: rack / inline-size; }
-.cr-body { --channel-width: 250px; background: var(--surface); }
+.cr-body { --channel-width: 268px; background: var(--surface); }
 .cr-scroll { flex: 1; overflow: auto; background: var(--surface); outline: none; }
 .cr-header { display: flex; align-items: center; height: 24px; position: sticky; top: 0; z-index: 3; background: var(--surface); border-bottom: 1px solid var(--line-soft); min-width: max-content; }
 .cr-left { width: var(--channel-width); display: flex; align-items: center; gap: 6px; padding: 0 9px; position: sticky; left: 0; z-index: 2; background: inherit; flex: none; }
 .cr-left > * { flex: none; }
 .cr-left-head { height: 100%; background: var(--surface); font-size: 10px; font-weight: 500; color: var(--text-dim); }
 .cr-leds, .cr-pads { display: flex; flex: 1; align-items: center; padding: 0 calc(10px + var(--pads-after)) 0 calc(2px + var(--pads-before)); height: 100%; gap: var(--pad-gap); }
+.cr-scroll.short :is(.cr-pled, .cr-pad, .cr-bar) { flex-basis: 10px; min-width: 10px; }
 .cr-pled, .cr-pad { flex: 1 0 var(--pad-width); min-width: var(--pad-width); border-radius: 3px; }
 .cr-scroll.windowed :is(.cr-pads, .cr-leds) { flex: none; width: var(--steps-width); }
 .cr-pled::before { position: absolute; inset: 0 -8px; content: attr(data-label); }
@@ -17,11 +18,15 @@
 
 .cr-rows { min-width: max-content; padding: 3px 0; }
 .cr-row { display: flex; align-items: center; height: var(--rack-row, 35px); position: relative; }
+.cr-left-head, .cr-row .cr-left { display: grid; grid-template-columns: 14px 24px 24px 28px minmax(0, 1fr) 22px; gap: 4px; padding: 0 8px; }
 .cr-row .cr-left { height: 100%; background: var(--surface); }
 .cr-row:hover .cr-left { background: var(--surface-hover); }
 .cr-led { width: 10px; height: 10px; }
 .cr-mix { min-width: 26px; height: 22px; padding: 0 2px; font: 500 11px var(--font-mono); color: var(--text-2); background: var(--inset); border: 1px solid var(--line); border-radius: 3px; }
 .cr-mix:hover { border-color: var(--border-hover); color: var(--text-bright); }
+.cr-edit { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 3px; background: transparent; color: var(--text-dim); }
+.cr-edit .ico { width: 14px; }
+.cr-edit:hover { color: var(--text-bright); background: var(--surface-3); }
 .cr-name {
   flex: 1; min-width: 0; height: min(29px, var(--rack-row, 35px) - 4px); padding: 0 8px; display: flex; align-items: center; gap: 7px; text-align: left;
   background: var(--surface-2); border: 0; border-left: 3px solid var(--ch-color); border-radius: 3px; color: var(--text); overflow: hidden;
@@ -33,6 +38,11 @@
 .cr-row.selected .cr-name { color: var(--text-bright); background: color-mix(in srgb, var(--ch-color) 26%, var(--surface)); box-shadow: inset 0 0 0 1px var(--ch-color); }
 .cr-row .knob .k-value { stroke: var(--ch-color); }
 
+.cr-pads.show-preview { position: relative; }
+.cr-pads.show-preview .cr-pad { visibility: hidden; }
+.cr-preview { position: absolute; left: calc(2px + var(--pads-before)); right: calc(10px + var(--pads-after)); top: 2px; bottom: 2px; padding: 0; background: var(--grid-a); border: 0; border-radius: 3px; overflow: hidden; }
+.cr-preview:hover { outline: 1px solid var(--ch-color); }
+.cr-preview canvas { display: block; }
 .cr-pad { position: relative; height: min(29px, var(--rack-row, 35px) - 4px); cursor: pointer; background: var(--pad-off); border: 1px solid var(--line-soft); }
 .cr-pad.g1 { background: var(--pad-off-alt); }
 .cr-pad:hover { border-color: var(--ch-color); background: var(--surface-3); }
@@ -48,6 +58,12 @@
 .cr-steps-lbl { color: var(--text-dim); font-size: 11px; font-weight: 500; }
 .cr-steps { height: 20px; padding: 0 7px; font-size: 11px; color: var(--text); background: var(--inset); border: 1px solid var(--line); border-radius: 3px; }
 .cr-steps:hover { border-color: var(--border-hover); }
+@container rack (max-width: 830px) {
+  .cr-body { --channel-width: 250px; }
+  .cr-name { padding-inline: 5px; gap: 5px; }
+  .cr-name-txt { font-size: 11px; }
+  .cr-pled { font-size: 9px; }
+}
 @container rack (max-width: 590px) {
   .cr-steps-lbl { display: none; }
   .win-title-extra :is(.cr-add, .cr-graph-toggle) { width: 23px; font-size: 0; gap: 0; justify-content: center; overflow: hidden; }
@@ -97,7 +113,7 @@
 /* playlist */
 .win[data-win=playlist] { container: playlist / inline-size; }
 .pl-main {
-  --picker-width: 132px; --track-width: 118px; grid-template-columns: var(--picker-width) var(--track-width) minmax(0, 1fr);
+  --picker-width: 140px; --track-width: 128px; grid-template-columns: var(--picker-width) var(--track-width) minmax(0, 1fr);
   flex: 1; min-height: 0; position: relative; display: grid;
 }
 .pl-main.hide-picker { --picker-width: 0px; }
@@ -352,9 +368,9 @@
 .mx-strip.selected .mx-name[data-group]:not([data-group=""])::after { color: inherit; }
 
 /* Rack column labels and per-step graph */
-.cr-left-head { padding-left: 25px; }
-.cr-left-head span { width: 24px; text-align: center; }
-.cr-left-head span:last-child { width: auto; padding-left: 11px; }
+.cr-left-head span { text-align: center; }
+.cr-left-head span:first-child { grid-column: 2; }
+.cr-left-head span:last-child { text-align: left; padding-left: 11px; }
 .cr-led.solo { background: var(--solo); border-color: var(--solo-line); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--solo-line); }
 .cr-graph-toggle { background: none; border: 0; padding: 0 6px; height: 20px; display: flex; align-items: center; gap: 5px; border-radius: 3px; color: var(--text-dim); font-size: 11px; font-weight: 500; }
 .cr-graph-toggle .ico { width: 13px; }

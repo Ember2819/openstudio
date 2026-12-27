@@ -8,7 +8,9 @@ import { createKnob } from './knob.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { barSteps, beatSteps, MIXER_TRACKS } from '../state.js';
 import { overlayScrollbars } from './scrollbars.js';
-import { rackOffset, rackRange, PAD_WIDTH, PAD_GAP, BEAT_GAP } from './rackgrid.js';
+import { appearance } from '../theme.js';
+import { drawRackPreview, previewTarget, rackNotes } from './rackpreview.js';
+import { previewGrid, rackOffset, rackRange, PAD_WIDTH, PAD_GAP, BEAT_GAP } from './rackgrid.js';
 import { installStepGraph } from './stepgraph.js';
 import { mixerRouteItems as routeMenuItems } from './routemenu.js';
 
@@ -66,10 +68,23 @@ export function createChannelRack(app) {
   scroll.style.setProperty('--pad-gap', `${PAD_GAP}px`);
   scroll.style.setProperty('--beat-gap', `${BEAT_GAP}px`);
   let viewport = { first: 0, end: 0, group: 4, count: 0 };
-  let remember = false;
+  const views = { auto: 'Automatic', steps: 'Step buttons', preview: 'Piano roll previews' };
+  let view = 'auto', channelViews = new WeakMap(), remember = false;
+  try {
+    const saved = localStorage.getItem('openstudio.rackView');
+    if (Object.hasOwn(views, saved)) view = saved;
+  } catch { /* temporary session */ }
   try { remember = localStorage.getItem('openstudio.rememberSteps') === 'true'; } catch { /* temporary session */ }
   const options = h('button', { class: 'cr-options', 'data-hint': 'Step sequencer options' }, 'View', h('span', { class: 'caret' }, '▼'));
   options.addEventListener('click', () => showMenuBelow(options, [
+    { title: 'Channel display' },
+    ...Object.entries(views).map(([key, label]) => ({ label, checked: view === key, action: () => {
+      view = key;
+      channelViews = new WeakMap();
+      try { localStorage.setItem('openstudio.rackView', key); } catch { /* temporary session */ }
+      renderPads();
+    } })),
+    { separator: true },
     { label: 'Mute removed steps', checked: remember, action: () => {
       remember = !remember;
       try { localStorage.setItem('openstudio.rememberSteps', String(remember)); } catch { /* temporary session */ }
@@ -84,9 +99,24 @@ export function createChannelRack(app) {
   let lastSel = null; // currently marked row, so selection changes touch one row pair
   let lastLed = -1; // playhead step currently lit in the header
 
+  function openRoll(ch, step, y) {
+    const data = rowMap.get(ch.id)?.data;
+    if (!data) return;
+    store.selectChannel(ch.id);
+    wm.get('piano').show();
+    app.emit('pianoJump', previewTarget(data, step, y));
+  }
+
   function channelMenu(ch) {
     return [
-      { label: 'Piano roll', shortcut: 'F7', action: () => { store.selectChannel(ch.id); wm.get('piano').show(); } },
+      { label: 'Piano roll', shortcut: 'F7', action: () => openRoll(ch) },
+      { label: 'Row display', submenu: [
+        { label: 'Follow rack view', checked: !channelViews.has(ch), action: () => { channelViews.delete(ch); renderPads(); } },
+        ...['steps', 'preview'].map((key) => ({ label: views[key], checked: channelViews.get(ch) === key, action: () => {
+          channelViews.set(ch, key);
+          renderPads();
+        } })),
+      ] },
       { label: 'Channel settings…', shortcut: 'F10', action: () => actions.openChannelSettings(ch.id) },
       { separator: true },
       { label: 'Rename…', shortcut: 'F2', action: () => actions.renameChannel(ch.id) },
@@ -242,11 +272,23 @@ export function createChannelRack(app) {
     name.addEventListener('dblclick', () => actions.openChannelSettings(ch.id));
     name.addEventListener('contextmenu', (e) => { e.preventDefault(); store.selectChannel(ch.id); showMenu(channelMenu(ch), e.clientX, e.clientY); });
 
-    const left = h('div', { class: 'cr-left' }, led, pan, vol, mix, name);
+    const edit = h('button', { class: 'cr-edit', 'data-hint': 'Open piano roll · F7' }, icon('pianoroll'));
+    edit.addEventListener('click', () => openRoll(ch));
+    const left = h('div', { class: 'cr-left' }, led, pan, vol, mix, name, edit);
     const pads = h('div', { class: 'cr-pads' });
+    const preview = h('button', { class: 'cr-preview', 'data-hint': 'Open the piano roll at this position' }, h('canvas'));
+    const jump = (e) => {
+      e.preventDefault();
+      if (e.type === 'click' && e.detail === 0) return openRoll(ch); // keyboard
+      const rect = preview.getBoundingClientRect();
+      const step = previewGrid(viewport, rect.width).stepAt(e.clientX - rect.left);
+      openRoll(ch, step, (e.clientY - rect.top) / rect.height);
+    };
+    preview.addEventListener('click', jump);
+    preview.addEventListener('contextmenu', jump);
     const row = h('div', { class: 'cr-row', dataset: { ch: ch.id } }, left, pads);
     row.style.setProperty('--ch-color', ch.color);
-    return { row, pads, name, nameTxt, nameIco, led, pan, vol, mix, ch, iconType: channelIcon(ch) };
+    return { row, pads, preview, edit, name, nameTxt, nameIco, led, pan, vol, mix, ch, iconType: channelIcon(ch) };
   }
 
   /** Update the existing rows in place for changes that keep the channel list itself unchanged. */
@@ -266,6 +308,21 @@ export function createChannelRack(app) {
       if (r.pan.value !== ch.pan) r.pan.setValue(ch.pan);
     }
   }
+
+  let pendingPreview = false;
+  function refreshPreviews() {
+    if (pendingPreview) return;
+    pendingPreview = true;
+    requestAnimationFrame(() => {
+      pendingPreview = false;
+      if (!win.visible) return;
+      for (const row of rowMap.values()) {
+        if (!row.preview.hidden) drawRackPreview(row, viewport, BAR());
+      }
+    });
+  }
+  appearance.on('change', refreshPreviews);
+  win.on('show', refreshPreviews);
 
   function rebuild() {
     rowsEl.replaceChildren();
@@ -305,6 +362,7 @@ export function createChannelRack(app) {
     }
     if (scroll.dataset.range !== `${key}:${count}`) {
       scroll.dataset.range = `${key}:${count}`;
+      scroll.classList.toggle('short', count <= 32);
       scroll.classList.toggle('windowed', first !== 0 || end !== count);
       scroll.style.setProperty('--steps-width', `${rackOffset(count, group) - PAD_GAP + 12}px`);
       scroll.style.setProperty('--pads-before', `${rackOffset(first, group)}px`);
@@ -317,12 +375,18 @@ export function createChannelRack(app) {
           const cls = `cr-pad g${Math.floor(i / group) % 2}${i % group === 0 && i ? ' gap' : ''}`;
           pads.append(h('div', { class: cls, dataset: { step: i } }));
         }
-        row.pads.replaceChildren(pads);
+        row.pads.replaceChildren(pads, row.preview);
         row.padKey = key;
         row.padStates = new Uint8Array(end - first);
       }
+      const mode = channelViews.get(row.ch) ?? view;
+      const preview = mode === 'preview' || (mode === 'auto' && row.data.melodic);
+      row.preview.hidden = !preview;
+      row.pads.classList.toggle('show-preview', preview);
+      row.preview.setAttribute('aria-label', `${row.ch.name}, ${row.data.notes.length} notes, open piano roll`);
+      row.edit.setAttribute('aria-label', `Open ${row.ch.name} in piano roll`);
       for (let i = first; i < end; i++) {
-        const velocity = row.hits.get(i) ?? 0;
+        const velocity = row.data.hits.get(i) ?? 0;
         const local = i - first;
         if (row.padStates[local] === velocity) continue;
         row.padStates[local] = velocity;
@@ -332,6 +396,7 @@ export function createChannelRack(app) {
         if (velocity > 1) pad.style.setProperty('--velocity', `${velocity - 1}%`);
       }
     }
+    refreshPreviews();
   }
 
   function resizeGrid() {
@@ -344,7 +409,7 @@ export function createChannelRack(app) {
     graph.refresh();
   }
   scroll.addEventListener('scroll', resizeGrid);
-  new ResizeObserver(resizeGrid).observe(scroll);
+  new ResizeObserver(() => { resizeGrid(); refreshPreviews(); }).observe(scroll);
 
   let shownPattern = null;
   function refreshPads() {
@@ -357,13 +422,7 @@ export function createChannelRack(app) {
       stepsLabel.textContent = String(count);
     }
     for (const [id, row] of rowMap) {
-      row.hits ??= new Map();
-      row.hits.clear();
-      for (const note of pat.notes[id] || []) {
-        const step = noteStep(note);
-        const velocity = note.m ? 1 : 1 + Math.max(1, Math.round(note.v * 100));
-        if (velocity > (row.hits.get(step) || 0)) row.hits.set(step, velocity);
-      }
+      row.data = rackNotes(pat.notes[id] || [], row.ch.rootPitch);
     }
     renderPads();
     graph.refresh();
@@ -452,6 +511,7 @@ export function createChannelRack(app) {
     if (channels.length === rowMap.size && channels.every((ch, i) =>
       rowMap.get(ch.id)?.ch === ch && rowsEl.children[i] === rowMap.get(ch.id).row)) {
       refreshRows();
+      refreshPads();
       return;
     }
     // rebuild preserving scroll

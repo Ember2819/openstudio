@@ -1055,6 +1055,12 @@ export function createPianoRoll(app) {
     updateSpacer(); invalidate();
   });
   store.on('patterns', () => { refreshTitle(); updateSpacer(); invalidate(); });
+  app.on('pianoJump', ({ step, pitch }) => {
+    layout();
+    scroller.scrollLeft = step * S.px - sizes.gw / 2;
+    scroller.scrollTop = (PITCHES - 0.5 - (pitch ?? chan()?.rootPitch ?? 60)) * S.rowH - sizes.gh / 2;
+    invalidate();
+  });
   app.on('snap', invalidate);
   app.on('keyboardNote', ({ pitch, on }) => { on ? S.pressed.add(pitch) : S.pressed.delete(pitch); invalidate(); });
   win.on('show', () => { layout(); invalidate(); });

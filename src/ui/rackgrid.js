@@ -21,3 +21,32 @@ export function rackRange(count, group, left, width) {
   const end = Math.min(count, (block + 2 + Math.ceil(width / (stride * BLOCK))) * BLOCK);
   return { first, end };
 }
+
+// Map preview notes and clicks to the same stretched pads and beat gaps as
+// the CSS grid. The first visible column can begin with a gap of its own.
+export function previewGrid({ first, end, group }, width) {
+  const columns = end - first;
+  const gapsBefore = (i) => Math.max(0, Math.floor((i - 1) / group));
+  const gaps = (i) => (gapsBefore(i) - gapsBefore(first)) * BEAT_GAP;
+  const stride = (width + PAD_GAP - gaps(end)) / columns;
+  const x = (step) => {
+    if (step < first) return 0;
+    if (step >= end) return width;
+    const i = Math.floor(step);
+    return (step - first) * stride + gaps(i + 1);
+  };
+  const stepAt = (px) => {
+    let a = first, b = end;
+    while (b - a > 1) {
+      const m = Math.floor((a + b) / 2);
+      if (px < x(m)) b = m;
+      else a = m;
+    }
+    return a + Math.min(1, Math.max(0, (px - x(a)) / stride));
+  };
+  // End a note before the following beat gap, even if that gap is outside
+  // the rendered block. Adjacent hits must remain visually distinct.
+  const right = (step) => step >= end ? width
+    : step <= first ? 0 : (step - first) * stride + gaps(Math.ceil(step)) - PAD_GAP;
+  return { x, right, stepAt };
+}
