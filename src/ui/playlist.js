@@ -4,8 +4,10 @@ import { icon } from './icons.js';
 import { clipColors } from './clipcolors.js';
 import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
-import { promptDialog, messageDialog } from './dialog.js';
-import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
+import { messageDialog } from './dialog.js';
+import { createPlaylistRuler } from './playlistruler.js';
+import { createPlaylistTime } from './playlisttime.js';
+import { splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { applyTiming } from '../audio/cliprange.js';
 import { audioClipEditor } from './audioclip.js';
 import { createSnapSelect } from './snapselect.js';
@@ -22,7 +24,6 @@ import { showToast } from './toast.js';
 import { captureSources, movePlan, clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, trimClip } from '../clipedit.js';
 import { fitSelection, laneHeight, overviewScale, MIN_SCALE, MAX_SCALE } from './playlistview.js';
 
-const RULER_H = 26;
 const CLIP_HEAD = 18;
 
 const TOOLS = [
@@ -127,7 +128,14 @@ export function createPlaylist(app) {
   const main = h('div', { class: 'pl-main' }, picker, heightButton, cRuler, heads, gridWrap, overlay);
   const root = h('div', { class: 'pr-root', tabIndex: 0 }, toolbar, main);
   win.body.append(root);
-  main.style.gridTemplateRows = `${RULER_H}px minmax(0, 1fr)`;
+  const snap = () => snapSize(app.ui.snap, pxStep(), BEAT(), BAR());
+  const time = createPlaylistTime(app, S, scroller);
+  handles.button.after(time.button);
+  const ruler = createPlaylistRuler(app, time, { root, canvas: cRuler, scroller, pxStep, snap, invalidate });
+  const rulerHeight = () => main.style.setProperty('--ruler-height', ruler.height() + 'px');
+  rulerHeight();
+  store.on('project', rulerHeight);
+  store.on('playlist', rulerHeight);
 
   const g = { grid: cGrid.getContext('2d'), ruler: cRuler.getContext('2d') };
   const sizes = { gw: 0, gh: 0 };
@@ -142,7 +150,7 @@ export function createPlaylist(app) {
     if (openingEnd != null) S.scale = overviewScale(gw, BAR(), openingEnd);
     trackHeight = manualHeight ?? laneHeight(gh);
     sizeCanvas(cGrid, g.grid, gw, gh);
-    sizeCanvas(cRuler, g.ruler, gw, RULER_H);
+    sizeCanvas(cRuler, g.ruler, gw, ruler.height());
     updateSpacer();
     scroller.scrollLeft = first * pxStep();
     scroller.scrollTop = top * trackHeight;
@@ -152,7 +160,6 @@ export function createPlaylist(app) {
 
   const clips = () => store.project.playlist.clips;
   const tracks = () => store.project.playlist.tracks;
-  const snap = () => snapSize(app.ui.snap, pxStep(), BEAT(), BAR());
 
   function totalSteps(last = store.playlistEndStep()) {
     const end = Math.ceil(last / BAR()) + 24;
@@ -161,7 +168,8 @@ export function createPlaylist(app) {
   function updateSpacer() {
     headsInner.style.setProperty('--track-height', trackHeight + 'px');
     headsInner.classList.toggle('compact', trackHeight < 46);
-    const end = store.playlistEndStep();
+    let end = Math.max(store.playlistEndStep(), store.project.loop?.end ?? 0);
+    for (const m of store.project.markers) end = Math.max(end, m.step);
     spacer.style.width = `${Math.max(totalSteps(end) * pxStep(), end * pxStep() + sizes.gw)}px`;
     spacer.style.height = `${PLAYLIST_TRACKS * trackHeight}px`;
   }
@@ -235,7 +243,7 @@ export function createPlaylist(app) {
     const item = pickerItems.get(picked);
     if (!item || !picker.clientHeight) return;
     const top = item.offsetTop, bottom = top + item.offsetHeight;
-    if (top - RULER_H < picker.scrollTop) picker.scrollTop = top - RULER_H;
+    if (top - ruler.height() < picker.scrollTop) picker.scrollTop = top - ruler.height();
     else if (bottom > picker.scrollTop + picker.clientHeight) picker.scrollTop = bottom - picker.clientHeight;
   }
   let showPicker = true;
@@ -314,7 +322,7 @@ export function createPlaylist(app) {
     const selected = count ? `${count} clip${count === 1 ? '' : 's'} selected` : '';
     if (selected !== selectionStatus.textContent) selectionStatus.textContent = selected;
     drawGrid();
-    drawRuler();
+    ruler.draw(sizes.gw);
     positionHeaders();
   }
 
@@ -358,13 +366,13 @@ export function createPlaylist(app) {
       ctx.fillRect(0, i * trackHeight - sy, gw, trackHeight);
     });
 
-    const loop = store.project.loop;
+    const loop = ruler.range();
     if (loop) {
       ctx.fillStyle = transport.loopEnabled ? T.loopFill : T.hover;
       ctx.fillRect(loop.start * px - sx, 0, (loop.end - loop.start) * px, gh);
     }
 
-    for (const m of markers(store)) {
+    for (const m of ruler.flags()) {
       const mx = Math.round(m.step * px - sx) + 0.5;
       if (mx < 0 || mx > gw) continue;
       ctx.strokeStyle = rgba(T.text, 0.25);
@@ -568,106 +576,6 @@ export function createPlaylist(app) {
     ctx.fillStyle = rgba(auto.color, 0.18);
     ctx.fill();
     ctx.lineWidth = 1;
-  }
-
-  function drawRuler() {
-    const ctx = g.ruler;
-    const { gw } = sizes;
-    const sx = scroller.scrollLeft;
-    const px = pxStep();
-    ctx.fillStyle = T.rulerA;
-    ctx.fillRect(0, 0, gw, RULER_H);
-
-    const loop = store.project.loop;
-    if (loop) {
-      ctx.fillStyle = transport.loopEnabled ? T.loopBar : T.loopBarOff;
-      ctx.fillRect(loop.start * px - sx, RULER_H - 8, (loop.end - loop.start) * px, 8);
-    }
-
-    ctx.font = '10px "Noto Sans", sans-serif';
-    ctx.textBaseline = 'middle';
-    const { lines } = timeGrid(sx, gw, px, BEAT(), BAR(), snap());
-    for (const { step, x, level, label } of lines) {
-      if (level === 'bar') {
-        ctx.strokeStyle = label ? T.rulerMajor : T.rulerMinor;
-        ctx.beginPath(); ctx.moveTo(x, label ? 4 : 14); ctx.lineTo(x, RULER_H); ctx.stroke();
-        if (label) { ctx.fillStyle = T.rulerText; ctx.fillText(String(Math.round(step / BAR()) + 1), x + 4, 10); }
-      } else if (level === 'beat') {
-        ctx.strokeStyle = T.rulerTick;
-        ctx.beginPath(); ctx.moveTo(x, 17); ctx.lineTo(x, RULER_H); ctx.stroke();
-      }
-    }
-    // time markers: a flag with the name, over the bar numbers
-    ctx.font = '600 10px "Noto Sans", sans-serif';
-    for (const m of markers(store)) {
-      const mx = Math.round(m.step * px - sx) + 0.5;
-      const tw = ctx.measureText(m.name).width + 10;
-      if (mx + tw < 0 || mx > gw) continue;
-      ctx.fillStyle = T.text;
-      ctx.fillRect(mx - 0.5, 0, 1, RULER_H);
-      ctx.fillStyle = T.surface || T.rulerA;
-      ctx.fillRect(mx + 1, 1, tw, 13);
-      ctx.strokeStyle = T.text;
-      ctx.strokeRect(mx + 1, 1.5, tw, 12);
-      ctx.fillStyle = T.textBright || T.text;
-      ctx.fillText(m.name, mx + 6, 8);
-    }
-    ctx.strokeStyle = T.gridEdge;
-    ctx.beginPath(); ctx.moveTo(0, RULER_H - 0.5); ctx.lineTo(gw, RULER_H - 0.5); ctx.stroke();
-  }
-
-  /** The marker whose flag is under ruler x (in view pixels), or null. */
-  function markerAtRuler(vx, vy) {
-    if (vy > 15) return null;
-    const px = pxStep();
-    const sx = scroller.scrollLeft;
-    const ctx = g.ruler;
-    ctx.font = '600 10px "Noto Sans", sans-serif';
-    for (const m of [...markers(store)].reverse()) {
-      const mx = m.step * px - sx;
-      if (vx >= mx - 3 && vx <= mx + ctx.measureText(m.name).width + 12) return m;
-    }
-    return null;
-  }
-
-  async function renameMarker(m) {
-    const name = await promptDialog('Rename marker', m.name);
-    if (name == null || !name.trim()) return;
-    store.checkpoint();
-    m.name = name.trim();
-    delete m.section;
-    store.emit('playlist');
-  }
-
-  function rulerMenu(e, step) {
-    const at = snapRound(step, snap() || BEAT());
-    const marker = markerAtRuler(e.offsetX, e.offsetY);
-    const list = markers(store);
-    showMenu([
-      ...(marker ? [
-        { label: `Rename “${marker.name}”…`, action: () => renameMarker(marker) },
-        { label: `Delete “${marker.name}”`, action: () => { store.checkpoint(); removeMarker(store, marker.id); store.emit('playlist'); } },
-        { separator: true },
-      ] : []),
-      { label: 'Add marker here', action: async () => {
-        const name = await promptDialog('Add marker', `Marker ${list.length + 1}`);
-        if (name == null) return;
-        store.checkpoint();
-        addMarker(store, at, name.trim());
-        store.emit('playlist');
-      } },
-      { label: 'Jump to marker', disabled: !list.length, submenu: list.map((m) => ({ label: m.name, action: () => transport.seek(m.step) })) },
-      { separator: true },
-      { label: 'Loop between markers', disabled: !list.length, submenu: markerRegions(store, list).map(({ marker, next, loop }) => ({
-        label: `${marker.name} → ${next?.name ?? 'end'}`, disabled: !loop, action: () => {
-          store.checkpoint();
-          store.project.loop = loop;
-          store.emit('loop');
-          transport.setLoop(true);
-        },
-      })) },
-      { label: 'Clear loop', disabled: !store.project.loop, action: () => { store.checkpoint(); store.project.loop = null; store.emit('loop'); invalidate(); } },
-    ], e.clientX, e.clientY);
   }
 
   // ----------------------------------------------------------- interaction
@@ -1148,59 +1056,11 @@ export function createPlaylist(app) {
     }
   });
 
-  // ruler: click seeks, shift/right-drag selects a loop region, double-click clears it
-  let scrub = null;
-  const rulerStep = (e) => Math.max(0, (e.offsetX + scroller.scrollLeft) / pxStep());
-  cRuler.addEventListener('contextmenu', (e) => e.preventDefault());
-  cRuler.addEventListener('pointerdown', (e) => {
-    cRuler.setPointerCapture(e.pointerId);
-    const step = rulerStep(e);
-    const marker = e.button === 0 && !e.shiftKey ? markerAtRuler(e.offsetX, e.offsetY) : null;
-    if (marker) { transport.seek(marker.step); scrub = { type: 'marker', marker }; return; }
-    if (e.button === 2) { scrub = { type: 'pending', x: e.clientX, step, e }; return; }
-    if (e.shiftKey) {
-      const a = snapRound(step, BEAT());
-      scrub = { type: 'loop', a };
-      store.checkpoint();
-      store.project.loop = { start: a, end: a + BEAT() };
-    } else {
-      scrub = { type: 'seek' };
-      transport.seek(snapRound(step, Math.min(snap() || 1, 4)));
-    }
-  });
-  cRuler.addEventListener('pointermove', (e) => {
-    if (!scrub) return;
-    const step = rulerStep(e);
-    if (scrub.type === 'marker') return;
-    if (scrub.type === 'pending') {
-      // a right-drag selects a loop region; a right-click without a drag opens the ruler menu
-      if (Math.abs(e.clientX - scrub.x) < 4) return;
-      const a = snapRound(scrub.step, BEAT());
-      scrub = { type: 'loop', a };
-      store.checkpoint();
-    }
-    if (scrub.type === 'seek') transport.seek(snapRound(step, Math.min(snap() || 1, 4)));
-    else {
-      const b = snapRound(step, BEAT());
-      store.project.loop = { start: Math.min(scrub.a, b), end: Math.max(scrub.a, b) + (b === scrub.a ? BEAT() : 0) };
-      invalidate();
-    }
-  });
-  cRuler.addEventListener('pointerup', (e) => {
-    if (scrub?.type === 'pending') { const st = scrub.step; scrub = null; rulerMenu(e, st); return; }
-    if (scrub?.type === 'loop') { store.dirty = true; store.emit('loop'); if (!transport.loopEnabled) transport.setLoop(true); }
-    scrub = null;
-  });
-  cRuler.addEventListener('dblclick', (e) => {
-    const marker = markerAtRuler(e.offsetX, e.offsetY);
-    if (marker) { renameMarker(marker); return; }
-    if (store.project.loop && !e.shiftKey) { store.checkpoint(); store.project.loop = null; store.emit('loop'); invalidate(); }
-  });
-
   // keyboard
   root.addEventListener('keydown', (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
+    if ((e.key === 'Escape' && ruler.cancel()) || time.key(e)) { handled(); return; }
     if (!ctrl && !e.altKey && e.shiftKey && e.code === 'KeyF') {
       handled();
       if (!e.repeat) handles.toggle();
@@ -1296,7 +1156,7 @@ export function createPlaylist(app) {
   });
   store.on('playlist', () => { pruneGroups(store); trackHeaders.refresh(); updateSpacer(); invalidate(); });
   store.on('notes', invalidate);
-  store.on('loop', invalidate);
+  store.on('loop', () => { updateSpacer(); invalidate(); });
   store.on('sampleReady', invalidate);
   store.on('patterns', () => { swatches.clear(); buildPicker(); invalidate(); });
   store.on('selection', refreshPicker);

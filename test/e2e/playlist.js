@@ -167,5 +167,103 @@
   pointer('move', 12, 1);
   pointer('up', 12, 1);
   ok('switching projects cancels pending clip gestures', !clips().length && !s.dirty);
+  // Time selection and marker gestures use their own captured pointer.
+  const ruler = q('.pl-ruler');
+  ruler.setPointerCapture = () => {};
+  const at = (type, step, options = {}, y = -16) => {
+    const r = ruler.getBoundingClientRect();
+    ruler.dispatchEvent(new PointerEvent('pointer' + type, {
+      bubbles: true, cancelable: true, pointerId: 11, button: 0,
+      clientX: r.left + step * scale() - grid.scrollLeft, clientY: y < 0 ? r.bottom + y : r.top + y, ...options,
+    }));
+  };
+  const loop = () => [s.project.loop?.start, s.project.loop?.end].join(',');
+  const ctrl = { ctrlKey: true }, shift = { shiftKey: true };
+  s.addClip({ track: 0, pat: s.currentPattern.id, start: 0, len: 32 });
+  s.emit('playlist');
+  await settle();
+  key('@', 'Digit2', shift);
+  at('down', 4, shift);
+  at('move', 16, shift);
+  await settle();
+  ok('drag previews bar positions while leaving the playing loop and history alone',
+    q('.pl-range').textContent === '1:5 – 2:1' && !s.project.loop && !s.undoStack.length);
+  at('cancel', 16, shift);
+  at('up', 22, shift);
+  ok('pointer cancellation abandons a preview', !s.project.loop && !s.undoStack.length);
+  at('down', 3, ctrl);
+  at('up', 13, ctrl);
+  ok('Ctrl-drag follows grid snap and commits the release position', loop() === '3,13' &&
+    a.transport.loopEnabled && document.activeElement === root && s.undoStack.length === 1);
+  at('down', 13, {}, -6);
+  at('up', 16, {}, -6);
+  ok('resize a range without displacing its other end', loop() === '3,16');
+  at('down', 9, {}, -6);
+  at('up', 13, {}, -6);
+  ok('drag the lower strip to move a range intact', loop() === '7,20');
+  key('ArrowRight', 'ArrowRight', ctrl);
+  ok('move the range by its length from the keyboard', loop() === '20,33');
+  key('L', 'KeyL', { ...ctrl, ...shift });
+  const field = (name) => document.querySelector('.time-range input[name=' + name + ']');
+  const setText = (name, text) => {
+    field(name).value = text;
+    field(name).dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  setText('start', '2:1');
+  setText('end', '1:1');
+  const apply = document.querySelector('.time-range button.primary');
+  ok('backward ranges cannot be applied', apply.disabled && field('end').getAttribute('aria-invalid') === 'true');
+  setText('start', '1:5');
+  setText('end', '1:13');
+  apply.click();
+  await settle();
+  ok('bar and step inputs set both edges at once', loop() === '4,12');
+  key('B', 'KeyB', { ...ctrl, ...shift });
+  ok('a time duplicate splits through a clip and selects the new range', loop() === '12,20' && positions() === '0,12,20');
+  key('Delete', 'Delete', { ...ctrl, repeat: true });
+  ok('holding a destructive time shortcut cannot repeat it', loop() === '12,20');
+  key('Delete', 'Delete', ctrl);
+  ok('delete time closes the gap and clears just that range', !s.project.loop && positions() === '0,12');
+  s.undo();
+  key('Insert', 'Insert', ctrl);
+  ok('insert space moves clips without erasing them', loop() === '12,20' && positions() === '0,20,28');
+  s.undo();
+  const originalHeight = ruler.getBoundingClientRect().height;
+  s.project.markers = [{ id: s.uid(), name: 'Break', step: 8 }];
+  s.emit('playlist');
+  await settle();
+  ok('markers have a separate row above bar numbers', ruler.getBoundingClientRect().height > originalHeight);
+  at('down', 9, {}, 6);
+  at('up', 9, {}, 6);
+  ok('clicking a label seeks to its marker', a.transport.position() === 8);
+  at('down', 10, {}, 6);
+  at('up', 16, {}, 6);
+  ok('marker drag preserves the grab offset and leaves the playhead', s.project.markers[0].step === 14 && a.transport.position() === 8);
+  s.undo();
+  ok('one undo restores the marker', s.project.markers[0].step === 8);
+  at('down', 20, { button: 2 });
+  at('up', 20, { button: 2 });
+  const remove = [...document.querySelectorAll('.menu-item')].find((el) => el.textContent.includes('Delete time'));
+  ok('a stationary right-click opens time commands', !!remove);
+  s.resetToDefault();
+  s.project.loop = { start: 8, end: 16 };
+  remove.click();
+  ok('a stale time menu cannot edit the new song', loop() === '8,16' && !s.dirty);
+  at('down', 12, shift);
+  s.resetToDefault();
+  at('up', 20, shift);
+  ok('an old range gesture cannot touch a new song', !s.project.loop && !s.dirty);
+  await settle();
+  const frame = a.wm.get('playlist').el;
+  const toolbar = q('.pr-toolbar');
+  let fits = true;
+  for (const width of [560, 640, 696, 730, 805, 1024, 1124]) {
+    frame.style.setProperty('width', width + 'px', 'important');
+    for (let i = 0; i < 2; i++) {
+      if (toolbar.scrollWidth > toolbar.clientWidth + 1) fits = false;
+      q('.pl-picker-toggle').click();
+    }
+  }
+  ok('toolbar fits from the smallest panel through labeled tools with or without the picker', fits);
   return log.join('\n');
 })()
