@@ -77,15 +77,20 @@
   btn(2, 'solo').click();
   Object.assign(lanes[124], { mute: true, mixer: 125, name: 'Renamed externally' });
   s.emit('playlist');
-  ok('external playlist updates immediately refresh the controls',
-    btn(124, 'mute').getAttribute('aria-pressed') === 'true' && btn(124, 'route').textContent === 'FX 125' &&
-    btn(124, 'head-name').textContent === 'Renamed externally');
+  ok('far headers are not built eagerly', !head(124));
   btn(0, 'track-title').focus();
   headerKey(document.activeElement, 'End');
   headerKey(document.activeElement, 'ArrowRight');
   await settle();
   ok('arrow navigation reaches mute on lane 125 and scrolls the grid with it', document.activeElement === btn(124, 'mute') &&
     near(head(124).getBoundingClientRect().bottom, grid.getBoundingClientRect().bottom));
+  ok('external playlist edits appear when the lane enters view',
+    btn(124, 'mute').getAttribute('aria-pressed') === 'true' && btn(124, 'route').textContent === 'FX 125' &&
+    btn(124, 'head-name').textContent === 'Renamed externally');
+  const live = btn(124, 'mute');
+  lanes[124].mute = false;
+  s.emit('playlist');
+  ok('a visible update keeps the same focused button', live === document.activeElement && live.getAttribute('aria-pressed') === 'false');
   ok('all playlist track buttons share one tab stop', body.querySelectorAll('.pl-head button[tabindex="0"]').length === 1);
   headerKey(document.activeElement, 'Home');
   btn(0, 'more').click();

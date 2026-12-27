@@ -161,6 +161,7 @@ export function createPlaylist(app) {
     updateSpacer();
     scroller.scrollLeft = first * pxStep();
     scroller.scrollTop = top * trackHeight;
+    positionHeaders();
     invalidate();
   }
   new ResizeObserver(layout).observe(gridWrap);
@@ -336,6 +337,7 @@ export function createPlaylist(app) {
   }
 
   function positionHeaders() {
+    trackHeaders.display(scroller.scrollTop, trackHeight, sizes.gh);
     if (heads.scrollTop) heads.scrollTop = 0;
     headsInner.style.transform = `translateY(${-scroller.scrollTop}px)`;
   }

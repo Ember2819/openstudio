@@ -10,7 +10,9 @@ const TRACK_COLORS = ['#7d3672', '#6a7b8b', '#638a6d', '#547b78', '#7c5769', '#8
 // Header elements survive in-place changes from either the editor or MCP.
 // A single tab stop gives access to all lanes and controls with the arrow keys.
 export function createTrackHeaders(store, host, { select, reveal }) {
-  const rows = [];
+  const rows = new Map();
+  const audio = new Set();
+  let isolated = false;
   const lanes = () => store.project.playlist.tracks;
   let tabStop;
 
@@ -80,21 +82,22 @@ export function createTrackHeaders(store, host, { select, reveal }) {
     el.addEventListener('keydown', (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       const dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-      const n = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1 }[e.key];
+      const n = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: lanes().length - 1 }[e.key];
       const i = controls.indexOf(e.target);
       if (i < 0 || (n == null && !dir && e.key !== 'F2')) return;
       e.stopPropagation(); e.preventDefault();
       if (e.key === 'F2') { rename(); return; }
-      const next = rows[clamp(n ?? index, 0, rows.length - 1)].controls;
+      const next = ensure(clamp(n ?? index, 0, lanes().length - 1)).controls;
       let j = i;
       if (dir) {
         do { j = (j + dir + controls.length) % controls.length; } while (next[j].hidden);
       }
       (next[j].hidden ? next[0] : next[j]).focus({ preventScroll: true });
     });
-    host.append(el);
+    el.style.top = `calc(${index} * var(--track-height, 56px))`;
     let previous;
-    return { controls, refresh(isolated, hasAudio) {
+    return { el, controls, refresh() {
+      const hasAudio = audio.has(index);
       const t = track();
       const state = [t.name, t.color, t.mute, t.solo, t.mixer, isolated, hasAudio];
       if (previous && state.every((v, i) => v === previous[i])) return;
@@ -117,21 +120,46 @@ export function createTrackHeaders(store, host, { select, reveal }) {
     } };
   }
 
-  function refresh() {
-    const isolated = playlistSolo(store.project);
-    const audio = new Set();
-    for (const c of store.project.playlist.clips) if (c.type === 'audio') audio.add(c.track);
-    if (!rows.length) {
-      for (let i = 0; i < lanes().length; i++) rows.push(row(i));
-      setFocus(rows[0].controls[0]);
+  // Keep one tab stop alive even if it leaves the viewport. Keyboard
+  // jumps create their destination before moving focus, which triggers reveal.
+  function ensure(i) {
+    if (rows.has(i)) return rows.get(i);
+    let next = Infinity;
+    for (const j of rows.keys()) if (j > i && j < next) next = j;
+    const entry = row(i);
+    rows.set(i, entry);
+    entry.refresh();
+    host.insertBefore(entry.el, rows.get(next)?.el ?? null);
+    return entry;
+  }
+
+  let low = -1, high = -1;
+  function display(top, height, view) {
+    const first = Math.max(0, Math.floor(top / height) - 3);
+    const end = Math.min(lanes().length, Math.ceil((top + view) / height) + 3);
+    if (low === first && high === end) return;
+    low = first;
+    high = end;
+    for (const [i, entry] of rows) {
+      if ((i >= low && i < high) || entry.controls.includes(tabStop)) continue;
+      entry.el.remove();
+      rows.delete(i);
     }
-    rows.forEach((entry, i) => entry.refresh(isolated, audio.has(i)));
+    for (let i = low; i < high; i++) ensure(i);
+  }
+
+  function refresh() {
+    isolated = playlistSolo(store.project);
+    audio.clear();
+    for (const c of store.project.playlist.clips) if (c.type === 'audio') audio.add(c.track);
+    if (!tabStop) setFocus(ensure(0).controls[0]);
+    for (const entry of rows.values()) entry.refresh();
   }
   function selectRelative(from, offset, extend) {
-    const to = clamp(from + offset, 0, rows.length - 1);
-    rows[to].controls[0].focus({ preventScroll: true });
+    const to = clamp(from + offset, 0, lanes().length - 1);
+    ensure(to).controls[0].focus({ preventScroll: true });
     if (extend) select(from, true);
     select(to, extend);
   }
-  return { refresh, selectRelative };
+  return { refresh, display, selectRelative };
 }
