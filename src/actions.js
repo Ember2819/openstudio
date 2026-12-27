@@ -2,7 +2,8 @@ import { promptDialog, customDialog, messageDialog, progressDialog, shortcutsDia
 import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
 import { TempoMap } from './tempo.js';
-import { renderSteps, renderStems } from './audio/render.js';
+import { renderSteps } from './audio/render.js';
+import { exportStemFiles } from './audio/stem-export.js';
 import { encodeWav, encodeWavAsync } from './audio/wav.js';
 import { encodeFlac } from './audio/flac.js';
 import { encodeMp3 } from './audio/mp3.js';
@@ -600,8 +601,7 @@ export function createActions(app) {
     async openDemo() { if (await mayLeave()) a.loadDemo(); },
 
     /** Mixer tracks worth a stem: anything a channel, a playlist track or a send feeds, or that has effects. */
-    stemTracks() {
-      const p = store.project;
+    stemTracks(p = store.project) {
       const used = new Set();
       for (const c of p.channels) if (c.mixer > 0) used.add(c.mixer);
       for (const t of p.playlist.tracks) if (t.mixer > 0) used.add(t.mixer);
@@ -615,36 +615,24 @@ export function createActions(app) {
 
     /** Export one WAV per used mixer track plus the master into a folder (FL Studio's "split mixer tracks"). */
     async exportStems() {
-      const proj = store.project;
-      const steps = proj.mode === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
+      const snapshot = await exportSnapshot();
+      if (!snapshot) return null;
+      const proj = snapshot.project;
+      const steps = proj.mode === 'song' ? snapshot.playlistEndStep() : snapshot.patternSteps(snapshot.currentPattern);
       if (steps <= 0) { messageDialog('Nothing to export', 'The playlist is empty — switch to pattern mode or add clips first.'); return null; }
-      const tracks = a.stemTracks();
+      const tracks = a.stemTracks(proj);
       if (!tracks.length) { messageDialog('Export stems', 'Nothing is routed to a mixer insert, so there are no stems to export.\n\nRoute channels to their own mixer tracks first (channel rack → the track number box).'); return null; }
-      const dir = await window.studioAPI.pickFolder({ title: 'Export stems into…' });
-      if (!dir) return null;
-      transport.stop();
-      app.toolbar?.setBusy?.('Rendering stems…');
-      const dlg = progressDialog('Exporting stems', 'Preparing…');
-      const abort = new AbortController();
-      dlg.done.then(() => abort.abort());
-      let res;
-      try {
-        res = await renderStems(store.renderCopy(), steps, tracks, { signal: abort.signal, onProgress: (f) => dlg.set(f, `Rendering ${tracks.length} stems… ${Math.round(f * 100)}%`) });
-      } catch (err) {
-        if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
-        return null;
-      } finally {
-        dlg.close();
-        app.toolbar?.setBusy?.(null);
-      }
-      const safe = (s) => s.replace(/[\\/:*?"<>|]/g, '_');
-      return await tryFile('Export failed', async () => {
-        const files = [await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - Master.wav`, data: encodeWav(res.master) })];
-        for (const [i, buf] of res.stems) {
-          files.push(await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - ${String(i).padStart(2, '0')} ${safe(proj.mixer[i].name)}.wav`, data: encodeWav(buf) }));
-        }
-        return files;
-      }) ?? null;
+      const api = window.studioAPI;
+      const { session } = store;
+      const dir = await tryFile('Export failed', () => api.pickFolder({ title: 'Export stems into…' }));
+      if (!dir || store.session !== session) return null;
+      const result = await exportProgress('Exporting stems', (signal, progress) =>
+        exportStemFiles(snapshot, steps, tracks, {
+          signal, exportBatch: api.exportBatch,
+          write: (name, data, batch) => api.writeInFolder({ dir, name, data, batch }),
+          onProgress: (f, name) => progress(name ? 'Encoding ' + name : `Rendering ${tracks.length} stems`)(f),
+        }));
+      return result?.files ?? null;
     },
 
     /** Files dropped anywhere a window did not take them: projects open, MIDI imports, audio becomes samplers. */

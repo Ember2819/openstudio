@@ -17,7 +17,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 use super::server::{self, Backend, RpcError, Server};
-use crate::files::{describe, request_parts, resolve_user_path, write_file};
+use crate::files::{describe, request_parts, resolve_user_path, Files};
 use crate::snapshot;
 
 pub const DEFAULT_PORT: u16 = 6736;
@@ -236,16 +236,17 @@ pub async fn agent_read_file(path: String) -> Result<Response, String> {
 #[derive(Deserialize)]
 struct AgentWrite {
     path: String,
+    batch: Option<u64>,
 }
 
 #[tauri::command]
-pub async fn agent_write_file(request: Request<'_>) -> Result<String, String> {
+pub async fn agent_write_file(request: Request<'_>, files: State<'_, Files>) -> Result<String, String> {
     let (meta, data) = request_parts::<AgentWrite>(&request)?;
     let path = resolve_user_path(&meta.path)?;
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(|e| describe(dir, e))?;
     }
-    write_file(&path, data).await?;
+    files.write_export(&path, data, meta.batch).await?;
     Ok(path.to_string_lossy().into_owned())
 }
 

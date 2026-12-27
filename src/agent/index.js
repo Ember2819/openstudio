@@ -47,7 +47,8 @@ export async function runTool(app, name, args = {}, tools = TOOLS) {
 function fileAccess(api) {
   return {
     read: (path) => api.readFile(path).catch((e) => { throw new ToolError(e.message); }),
-    write: (path, data) => api.writeFile(path, data).catch((e) => { throw new ToolError(e.message); }),
+    exportBatch: api.exportBatch,
+    write: (path, data, batch) => api.writeFile(path, data, batch).catch((e) => { throw new ToolError(e.message); }),
   };
 }
 

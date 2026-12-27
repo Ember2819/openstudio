@@ -5,7 +5,7 @@
   const log = [];
   const check = (label, ok) => log.push((ok ? 'ok ' : 'FAIL ') + label);
   const writes = [];
-  const write = api.writeFile;
+  const { writeFile, pickFolder, writeInFolder } = api;
   api.writeFile = async (meta) => { writes.push(meta); return meta.suggestedName; };
   try {
     store.resetToDefault();
@@ -30,6 +30,17 @@
     await actions.exportAudio('wav');
     const file = writes.at(-1);
     check('a fresh WAV export succeeds after cancellation', writes.length === 1 && file?.suggestedName === 'Untitled.wav' && file.data.byteLength === 44 + 4 * 5 * 44100);
-  } finally { api.writeFile = write; }
+    api.pickFolder = async () => '/unused';
+    const stems = [];
+    api.writeInFolder = async ({ name, data, batch }) => {
+      stems.push({ name, batch, bytes: data.byteLength });
+      return name;
+    };
+    store.project.name = '🎹'.repeat(80);
+    const files = await actions.exportStems();
+    check('desktop stages master and four inserts in a single export', stems.length === 5 &&
+      stems.every((entry) => Number.isInteger(entry.batch) && entry.batch === stems[0].batch && entry.bytes === 44 + 4 * 5 * 44100));
+    check('stem filenames stay unique even with a long Unicode project name', files && new Set(files).size === 5);
+  } finally { Object.assign(api, { writeFile, pickFolder, writeInFolder }); }
   return log.join('\n');
 })()

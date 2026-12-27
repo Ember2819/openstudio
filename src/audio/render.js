@@ -1,3 +1,4 @@
+import { checkCancelled } from './encode.js';
 import { Engine } from './engine.js';
 import { scheduleStep } from './transport.js';
 import { TempoMap } from '../tempo.js';
@@ -99,15 +100,25 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
   }
 }
 
+// Each pass needs one stereo pair for the master. Keep the multichannel
+// working buffer around 256 MiB when possible and respect Web Audio's 32-channel limit.
+export function stemsPerPass(seconds, sampleRate = 44100) {
+  const bytesPerPair = Math.ceil(seconds * sampleRate) * 2 * Float32Array.BYTES_PER_ELEMENT;
+  return Math.max(1, Math.min(15, Math.floor(256 * 1024 * 1024 / bytesPerPair) - 1));
+}
+
 /**
  * Render the master and a stereo stem for each mixer track in `tracks` (post-fader, like FL Studio's "split mixer
- * tracks"): every strip is routed into its own channel pair of one multichannel render, 15 tracks per pass.
- * Resolves to { master: AudioBuffer, stems: Map(track -> AudioBuffer) }. opts as for renderSteps.
+ * tracks"): every strip is routed into its own channel pair of one multichannel render, up to 15 tracks per pass.
+ * Without onStem, return stereo AudioBuffers. With onStem, pass a temporary stereo
+ * view to the callback and release each multichannel buffer before the next pass.
  */
 export async function renderStems(store, steps, tracks, opts = {}) {
-  const PER_PASS = 15; // OfflineAudioContext allows 32 channels: the master pair + 15 stems
+  const tempo = new TempoMap(store);
+  const duration = tempo.timeAt(steps) - tempo.timeAt(opts.from ?? 0) + (opts.tail ?? 3);
+  const perPass = stemsPerPass(duration, opts.sampleRate);
   const batches = [];
-  for (let i = 0; i < tracks.length; i += PER_PASS) batches.push(tracks.slice(i, i + PER_PASS));
+  for (let i = 0; i < tracks.length; i += perPass) batches.push(tracks.slice(i, i + perPass));
   if (!batches.length) batches.push([]);
   const stems = new Map();
   let master = null;
@@ -137,6 +148,18 @@ export async function renderStems(store, steps, tracks, opts = {}) {
         opts.configure?.(engine);
       },
     });
+    if (opts.onStem) {
+      const send = async (track, k) => {
+        checkCancelled(opts.signal);
+        await opts.onStem(track, {
+          numberOfChannels: 2, sampleRate: out.sampleRate, length: out.length, duration: out.duration,
+          getChannelData: (c) => out.getChannelData(k + c),
+        });
+      };
+      if (b === 0) await send(0, 0);
+      for (let j = 0; j < batch.length; j++) await send(batch[j], 2 + j * 2);
+      continue;
+    }
     const take = (k) => {
       const buf = new AudioBuffer({ numberOfChannels: 2, length: out.length, sampleRate: out.sampleRate });
       buf.copyToChannel(out.getChannelData(k), 0);
@@ -146,5 +169,5 @@ export async function renderStems(store, steps, tracks, opts = {}) {
     if (!master) master = take(0);
     batch.forEach((track, j) => stems.set(track, take(2 + j * 2)));
   }
-  return { master, stems };
+  return opts.onStem ? undefined : { master, stems };
 }

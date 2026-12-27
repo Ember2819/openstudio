@@ -93,6 +93,10 @@ try {
   const written = await must('render_audio', { scope: 'pattern', path: wav });
   ok('render can be written to a wav file', written.path === wav && statSync(wav).size > 10000 && readFileSync(wav).subarray(0, 4).toString() === 'RIFF');
 
+  const split = await must('export_stems', { dir: join(work, 'stems'), tail: 0 });
+  ok('all mixer stems and the master are published as separate WAVs', split.files.length === split.tracks.length + 1 &&
+    new Set(split.files).size === split.files.length && split.files.every((file) => readFileSync(file).subarray(0, 4).toString() === 'RIFF'));
+
   // transport
   await must('transport', { action: 'seek', bar: 1 });
   const playing = await must('transport', { action: 'play' });

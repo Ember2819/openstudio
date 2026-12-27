@@ -38,3 +38,23 @@ test('the cancellable WAV writer makes the same float and 16-bit files across ch
     assert.deepEqual(progress, [...progress].sort((a, b) => a - b));
   }
 });
+
+test('stem names keep their track number, stay distinct and fit even with long Unicode names', async () => {
+  const { Store } = await import('../src/state.js');
+  const { stemName } = await import('../src/audio/stem-export.js');
+  const { project } = new Store();
+  assert.equal(stemName(project, 0), 'Untitled - Master.wav');
+  assert.equal(stemName(project, 1), 'Untitled - 01 Insert 1.wav');
+  project.name = '../' + '🎹'.repeat(150);
+  for (const track of project.mixer) track.name = ':?' + '低音'.repeat(80);
+  const names = project.mixer.map((_, i) => stemName(project, i));
+  assert.equal(new Set(names).size, project.mixer.length);
+  assert.ok(names.every((name) => Buffer.byteLength(name) <= 255 && [...name].length <= 120 && !/[\\/:?]/.test(name) && !name.startsWith('.')));
+});
+
+test('the multi-channel working set adapts to sample rate and duration', async () => {
+  const { stemsPerPass } = await import('../src/audio/render.js');
+  assert.equal(stemsPerPass(8), 15);
+  assert.ok(stemsPerPass(240) < 15 && stemsPerPass(240) > 1);
+  assert.equal(stemsPerPass(900, 96000), 1);
+});

@@ -27,6 +27,21 @@ async function readSamples(list) {
   return out;
 }
 
+// Native temporary files keep large renders off the JS heap. Only publish after
+// every stem has been encoded, including when the user cancels between passes.
+async function exportBatch(run) {
+  const batch = await call('export_begin');
+  let result;
+  try {
+    result = await run(batch);
+  } catch (err) {
+    await call('export_end', { batch, publish: false });
+    throw err;
+  }
+  await call('export_end', { batch, publish: true });
+  return result;
+}
+
 const byName = (a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1);
 
 if (tauri) {
@@ -43,6 +58,7 @@ if (tauri) {
     flpSamples: (paths) => call('flp_samples', { paths }).then(readSamples),
     writeFile: ({ data, ...meta }) => send('file_write', data, meta),
     pickFolder: (opts) => call('dir_pick', opts),
+    exportBatch,
     writeInFolder: ({ data, ...meta }) => send('dir_write', data, meta),
     library: {
       folders: () => call('lib_folders'),
@@ -80,7 +96,8 @@ if (tauri) {
         onCall: listen(async ({ id, name, args }) => call('agent_result', { id, result: await handler(name, args) })),
       }),
       readFile: (path) => call('agent_read_file', { path }),
-      writeFile: (path, data) => send('agent_write_file', data, { path }),
+      exportBatch,
+      writeFile: (path, data, batch) => send('agent_write_file', data, { path, batch }),
     },
   };
 

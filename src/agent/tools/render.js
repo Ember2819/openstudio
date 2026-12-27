@@ -2,7 +2,8 @@ import { bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { channelOf, fail, patternOf } from '../helpers.js';
 import { analyze, BANDS } from '../analysis.js';
 import { TempoMap } from '../../tempo.js';
-import { renderSteps, renderStems } from '../../audio/render.js';
+import { renderSteps } from '../../audio/render.js';
+import { exportStemFiles } from '../../audio/stem-export.js';
 import { encodeWav } from '../../audio/wav.js';
 import { encodeFlac } from '../../audio/flac.js';
 import { encodeMp3 } from '../../audio/mp3.js';
@@ -44,7 +45,7 @@ export const tools = [
   {
     name: 'export_stems',
     title: 'Export stems',
-    description: 'Write one 16-bit WAV per used mixer track (post-fader, every insert that a channel, playlist track or send feeds, or that has effects) plus the master into a folder — like FL Studio\'s "split mixer tracks" export. Renders the song (or the pattern in pattern mode) once per 15 tracks. Returns the files written.',
+    description: 'Write one 16-bit WAV per used mixer track (post-fader, every insert that a channel, playlist track or send feeds, or that has effects) plus the master into a folder — like FL Studio\'s "split mixer tracks" export. Renders the song (or the pattern in pattern mode) in batches of up to 15 tracks. Writes the files after all stems are encoded and returns their paths.',
     inputSchema: obj({
       dir: str('Absolute path of an existing folder'),
       tail: num('Seconds of release/reverb tail after the last step (default 2)', { minimum: 0, maximum: 20 }),
@@ -55,15 +56,14 @@ export const tools = [
       const proj = store.project;
       const steps = proj.mode === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
       if (steps <= 0) fail('Nothing to export — the playlist has no clips (or switch to pattern mode)');
-      const tracks = app.actions.stemTracks();
+      const tracks = app.actions.stemTracks(proj);
       if (!tracks.length) fail('Nothing is routed to a mixer insert, so there are no stems — route channels to their own tracks first (update_channel mixer, or manage_channel)');
-      if (app.transport.secondsAt(steps) > MAX_SECONDS) fail(`The song is longer than ${MAX_SECONDS} s`);
-      const res = await renderStems(store, steps, tracks, { tail: a.tail ?? 2 });
+      if (new TempoMap(store).timeAt(steps) + (a.tail ?? 2) > MAX_SECONDS) fail(`The song is longer than ${MAX_SECONDS} s`);
       const dir = a.dir.replace(/[\\/]+$/, '');
-      const safe = (s) => s.replace(/[\\/:*?"<>|]/g, '_');
-      const files = [await app.files.write(`${dir}/${safe(proj.name)} - Master.wav`, encodeWav(res.master))];
-      for (const [i, buf] of res.stems) files.push(await app.files.write(`${dir}/${safe(proj.name)} - ${String(i).padStart(2, '0')} ${safe(proj.mixer[i].name)}.wav`, encodeWav(buf)));
-      return { tracks, files, seconds: Math.round(res.master.duration * 100) / 100 };
+      return exportStemFiles(store, steps, tracks, {
+        tail: a.tail ?? 2, exportBatch: app.files.exportBatch,
+        write: (name, data, batch) => app.files.write(`${dir}/${name}`, data, batch),
+      });
     },
   },
   {

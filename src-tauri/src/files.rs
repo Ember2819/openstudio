@@ -2,9 +2,10 @@
 //! in a dialog, projects on the recent list, samples an opened FL Studio project refers to, and audio inside the
 //! sample folders the user added — and write where a save dialog (or the folder picked for stems) points.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,9 @@ pub struct Files {
     flp_dir: Mutex<Option<PathBuf>>,
     /// The folder picked last for an export that writes several files.
     export_dir: Mutex<Option<PathBuf>>,
+    /// A cancelled multi-track export drops its staged files without touching the previous mix.
+    exports: Mutex<HashMap<u64, Vec<StagedFile>>>,
+    next_export: AtomicU64,
 }
 
 impl Files {
@@ -217,6 +221,21 @@ pub async fn project_save(window: WebviewWindow, request: Request<'_>, files: St
 /// Keep the original intact on a short write, full disk or failed rename. Each writer
 /// owns a unique file on the destination filesystem, cleaned up on every error path.
 fn replace_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<()> {
+    stage_file(target, write)?.publish()
+}
+
+struct StagedFile {
+    temp: tempfile::TempPath,
+    real: PathBuf,
+}
+
+impl StagedFile {
+    fn publish(self) -> io::Result<()> {
+        self.temp.persist(self.real).map_err(|err| err.error)
+    }
+}
+
+fn stage_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<StagedFile> {
     // Follow an existing symlink, but never replace a dangling one.
     let real = match std::fs::symlink_metadata(target) {
         Ok(meta) if meta.is_symlink() => std::fs::canonicalize(target)?,
@@ -238,8 +257,7 @@ fn replace_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Res
     }
     write(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    temp.persist(real)?;
-    Ok(())
+    Ok(StagedFile { temp: temp.into_temp_path(), real })
 }
 
 pub async fn write_file(target: &Path, data: Vec<u8>) -> Result<()> {
@@ -391,8 +409,60 @@ pub async fn dir_pick(window: WebviewWindow, title: Option<String>, files: State
     Ok(Some(to_str(&dir)))
 }
 
+impl Files {
+    fn begin_export(&self) -> u64 {
+        let id = self.next_export.fetch_add(1, Ordering::Relaxed);
+        self.exports.lock().unwrap().insert(id, Vec::new());
+        id
+    }
+
+    // Only called after the destination has been authorized by the respective file bridge.
+    pub async fn write_export(&self, target: &Path, data: Vec<u8>, batch: Option<u64>) -> Result<()> {
+        let Some(id) = batch else { return write_file(target, data).await };
+        let path = target.to_owned();
+        let staged = tokio::task::spawn_blocking(move || stage_file(&path, |f| f.write_all(&data)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| describe(target, e))?;
+        let mut exports = self.exports.lock().unwrap();
+        let files = exports.get_mut(&id).ok_or("That export has finished")?;
+        if files.iter().any(|f| f.real == staged.real) {
+            return Err(format!("Two stems would overwrite the same file ({})", target.display()));
+        }
+        files.push(staged);
+        Ok(())
+    }
+
+    async fn end_export(&self, batch: u64, publish: bool) -> Result<()> {
+        let files = self.exports.lock().unwrap().remove(&batch).ok_or("That export has finished")?;
+        tokio::task::spawn_blocking(move || {
+            if publish {
+                let total = files.len();
+                for (i, file) in files.into_iter().enumerate() {
+                    let path = file.real.clone();
+                    file.publish().map_err(|e| format!("Saved {i} of {total} files. {}", describe(&path, e)))?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+#[tauri::command]
+pub fn export_begin(files: State<'_, Files>) -> u64 {
+    files.begin_export()
+}
+
+#[tauri::command]
+pub async fn export_end(files: State<'_, Files>, batch: u64, publish: bool) -> Result<()> {
+    files.end_export(batch, publish).await
+}
+
 #[derive(Deserialize)]
 struct WriteInDir {
+    batch: Option<u64>,
     dir: String,
     name: String,
 }
@@ -414,7 +484,7 @@ pub async fn dir_write(request: Request<'_>, files: State<'_, Files>) -> Result<
     let (meta, data) = request_parts::<WriteInDir>(&request)?;
     let dir = files.export_dir.lock().unwrap().clone().filter(|d| to_str(d) == meta.dir).ok_or("Pick the export folder first")?;
     let file = dir.join(export_name(&meta.name).ok_or("Invalid file name")?);
-    write_file(&file, data).await?;
+    files.write_export(&file, data, meta.batch).await?;
     Ok(to_str(&file))
 }
 
@@ -567,6 +637,41 @@ mod tests {
         assert_eq!(find_sample("%FLStudioFactoryData%\\Data\\Patches\\kick.wav", &project, &roots), Some(factory.join("Data/Patches/kick.wav")));
         assert_eq!(find_sample("C:\\Old\\notes.txt", &project, &roots), None);
         assert_eq!(find_sample("C:\\Old\\gone.wav", &project, &roots), None);
+    }
+
+    #[tokio::test]
+    async fn staged_stems_publish_after_the_whole_render_and_cancel_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Files::default();
+        let master = tmp.path().join("Master.wav");
+        let insert = tmp.path().join("01 Kick.wav");
+        std::fs::write(&master, b"old").unwrap();
+        for publish in [false, true] {
+            let batch = files.begin_export();
+            files.write_export(&master, b"new".to_vec(), Some(batch)).await.unwrap();
+            files.write_export(&insert, b"kick".to_vec(), Some(batch)).await.unwrap();
+            assert_eq!(std::fs::read(&master).unwrap(), b"old");
+            assert!(!insert.exists());
+            files.end_export(batch, publish).await.unwrap();
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), if publish { 2 } else { 1 });
+            assert!(files.end_export(batch, true).await.is_err());
+        }
+        assert_eq!(std::fs::read(&master).unwrap(), b"new");
+        assert_eq!(std::fs::read(&insert).unwrap(), b"kick");
+    }
+
+    #[tokio::test]
+    async fn a_stem_name_collision_or_failed_write_can_be_discarded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Files::default();
+        let batch = files.begin_export();
+        let out = tmp.path().join("mix.wav");
+        files.write_export(&out, b"one".to_vec(), Some(batch)).await.unwrap();
+        assert!(files.write_export(&out, b"two".to_vec(), Some(batch)).await.is_err());
+        assert!(files.write_export(&tmp.path().join("missing/stem.wav"), vec![], Some(batch)).await.is_err());
+        files.end_export(batch, false).await.unwrap();
+        assert!(files.write_export(&out, vec![], Some(batch)).await.is_err());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]

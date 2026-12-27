@@ -240,6 +240,8 @@ fn main() {
             files::file_write,
             files::dir_pick,
             files::dir_write,
+            files::export_begin,
+            files::export_end,
             files::lib_folders,
             files::lib_add,
             files::lib_remove,
