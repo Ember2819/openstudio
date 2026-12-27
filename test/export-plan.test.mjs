@@ -78,12 +78,15 @@ test('wrapping sums every pass of a long release and trims latency only on the m
   }
 });
 
-test('a wrapped transient stays inside full scale with the safety limiter and preserves stereo balance', async () => {
+test('a wrapped transient respects the master ceiling and preserves stereo balance', async () => {
   const p = { frames: 3, latency: 0, tailMode: 'wrap', sampleRate: 48000, tailFrames: 1, limiter: true };
-  const raw = pair([1, 0, 0, 1], [0, 1, 0, 0.5]);
-  const out = await exportBuffer(raw, p);
-  assert.deepEqual([...out.getChannelData(0)], [1, 0, 0]);
-  assert.deepEqual([...out.getChannelData(1)], [0.25, 0.5, 0]);
+  const limit = Math.fround(10 ** (-2 / 20));
+  for (const [master, limiter, peak] of [[true, true, limit], [true, false, 1], [false, true, 1]]) {
+    const raw = pair([0.5, 0, 0, 0.5], [0, 0.5, 0, 0.25]);
+    const out = await exportBuffer(raw, { ...p, limiter }, { master });
+    assert.deepEqual([...out.getChannelData(0)], [peak, 0, 0]);
+    assert.deepEqual([...out.getChannelData(1)], [peak / 4, peak / 2, 0]);
+  }
 });
 
 test('a long wrap yields to cancellation before encoding', async () => {

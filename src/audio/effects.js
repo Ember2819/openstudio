@@ -607,6 +607,24 @@ function createStereo(ctx, p) {
   return { input, output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
+export const MASTER_CEILING_DB = -2;
+
+// A finite compressor ratio and attack still allow very short overshoots.
+// Enforce the sample ceiling after any oversampling filters as well. The
+// three-point transfer is linear to the limit and has no processing delay.
+export function sampleCeiling(ctx, db, trim = 1) {
+  const input = ctx.createGain();
+  const output = ctx.createWaveShaper();
+  input.connect(output);
+  const set = (level) => {
+    const peak = Math.pow(10, level / 20);
+    input.gain.value = trim / peak;
+    output.curve = Float32Array.of(-peak, 0, peak);
+  };
+  set(db);
+  return { input, output, set };
+}
+
 function createLimiter(ctx, p) {
   const pre = ctx.createGain();
   const c = ctx.createDynamicsCompressor();
@@ -617,7 +635,8 @@ function createLimiter(ctx, p) {
   // a ratio-20 compressor still lets 1/20 of the overshoot through: a soft clip at the ceiling catches the rest
   const clip = ctx.createWaveShaper();
   clip.oversample = '4x';
-  pre.connect(c).connect(post).connect(clip);
+  const guard = sampleCeiling(ctx, p.ceiling);
+  pre.connect(c).connect(post).connect(clip).connect(guard.input);
   let curveFor = null;
   const apply = () => {
     pre.gain.value = Math.pow(10, p.gain / 20);
@@ -625,6 +644,7 @@ function createLimiter(ctx, p) {
     c.release.value = p.release;
     post.gain.value = Math.pow(10, -compressorMakeupDb(p.ceiling, 0, 20) / 20);
     if (curveFor !== p.ceiling) {
+      if (curveFor != null) guard.set(p.ceiling);
       curveFor = p.ceiling;
       const ceil = Math.pow(10, p.ceiling / 20);
       const knee = ceil * 0.9;
@@ -640,7 +660,7 @@ function createLimiter(ctx, p) {
     }
   };
   apply();
-  return { input: pre, output: clip, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input: pre, output: guard.output, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createAnalyzer(ctx, p) {

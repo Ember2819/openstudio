@@ -12,7 +12,7 @@ import { chokePads, padTap, strikePad } from './pad-playback.js';
 import { padAudible } from './pads.js';
 import { pickZones } from './zones.js';
 import { playSoundfont } from './soundfont.js';
-import { createEffect, loadEffectWorklets, pendingEffectWorklets, compressorMakeupDb } from './effects.js';
+import { createEffect, loadEffectWorklets, pendingEffectWorklets, compressorMakeupDb, sampleCeiling, MASTER_CEILING_DB } from './effects.js';
 import { faderToGain, channelGain, ROOT_NOTE } from '../util.js';
 import { alignLink, defaultLatency, effectLatency, latencyProfile, mixerLatency } from './latency.js';
 import { mixerRouting } from './routing.js';
@@ -226,16 +226,17 @@ export class Engine {
   _buildMaster() {
     const t = this._newStrip(0);
     const limiter = this.ctx.createDynamicsCompressor();
-    limiter.threshold.value = -2;
+    limiter.threshold.value = MASTER_CEILING_DB;
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
     limiter.attack.value = 0.002;
     limiter.release.value = 0.1;
     // the compressor node adds its own makeup gain; take it back out so the master fader means what it says
     const out = this.ctx.createGain();
-    this.limiterGain = Math.pow(10, -compressorMakeupDb(-2, 0, 20) / 20);
-    out.gain.value = this.limiterGain;
-    t.gate.connect(limiter).connect(out).connect(this.ctx.destination);
+    const trim = Math.pow(10, -compressorMakeupDb(MASTER_CEILING_DB, 0, 20) / 20);
+    const guard = sampleCeiling(this.ctx, MASTER_CEILING_DB, trim);
+    t.gate.connect(limiter).connect(guard.input);
+    guard.output.connect(out).connect(this.ctx.destination);
     this.limiter = limiter;
     this.limiterOut = out;
     this.tracks[0] = t;
@@ -260,7 +261,6 @@ export class Engine {
     if (t.split) t.gate.connect(t.split);
     // The output can feed the first pair of a multichannel stem render.
     // Bypassing must preserve that destination and remove the makeup trim.
-    this.limiterOut.gain.value = on ? 1 : this.limiterGain;
     if (on) t.gate.connect(this.limiterOut);
     else t.gate.connect(this.limiter);
   }

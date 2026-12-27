@@ -24,7 +24,7 @@ const OUTPUT = {
   tail: num('Release length in seconds for leave or wrap (default 2)', { minimum: 0, maximum: 20 }),
   insertEffects: bool('Include enabled insert effects (default true)'),
   masterEffects: bool('Include enabled master effects (default true)'),
-  limiter: bool('Include the final safety limiter (default true)'),
+  limiter: bool('Limit master sample peaks to -2 dB before encoding (default true)'),
   dryRun: bool('Preview range, duration, format and destination without rendering or writing files'),
   expectedRevision: str('Require this project revision from a preview or get_project', { minLength: 1, maxLength: 128 }),
 };

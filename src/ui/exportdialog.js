@@ -43,7 +43,7 @@ export async function exportDialog(store, tracks, loopEnabled, defaults = {}) {
   const hint = h('span', { class: 'ex-tail-note' });
   const inserts = toggle('insertEffects', 'Insert effects', true, 'Apply the effects on each enabled mixer insert');
   const master = toggle('masterEffects', 'Master effects', true, 'Apply the effects in the master strip to the master file');
-  const limiter = toggle('limiter', 'Safety limiter', true, 'Apply the final limiter to the master file');
+  const limiter = toggle('limiter', 'Safety limiter', true, 'Limit master sample peaks to −2 dB before encoding');
   const time = (name, label) => h('input', { name, type: 'text', spellcheck: false, 'aria-label': label + ' in bars and steps',
     'data-hint': 'Bar and step, both starting at 1 · Up/down moves by a step · Shift moves by a bar' });
   const start = time('start', 'Start'), end = time('end', 'End');

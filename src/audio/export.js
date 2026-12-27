@@ -1,6 +1,7 @@
 import { TempoMap } from '../tempo.js';
 import { checkStep } from '../timeline.js';
 import { checkCancelled, encodingProgress } from './encode.js';
+import { MASTER_CEILING_DB } from './effects.js';
 import { encodeFlac } from './flac.js';
 import { encodeMp3, MP3_BITRATES } from './mp3.js';
 import { renderSteps } from './render.js';
@@ -89,7 +90,7 @@ export async function exportBuffer(raw, plan, { master = true, signal } = {}) {
   const data = [raw.getChannelData(0), raw.getChannelData(1)];
   const channels = data.map((ch) => ch.subarray(start, start + frames));
   if (tailMode === 'wrap' && tailFrames > 0) {
-    let peak = 1;
+    let peak = 0;
     for (let c = 0; c < channels.length; c++) {
       const out = channels[c], src = data[c];
       for (let i = 0; i < tailFrames; i++) {
@@ -100,12 +101,14 @@ export async function exportBuffer(raw, plan, { master = true, signal } = {}) {
       }
     }
     // Folding happens after the safety limiter. Preserve stereo balance and
-    // dynamics if the sum would clip. Float stems keep their full headroom.
-    if (master && limiter && peak > 1) {
+    // the master ceiling. Float stems keep their full headroom.
+    const limit = 10 ** (MASTER_CEILING_DB / 20);
+    if (master && limiter && peak > limit) {
+      const scale = limit / peak;
       for (const out of channels) {
         for (let i = 0; i < out.length; i++) {
           if (i > 0 && i % 262144 === 0) await encodingProgress(0, null, signal);
-          out[i] /= peak;
+          out[i] *= scale;
         }
       }
     }
