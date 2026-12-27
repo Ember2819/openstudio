@@ -2,6 +2,7 @@ import { checkStep } from './timeline.js';
 import { splitCurve } from './automationcurve.js';
 export { curveAt } from './automationcurve.js';
 import { faderToGain, channelGain, clamp } from './util.js';
+import { cutScale, fromCutPosition, toCutPosition } from './audio/equalizer.js';
 import { EFFECT_DEFS } from './audio/effects.js';
 import { PARAM_META } from './audio/instruments.js';
 
@@ -31,6 +32,7 @@ export function targetRange(store, t) {
       return t.param === 'pan' ? { min: -1, max: 1 } : { min: 0, max: 1 };
     case 'fx': {
       const slot = store.project.mixer[t.track]?.fx[t.slot];
+      if (slot?.type === 'peq' && t.scale === 'cutDb' && (t.key === 'q1' || t.key === 'q7')) return cutScale;
       const meta = slot && EFFECT_DEFS[slot.type].params.find((p) => p.key === t.key);
       // only continuous parameters can be automated (not choices or the sidechain's key input)
       return meta && meta.min != null && !meta.type ? { min: meta.min, max: meta.max, log: meta.log } : null;
@@ -72,6 +74,7 @@ export function normToValue(store, t, n) {
   const r = targetRange(store, t);
   if (!r) return 0;
   n = clamp(n, 0, 1);
+  if (r === cutScale) return fromCutPosition(n);
   return r.log ? r.min * Math.pow(r.max / r.min, n) : r.min + n * (r.max - r.min);
 }
 
@@ -79,6 +82,7 @@ export function valueToNorm(store, t, v) {
   const r = targetRange(store, t);
   if (!r) return 0;
   v = clamp(v, r.min, r.max);
+  if (r === cutScale) return clamp(toCutPosition(v), 0, 1);
   return clamp(r.log ? Math.log(v / r.min) / Math.log(r.max / r.min) : (v - r.min) / (r.max - r.min), 0, 1);
 }
 

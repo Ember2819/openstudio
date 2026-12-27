@@ -1,4 +1,5 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { EQ_TYPES, PEQ_BANDS, EQ_SLOPES, createPeq } from './equalizer.js';
 import { MIXER_TRACKS } from '../limits.js';
 import { alignLink } from './latency.js';
 import { hashSeed, rng } from '../random.js';
@@ -130,27 +131,25 @@ export const EFFECT_DEFS = {
   },
 };
 
-// ---------------------------------------------------------------- 7-band parametric EQ (FL's Parametric EQ 2 layout)
-export const PEQ_BANDS = [
-  { type: 'highpass', f: 20, q: 0.71, label: 'Low cut' },
-  { type: 'lowshelf', f: 90, q: 0.71, label: 'Low shelf' },
-  { type: 'peaking', f: 250, q: 1, label: 'Low mid' },
-  { type: 'peaking', f: 1000, q: 1, label: 'Mid' },
-  { type: 'peaking', f: 3500, q: 1, label: 'High mid' },
-  { type: 'highshelf', f: 8000, q: 0.71, label: 'High shelf' },
-  { type: 'lowpass', f: 20000, q: 0.71, label: 'High cut' },
-];
+// ---------------------------------------------------------------- 7-band parametric EQ
+export { PEQ_BANDS };
 const hzFmt = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} kHz` : `${Math.round(v)} Hz`);
 const dbFmt = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`;
 EFFECT_DEFS.peq = {
   name: 'Parametric EQ',
   view: 'eq',
   params: [
-    ...PEQ_BANDS.flatMap((b, i) => [
-      { key: `f${i + 1}`, label: `${b.label} freq`, min: 20, max: 20000, def: b.f, log: true, fmt: hzFmt, band: i },
-      ...(b.type === 'highpass' || b.type === 'lowpass' ? [] : [{ key: `g${i + 1}`, label: `${b.label} gain`, min: -18, max: 18, def: 0, fmt: dbFmt, band: i }]),
-      { key: `q${i + 1}`, label: `${b.label} ${b.type.endsWith('shelf') ? 'slope' : 'Q'}`, min: 0.1, max: 18, def: b.q, log: true, fmt: (v) => v.toFixed(2), band: i },
-    ]),
+    ...PEQ_BANDS.flatMap((b, i) => {
+      const n = i + 1;
+      return [
+        { key: `enabled${n}`, label: `Band ${n} enabled`, type: 'toggle', def: true },
+        { key: `type${n}`, label: `Band ${n} shape`, type: 'select', options: Object.keys(EQ_TYPES), def: b.type },
+        { key: `slope${n}`, label: `Band ${n} cut slope`, type: 'select', options: EQ_SLOPES, def: EQ_SLOPES[0] },
+        { key: `f${n}`, label: `Band ${n} frequency`, min: 20, max: 20000, def: b.f, log: true, fmt: hzFmt },
+        { key: `g${n}`, label: `Band ${n} gain`, min: -18, max: 18, def: 0, fmt: dbFmt },
+        { key: `q${n}`, label: `Band ${n} Q`, min: 0.1, max: 18, def: b.q, log: true, fmt: (v) => v.toFixed(2) },
+      ].map((m) => ({ ...m, band: i }));
+    }),
     { key: 'out', label: 'Output', min: -18, max: 18, def: 0, fmt: dbFmt },
   ],
   create: (ctx, p) => createPeq(ctx, p),
@@ -681,46 +680,6 @@ function createLimiter(ctx, p) {
   };
   apply();
   return { input: pre, output: clip, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
-}
-
-function createPeq(ctx, p) {
-  const input = ctx.createGain();
-  const out = ctx.createGain();
-  const filters = PEQ_BANDS.map((b) => { const f = ctx.createBiquadFilter(); f.type = b.type; return f; });
-  let node = input;
-  for (const f of filters) { node.connect(f); node = f; }
-  node.connect(out);
-  // what the EQ window draws: a spectrum of the output
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 8192;
-  analyser.smoothingTimeConstant = 0.8;
-  out.connect(analyser);
-  const apply = () => {
-    filters.forEach((f, i) => {
-      const n = i + 1;
-      f.frequency.value = p[`f${n}`];
-      f.Q.value = p[`q${n}`];
-      if (p[`g${n}`] !== undefined) f.gain.value = p[`g${n}`];
-    });
-    out.gain.value = Math.pow(10, p.out / 20);
-  };
-  apply();
-  return {
-    input, output: out, analyser,
-    /** Summed response (dB) of every band at `freqs` (Float32Array, Hz). */
-    response(freqs, bands = filters.map((_, i) => i)) {
-      const mag = new Float32Array(freqs.length);
-      const phase = new Float32Array(freqs.length);
-      const total = new Float32Array(freqs.length).fill(p.out);
-      for (const i of bands) {
-        filters[i].getFrequencyResponse(freqs, mag, phase);
-        for (let k = 0; k < freqs.length; k++) total[k] += 20 * Math.log10(Math.max(1e-6, mag[k]));
-      }
-      return total;
-    },
-    set(k, v) { p[k] = v; apply(); },
-    dispose() {},
-  };
 }
 
 function createAnalyzer(ctx, p) {

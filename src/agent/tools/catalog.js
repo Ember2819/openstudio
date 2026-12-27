@@ -8,7 +8,7 @@ import { MIXER_TRACKS } from '../../state.js';
 const effectReference = () => Object.entries(EFFECT_DEFS).map(([type, def]) => ({
   type, name: def.name,
   params: def.params.map((m) => ({
-    key: m.key, label: m.label, ...(m.options ? { options: m.options } : { min: m.min, max: m.max }), default: m.def, ...(m.log ? { logarithmic: true } : {}),
+    key: m.key, label: m.label, ...(m.type === 'toggle' ? { type: 'boolean' } : m.options ? { options: m.options } : { min: m.min, max: m.max }), default: m.def, ...(m.log ? { logarithmic: true } : {}),
   })),
 }));
 

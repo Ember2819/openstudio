@@ -4,6 +4,7 @@ import { cleanShape } from './automationcurve.js';
 import { COLORS, ROOT_NOTE, clamp, base64ToArrayBuffer } from './util.js';
 import { PARAM_META } from './audio/instruments.js';
 import { EFFECT_DEFS } from './audio/effects.js';
+import { upgradeEq, cutScale } from './audio/equalizer.js';
 import { checkPads, defaultPadKey } from './audio/pads.js';
 import { assignSlices } from './audio/slicing.js';
 import { MAX_CLIP_GAIN } from './audio/clipgain.js';
@@ -51,7 +52,7 @@ function parameters(schema, saved) {
   return params;
 }
 
-function normalizeMixer(store, defaults, saved) {
+function normalizeMixer(store, defaults, saved, oldEq) {
   const mixer = store.project.mixer = defaults.map((b, i) => {
     const m = saved?.[i];
     if (!record(m)) return b;
@@ -68,6 +69,10 @@ function normalizeMixer(store, defaults, saved) {
       const fx = m.fx?.[k];
       if (fx == null) return null;
       if (!record(fx) || typeof fx.type !== 'string' || !Object.hasOwn(EFFECT_DEFS, fx.type)) throw new Error('Unknown effect on ' + out.name + ', slot ' + (k + 1));
+      if (fx.type === 'peq') {
+        if (!record(fx.params)) fx.params = {};
+        if (upgradeEq(fx.params)) oldEq.add(fx);
+      }
       fx.params = parameters(EFFECT_DEFS[fx.type].params, fx.params);
       fx.on = fx.on !== false;
       if (Number.isFinite(fx.wet)) fx.wet = clamp(fx.wet, 0, 1);
@@ -193,7 +198,8 @@ export function loadProjectData(store, base, raw, samples) {
   p.swing = number(p.swing, 0, 1, 0);
   if (p.mode !== 'song') p.mode = 'pattern';
   if (!Number.isFinite(p.loop?.start) || !Number.isFinite(p.loop?.end) || p.loop.start < 0 || p.loop.start >= p.loop.end) p.loop = null;
-  normalizeMixer(store, base.mixer, project.mixer);
+  const oldEq = new Set();
+  normalizeMixer(store, base.mixer, project.mixer, oldEq);
   // Preserve strip identities (and seeded effect tails) from older
   // projects. New inserts are appended in their natural order.
   if (!validMixerOrder(p, project.mixer?.length)) delete p.mixerOrder;
@@ -234,4 +240,9 @@ export function loadProjectData(store, base, raw, samples) {
   checkTimeline(store);
   p.controllerLinks = (Array.isArray(p.controllerLinks) ? p.controllerLinks : []).filter((l) =>
     Number.isInteger(l?.cc) && l.cc >= 0 && l.cc <= 127 && Number.isInteger(l.channel) && l.channel >= -1 && l.channel <= 15 && targetValid(store, l.target));
+  if (oldEq.size) {
+    for (const { target: t } of [...p.automations, ...p.controllerLinks]) {
+      if (t.kind === 'fx' && (t.key === 'q1' || t.key === 'q7') && oldEq.has(p.mixer[t.track]?.fx?.[t.slot])) t.scale = cutScale.scale;
+    }
+  }
 }

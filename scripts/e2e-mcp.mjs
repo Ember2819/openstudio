@@ -487,6 +487,18 @@ try {
   ok('explicit FLP samples load once and replace missing audio', relinked.imported.relinked === 2 &&
     !relinked.imported.missingSamples.length && relinked.samples.length === 1);
 
+  const eqMeta = (await must('list_catalog', { kind: 'effects', query: 'peq' })).effects[0].params;
+  ok('band shapes, slopes and switches are discoverable',
+    eqMeta.find((m) => m.key === 'type1').options.includes('notch') &&
+    eqMeta.find((m) => m.key === 'enabled2').type === 'boolean' && eqMeta.find((m) => m.key === 'slope3').options.length === 4);
+  const eqSlot = { track: 4, slot: 0 };
+  const eqPatch = { f3: 165, type3: 'highpass', slope3: '24 dB/oct', enabled2: false, q3: 0.7 };
+  const equalized = await must('set_effect', { ...eqSlot, type: 'peq', params: eqPatch });
+  ok('EQ settings come back in the mixer summary', Object.entries(eqPatch).every(([k, v]) => equalized.effects[0].params[k] === v));
+  const badShape = await run('set_effect', { ...eqSlot, params: { enabled2: true, slope3: '96 dB/oct' } });
+  ok('an unsupported slope rolls back the entire edit', badShape.error?.includes('slope3') &&
+    (await must('get_mixer_track', { track: 4 })).effects[0].params.enabled2 === false);
+
   // the producer workflow, with real audio: setup, build, review, mix from stems, check
   await must('new_project', { force: true });
   const setup = await must('setup_song', { style: 'house', key: 'F minor' });

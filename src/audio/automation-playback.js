@@ -26,7 +26,9 @@ export function automationLanes(store, generation, preMaster = false) {
         lanes.instruments.get(target.id).push(lane);
       } else lanes.controls.push(lane);
     }
-    lane.clips.push({ start: clip.start, end: clip.start + clip.len, offset: clip.offset || 0, points: auto.points });
+    // Two clips may drive the same knob using different scaling (a
+    // migrated resonance curve and a new one). Precedence stays per knob.
+    lane.clips.push({ target, start: clip.start, end: clip.start + clip.len, offset: clip.offset || 0, points: auto.points });
   }
   for (const lane of byTarget.values()) lane.clips.sort((a, b) => a.start - b.start);
   if (generation) generations.set(generation, lanes);
@@ -42,9 +44,9 @@ function lastBefore(list, x, field) {
   return lo - 1;
 }
 
-function value(store, target, clip, pos, before = false) {
+function value(store, clip, pos, before = false) {
   const local = Math.min(pos, clip.end) - clip.start + clip.offset;
-  return normToValue(store, target, curveAt(clip.points, local, before));
+  return normToValue(store, clip.target, curveAt(clip.points, local, before));
 }
 
 /** Voices get their own values at onset. Never overwrite the editable preset during playback. */
@@ -56,7 +58,7 @@ export function channelAt(store, lanes, channel, step) {
     const c = clips[lastBefore(clips, step, 'start')];
     if (!c) continue;
     params ??= { ...channel.params };
-    params[target.key] = value(store, target, c, step);
+    params[target.key] = value(store, c, step);
   }
   return params ? { ...channel, params } : channel;
 }
@@ -69,7 +71,7 @@ export function scheduleControls(store, engine, lanes, from, to, time, sd, first
     let i = lastBefore(clips, from, 'start');
     const prior = clips[i];
     if (first && (!prior || prior.end <= from)) {
-      applyTarget(store, engine, target, prior ? value(store, target, prior, from) : readTarget(store, target), time);
+      applyTarget(store, engine, target, prior ? value(store, prior, from) : readTarget(store, target), time);
     }
     for (i = Math.max(0, i); i < clips.length && clips[i].start < to; i++) {
       const c = clips[i];
@@ -80,12 +82,12 @@ export function scheduleControls(store, engine, lanes, from, to, time, sd, first
       const until = end - c.start + c.offset;
       const base = at(start);
       controlRamps(c.points, local, until, target, sd, engine.ctx?.sampleRate, (x, y, next, last) => {
-        const v0 = normToValue(store, target, y);
-        const v1 = last == null ? null : normToValue(store, target, last);
+        const v0 = normToValue(store, c.target, y);
+        const v1 = last == null ? null : normToValue(store, c.target, last);
         applyTarget(store, engine, target, v0, base + (x - local) * sd, v1, next == null ? null : base + (next - local) * sd);
       });
       if (end === c.end && clips[i + 1]?.start !== end) {
-        applyTarget(store, engine, target, value(store, target, c, end), at(end));
+        applyTarget(store, engine, target, value(store, c, end), at(end));
       }
     }
   }
