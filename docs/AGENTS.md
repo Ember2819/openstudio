@@ -169,6 +169,9 @@ new length. Changing length with `update_automation` trims or extends the curve.
 Use `tension` from −1 to 1 for `linear`, `smooth` and `sine`. Use `cycles` from 2 to 32 for
 `stairs`, `smoothStairs`, `pulse` and `wave`. A `hold` jumps at the next point. Editing
 the source changes every placement. Only whole, untrimmed clips follow a length change.
+To edit one placement in isolation, first call `edit_clips` with `action` set to
+`make_unique`. Use the returned `unique[0].automation` ID for `edit_automation`.
+The copy controls the same parameter and keeps its original timing.
 
 ### Edit a whole song section
 

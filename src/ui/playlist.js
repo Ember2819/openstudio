@@ -10,7 +10,7 @@ import { nudgeClips } from '../clipplacement.js';
 import { clipPlacement } from './clipplacement.js';
 import { installPlaylistCursor } from './playlistcursor.js';
 import { createPlaylistTime } from './playlisttime.js';
-import { splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
+import { uniqueSources, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { applyTiming } from '../audio/cliprange.js';
 import { audioClipEditor } from './audioclip.js';
 import { createSnapSelect } from './snapselect.js';
@@ -957,7 +957,12 @@ export function createPlaylist(app) {
         { separator: true },
       );
     } else if (type === 'auto') {
-      items.push({ label: 'Edit automation…', action: () => app.actions.openAutomation(c.autoId) }, { separator: true });
+      items.push(
+        { label: 'Edit automation…', shortcut: 'Enter', action: () => app.actions.openAutomation(c.autoId) },
+        { label: 'Rename automation…', action: () => app.actions.renameAutomation(c.autoId) },
+        { label: 'Make unique', action: () => makeUnique(c) },
+        { separator: true },
+      );
     } else if (type === 'audio') {
       items.push(
         { label: 'Audio clip properties…', shortcut: 'Enter', action: () => audioClipEditor(app, c) },
@@ -994,18 +999,16 @@ export function createPlaylist(app) {
     showMenu(commands(items), x, y);
   }
 
-  /** Clone the clip's pattern and point the clip at the clone so it can be edited independently. */
   function makeUnique(c) {
-    const src = store.pattern(c.pat);
-    if (!src) return;
-    const copy = store.clonePattern(src.id); // checkpoints and selects the clone
-    const base = src.name.replace(/ #\d+$/, '');
-    let k = 2;
-    while (store.project.patterns.some((p) => p !== copy && p.name === `${base} #${k}`)) k++;
-    copy.name = `${base} #${k}`;
-    c.pat = copy.id;
-    store.emit('patterns');
-    store.emit('playlist');
+    try {
+      const [result] = store.transaction(() => uniqueSources(store, [c]));
+      if (result.pattern != null) {
+        store.emit('patterns');
+        store.emit('selection');
+      }
+      store.emit('playlist');
+      if (result.automation != null) app.actions.openAutomation(result.automation);
+    } catch (error) { showToast(error.message); }
   }
 
   function copyTo(list, steps, tracks = 0, sources) {

@@ -2,6 +2,48 @@
 // one clip per channel. Each mutates the project; the caller checkpoints first and emits afterwards.
 
 import { clipMuted, playlistSolo, MAX_STEP } from './timeline.js';
+import { automationName } from './automation.js';
+
+/** Fork each selected pattern or automation, preserving placement, trims,
+ * clip groups and the linked control. The next edit only affects its copy. */
+export function uniqueSources(store, clips) {
+  const p = store.project;
+  const kinds = {};
+  const live = new Set(p.playlist.clips);
+  const copies = new Map(), sizes = new Map();
+  const result = [];
+  let events = 0;
+  for (const clip of new Set(clips)) {
+    if (!live.has(clip)) throw new RangeError('This clip is no longer in the project.');
+    const auto = clip.type === 'auto';
+    if (!auto && (clip.type || 'pattern') !== 'pattern') continue;
+    const prop = auto ? 'autoId' : 'pat', list = auto ? 'automations' : 'patterns';
+    const nameOf = (s) => auto ? automationName(store, s) : s.name;
+    const group = kinds[list] ??= {
+      byId: new Map(p[list].map((s) => [s.id, s])), names: new Set(p[list].map(nameOf)), next: new Map(),
+    };
+    const source = group.byId.get(clip[prop]);
+    if (!source) throw new RangeError('This clip has no source.');
+    if (!sizes.has(source)) sizes.set(source, auto ? source.points.length : Object.values(source.notes).reduce((n, xs) => n + xs.length, 0));
+    events += sizes.get(source);
+    if (events > 1e6) throw new RangeError('This would copy over a million events. Select fewer clips.');
+    const base = nameOf(source).replace(/ #\d+$/, '');
+    let n = group.next.get(base) ?? 2;
+    while (group.names.has(`${base} #${n}`)) n++;
+    const name = `${base} #${n}`;
+    group.names.add(name);
+    group.next.set(base, n + 1);
+    if (!copies.has(source)) copies.set(source, []);
+    const copy = { ...structuredClone(source), id: store.uid(), name };
+    delete copy.followTarget;
+    copies.get(source).push(copy);
+    clip[prop] = copy.id;
+    if (!auto) p.selected.pattern = copy.id;
+    result.push({ clip: clip.id, [auto ? 'automation' : 'pattern']: copy.id, name });
+  }
+  for (const key of Object.keys(kinds)) p[key] = p[key].flatMap((s) => copies.has(s) ? [s, ...copies.get(s)] : s);
+  return result;
+}
 
 /** Time markers, sorted: [{ id, step, name }]. */
 export function markers(store) {

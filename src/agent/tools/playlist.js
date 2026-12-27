@@ -2,7 +2,7 @@ import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../sche
 import { automationOf, clipOf, edit, fail, guardRecording, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
-import { markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
+import { uniqueSources, markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
 import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
 import { editTime, TIME_EDITS } from '../../timeedit.js';
 import { MAX_STEP } from '../../timeline.js';
@@ -256,7 +256,7 @@ export const tools = [
   {
     name: 'edit_clips',
     title: 'Edit clips',
-    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "normalize" (trimmed recordings separately or together), "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
+    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "normalize" (trimmed recordings separately or together), "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern and automation clips get independent copies of their sources), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
     inputSchema: obj({
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
@@ -361,20 +361,13 @@ export const tools = [
             return { updated: sel.map(clipInfo) };
           }
           case 'make_unique': {
-            const made = [];
-            for (const c of sel) {
-              if (c.type !== 'pattern') continue;
-              const src = store.pattern(c.pat);
-              const copy = store.clonePattern(src.id);
-              const base = src.name.replace(/ #\d+$/, '');
-              let k = 2;
-              while (store.project.patterns.some((p) => p.name === `${base} #${k}`)) k++;
-              copy.name = `${base} #${k}`;
-              c.pat = copy.id;
-              made.push({ clip: c.id, pattern: copy.id, name: copy.name });
+            const unique = uniqueSources(store, sel);
+            if (!unique.length) fail('Choose pattern or automation clips to make unique.');
+            if (unique.some((item) => item.pattern != null)) {
+              store.emit('patterns');
+              store.emit('selection');
             }
-            store.emit('patterns');
-            return { unique: made };
+            return { unique };
           }
           case 'split_by_channel': {
             const made = [];

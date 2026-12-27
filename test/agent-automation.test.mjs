@@ -109,3 +109,40 @@ test('automation batch supports refs, preview, failure rollback and one-step und
   app.store.undo();
   assert.equal(app.store.snapshot(), snapshot);
 });
+
+test('make unique forks only chosen sources while keeping links, precise trims and independent point windows', async () => {
+  const app = makeApp(), { store } = app;
+  const a = await call(app, 'create_automation', settings);
+  await call(app, 'edit_automation', { id: a.id, action: 'insert', step: 12.5 });
+  const original = store.automation(a.id);
+  const shared = { type: 'auto', autoId: a.id, offset: 9.5, len: 5.25, track: 4, group: 'take' };
+  const first = store.addClip({ ...shared, start: 32 }), second = store.addClip({ ...shared, start: 40 });
+  const pat = store.addClip({ type: 'pattern', pat: store.currentPattern.id, track: 1, start: 32, len: 10 });
+  const before = store.snapshot();
+  const args = { action: 'make_unique', ids: [first.id, second.id, first.id, pat.id] };
+  const { unique } = await call(app, 'edit_clips', args);
+  assert.equal(unique.length, 3);
+  assert.deepEqual(unique.slice(0, 2).map((u) => u.name), ['Insert 3 — Pan #2', 'Insert 3 — Pan #3']);
+  assert.equal(store.currentPattern.id, unique[2].pattern);
+  assert.equal(first.autoId, unique[0].automation);
+  assert.equal(second.autoId, unique[1].automation);
+  assert.deepEqual([first.offset, first.start, first.len, first.group], [9.5, 32, 5.25, 'take']);
+  const copy = store.automation(first.autoId);
+  assert.deepEqual(copy.points, original.points);
+  assert.notEqual(copy.points[1].window, original.points[1].window);
+  assert.deepEqual(copy.target, original.target);
+  assert.notEqual(copy.target, original.target);
+  store.undo();
+  assert.equal(store.snapshot(), before);
+  const edits = [
+    { tool: 'edit_clips', arguments: args, as: 'copies' },
+    { tool: 'edit_automation', arguments: { id: { $ref: 'copies.unique.0.automation' }, action: 'flatten', value: 0.1 } },
+  ];
+  const result = await call(app, 'apply_edits', { edits });
+  assert.equal(result.applied, true);
+  assert.equal(store.automation(first.autoId).points.length, 2);
+  assert.equal(store.automation(second.autoId).points.length, 4);
+  assert.equal(store.automation(a.id).points.length, 4);
+  store.undo();
+  assert.equal(store.snapshot(), before);
+});
