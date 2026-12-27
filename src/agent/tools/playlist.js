@@ -7,6 +7,8 @@ import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from
 import { MAX_STEP } from '../../timeline.js';
 import { FADE_CURVES, FADE_KEYS, crossfade, crossfadePair, setFade } from '../../audio/clipfades.js';
 import { applyTiming, retimeAudio, sourceRange } from '../../audio/cliprange.js';
+import { MAX_CLIP_GAIN } from '../../audio/clipgain.js';
+import { clipLevels } from '../../audio/clipnormalize.js';
 import { audioEnd, automaticLayout } from '../../audio/crossfades.js';
 import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
@@ -21,7 +23,7 @@ const AUDIO_FIELDS = {
   fadeOutCurve: choice(FADE_CURVES, 'Fade-out shape'),
   fadeInTension: TENSION,
   fadeOutTension: TENSION,
-  gain: num('Audio clip gain, 1 = unchanged', { minimum: 0, maximum: 4 }),
+  gain: num('Linear audio clip gain up to +36 dB, 1 = unchanged', { minimum: 0, maximum: MAX_CLIP_GAIN }),
   fadeIn: step('Audio clip fade-in length in steps (0 = none)'),
   fadeOut: step('Audio clip fade-out length in steps (0 = none)'),
   reverse: bool('Play the audio clip backwards'),
@@ -238,21 +240,24 @@ export const tools = [
   {
     name: 'edit_clips',
     title: 'Edit clips',
-    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
+    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "normalize" (trimmed recordings separately or together), "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern clips get their own copy of the pattern so edits do not affect other clips), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
     inputSchema: obj({
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
-      action: choice(['remove', 'crossfade', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
+      action: choice(['remove', 'normalize', 'crossfade', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
       steps: step('Signed step offset. Duplicate takes a positive offset or defaults to the selection span.', { minimum: -MAX_STEP }),
       tracks: int('Move by this many tracks (positive is down)', { minimum: -124, maximum: 124 }),
       at: step('Absolute position to slice at, in steps'),
       curve: choice(FADE_CURVES, 'Crossfade curve (default equalPower)'),
       tension: TENSION,
+      peakDb: num('normalize: target sample peak before fades and effects, in dBFS (default −1)', { minimum: -96, maximum: 0 }),
+      together: bool('normalize: preserve relative gains and match the loudest recording to peakDb'),
     }, ['action']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Edit clips' },
     async run(a, app) {
       const { store } = app;
       if ((a.ids === undefined) === (a.track === undefined)) fail('Pass either ids or track');
+      if (a.action !== 'normalize' && (a.peakDb != null || a.together != null)) fail('peakDb and together are for normalize only.');
       if (a.action !== 'crossfade' && (a.curve != null || a.tension != null)) fail('curve and tension are for crossfade only.');
       if (a.action === 'slice' && a.at == null) fail('slice needs an absolute position in at');
       if (a.action !== 'slice' && a.at != null) fail('at is only used by slice');
@@ -263,6 +268,12 @@ export const tools = [
       if (a.steps != null && !['slip', 'trim_left', 'trim_right', 'move', 'duplicate'].includes(a.action)) fail(`${a.action} does not take steps`);
       const all = store.project.playlist.clips;
       const sel = a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
+      if (a.action === 'normalize') {
+        const levels = await clipLevels(app, sel, a);
+        edit(store, () => { for (const row of levels) row.clip.gain = row.gain; });
+        store.emit('playlist');
+        return { updated: levels.map(({ clip, peak, gain }) => ({ id: clip.id, gain, sourcePeak: peak, peak: peak * gain })) };
+      }
       if (a.action === 'crossfade') {
         const pair = sel.length === 2 && crossfadePair(...sel, audioEnd(store, new TempoMap(store, 'song')));
         if (!pair) fail('Select two overlapping audio clips. One must start and end earlier than the other.');

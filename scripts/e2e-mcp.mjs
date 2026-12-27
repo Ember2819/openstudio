@@ -226,6 +226,25 @@ try {
     }));
 
   const imported = await must('import_sample', { path: cropped });
+  const take = { type: 'audio', sample: imported.id, track: 124, length: 3, stretch: { mode: 'resample', bpm: 120 } };
+  const takeIds = [{ $ref: 'takes.added.0.id' }, { $ref: 'takes.added.1.id' }];
+  const blend = [
+    { tool: 'set_project', arguments: { autoCrossfades: true } },
+    { tool: 'add_clips', as: 'takes', arguments: { clips: [{ ...take, start: 0 }, { ...take, start: 1.5, gain: 0.5 }] } },
+    { tool: 'edit_clips', arguments: { action: 'normalize', ids: takeIds, peakDb: -3, together: true } },
+  ];
+  const tryBlend = await must('apply_edits', { edits: blend, dryRun: true });
+  const blended = await must('apply_edits', { edits: blend, expectedRevision: tryBlend.revision });
+  const levels = blended.results[2].value.updated;
+  const takes = await must('get_playlist', { track: 124 });
+  ok('group normalization and automatic fades agree with the preview',
+    JSON.stringify(tryBlend.results) === JSON.stringify(blended.results) && levels[0].gain === levels[1].gain * 2 &&
+    takes.autoCrossfades && takes.clips[0].fadeOut === 1.5 && takes.clips[1].automaticFades[0] === 'fadeIn');
+  const explicit = await must('edit_clips', { ids: levels.map((r) => r.id), action: 'crossfade', curve: 'equalPower', tension: 0.4 });
+  ok('manual crossfades replace the automatic blend with mirrored curves',
+    explicit.updated[0].fadeOutTension === -0.4 && explicit.updated[1].fadeInTension === 0.4);
+  await must('history', { action: 'undo' });
+  await must('history', { action: 'undo' });
   const processing = { sample: imported.id, start: 100, end: 8100, reverse: true, channels: 'mono',
     normalizeDb: -1, fadeIn: 100, fadeOut: 50, name: 'Cut', destination: 'newSampler' };
   const measured = await must('edit_sample', { ...processing, dryRun: true });

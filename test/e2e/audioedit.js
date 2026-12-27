@@ -106,5 +106,15 @@
   s.undo();
   auto();
   ok('turning off automatic fades leaves no generated values', !s.project.playlist.autoCrossfades && !first().fadeOut && !second().fadeIn);
+  second().track = 1;
+  key('a', 'KeyA', { ctrlKey: true });
+  const oldBalance = second().gain;
+  pointer('pointerdown', 18 * px, gainY, { button: 2 });
+  choose('Normalize as a group to −1 dBFS');
+  await settle();
+  ok('the group level menu preserves balances at the requested peak',
+    near(first().gain * 0.25, 10 ** (-1 / 20)) && near(second().gain / first().gain, oldBalance));
+  s.undo();
+  ok('group normalization has one undo', first().gain == null && second().gain === oldBalance);
   return log.join('\n');
 })()

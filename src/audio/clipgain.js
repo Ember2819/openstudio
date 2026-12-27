@@ -1,5 +1,11 @@
 import { clamp } from '../util.js';
 
+export const MAX_CLIP_GAIN = 10 ** (36 / 20);
+
+export function clipGain(db) {
+  return db <= -96 ? 0 : Math.min(MAX_CLIP_GAIN, 10 ** (db / 20));
+}
+
 /** One side of a fade, measured from the outside edge toward the interior. */
 export function fadeValue(progress, curve, tension, range) {
   let x = clamp(progress, 0, 1);

@@ -5,6 +5,7 @@ import { PARAM_META } from './audio/instruments.js';
 import { EFFECT_DEFS } from './audio/effects.js';
 import { checkPads, defaultPadKey } from './audio/pads.js';
 import { assignSlices } from './audio/slicing.js';
+import { MAX_CLIP_GAIN } from './audio/clipgain.js';
 import { clearFade, FADE_KEYS, FADE_CURVES } from './audio/clipfades.js';
 import { validZones } from './audio/zones.js';
 import { targetValid } from './automation.js';
@@ -155,7 +156,7 @@ function normalizeClip(c, tracks) {
   c.mute = c.mute === true;
   if (c.type !== 'audio') return;
   if (c.manualFades !== true) delete c.manualFades;
-  if ('gain' in c) c.gain = number(c.gain, 0, 4, 1);
+  if ('gain' in c) c.gain = number(c.gain, 0, MAX_CLIP_GAIN, 1);
   if ('pitch' in c) c.pitch = number(c.pitch, -24, 24, 0);
   for (const key of FADE_KEYS) {
     const length = number(c[key], 0, c.len, 0);

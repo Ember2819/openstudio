@@ -1,5 +1,7 @@
 import { clamp, h, gainToDb } from '../util.js';
 import { FADE_KEYS, clearFade, crossfade, crossfadePair, setFade } from '../audio/clipfades.js';
+import { clipGain } from '../audio/clipgain.js';
+import { clipLevels } from '../audio/clipnormalize.js';
 import { audioEnd, fixCrossfade, overlapLayout } from '../audio/crossfades.js';
 import { fadeSeconds, audibleEnd } from '../audio/cliptime.js';
 import { watchProject } from '../projectio.js';
@@ -184,7 +186,7 @@ export function createClipHandles(app, S, invalidate) {
       setFade(c, key, length, base[key + 'Curve'], base[key + 'Tension']);
     } else if (kind === 'gain') {
       const db = Math.max(-96, gainToDb(base.gain ?? 1)) + dy * (e.shiftKey ? 0.02 : 0.2);
-      const gain = db <= -96 ? 0 : Math.min(4, 10 ** (Math.round(db * 10) / 200));
+      const gain = clipGain(Math.round(db * 10) / 10);
       if (gain === (c.gain ?? 1)) return;
       beginEdit();
       c.gain = gain;
@@ -220,16 +222,29 @@ export function createClipHandles(app, S, invalidate) {
     const unchanged = watchProject(store);
     const db = Math.max(-96, gainToDb(c.gain ?? 1));
     const v = await formDialog('Clip gain', [
-      { key: 'db', label: 'Gain (dB)', value: +db.toFixed(1), min: -96, max: 12, step: 0.1 },
+      { key: 'db', label: 'Gain (dB)', value: +db.toFixed(1), min: -96, max: 36, step: 0.1 },
     ], 'Set', 'Set to −96 dB for silence.');
     if (!v) return;
     if (!unchanged()) { showToast('Project changed. Reopen the clip to edit it.'); return; }
-    edit(c, () => { c.gain = v.db <= -96 ? 0 : 10 ** (v.db / 20); });
+    edit(c, () => { c.gain = clipGain(v.db); });
+  }
+  async function normalize(c, selected, together) {
+    try {
+      const levels = await clipLevels(app, selected, { together });
+      edit(c, () => { for (const row of levels) row.clip.gain = row.gain; });
+      if (levels.some((row) => row.gain * row.peak < 10 ** (-1 / 20) - 1e-6 && row.gain === clipGain(36))) {
+        showToast('Clip gain reached its +36 dB limit.');
+      }
+    } catch (err) { showToast(err.message); }
   }
   function gainItems(c) {
+    const selected = S.selection.has(c.id) ? selection() : [c];
     return [
       { label: 'Edit gain…', action: () => setGain(c) },
       { label: 'Reset gain', action: () => reset({ c, kind: 'gain' }) },
+      { label: selected.length > 1 ? 'Normalize each to −1 dBFS' : 'Normalize to −1 dBFS', action: () => normalize(c, selected, false) },
+      ...(selected.length > 1 ? [{ label: 'Normalize as a group to −1 dBFS', action: () => normalize(c, selected, true) }] : []),
+      { separator: true },
       { label: 'Copy gain', action: () => { copiedGain = c.gain ?? 1; } },
       { label: 'Paste gain', disabled: copiedGain == null, action: () => edit(c, () => { c.gain = copiedGain; }) },
     ];

@@ -153,9 +153,22 @@ to keep working in steps.
 {"clips":[{"id":24,"start":32,"stretch":{"mode":"stretch","bpm":92.5},"preserveSource":true}]}
 ```
 
+### Normalize audio clips
+
+Use `edit_clips` with `action: "normalize"` and a list of clip IDs. The sample peak is measured
+across all channels of the trimmed source, before fades, pitch processing and effects.
+Gain is capped at +36 dB. The default target is −1 dBFS per recording. Set `together` to
+preserve the balance between recordings and target the loudest one. A mix of overlapping
+recordings may peak higher. The result includes each source peak, new gain and scaled peak.
+The operation works in `apply_edits` previews.
+
+```json
+{"action":"normalize","ids":[24,27],"peakDb":-3,"together":true}
+```
+
 ### Control clip fades
 
-`add_clips` and `update_clips` accept `gain` (linear, 0–4), `pitch` (semitones), `reverse`, `stretch`
+`add_clips` and `update_clips` accept `gain` (linear, 0 through +36 dB), `pitch` (semitones), `reverse`, `stretch`
 and fades on audio. Use `fadeIn` or `fadeOut` for lengths in steps, including fractional steps.
 Set the length to zero to remove that fade. The corresponding `fadeInCurve` or `fadeOutCurve` is
 `linear`, `smooth` or `equalPower`. For each side, tension runs from −1 to 1 with zero at the
