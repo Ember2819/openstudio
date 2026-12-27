@@ -24,6 +24,7 @@ export function createToolbar(app) {
     { label: 'Record on / off', checked: app.transport.recording, action: () => app.transport.setRecording(!app.transport.recording) },
     { separator: true },
     { label: 'Notes into the piano roll', checked: app.transport.recordNotes, action: () => app.transport.setRecordNotes(!app.transport.recordNotes) },
+    { label: 'Recover played notes…', action: actions.scoreLog, shortcut: keymap.label('score-log'), hint: 'Open the last 30 minutes of instrument input, even with Record off' },
     { label: 'Note timing', submenu: [
       { title: 'Snap uses the main grid. Line and None are free.' },
       ...RECORD_TIMING.map(([mode, label]) => ({
@@ -90,6 +91,10 @@ export function createToolbar(app) {
       { label: 'Redo', shortcut: keymap.label('redo'), disabled: !store.redoStack.length, action: actions.redo },
       { separator: true },
       { label: 'Clear current pattern', action: actions.clearPattern },
+      { separator: true },
+      { label: 'Recover played notes…', action: actions.scoreLog, shortcut: keymap.label('score-log') },
+      { label: 'Keep a 30-minute score log', checked: app.input.scoreLog.enabled, action: actions.toggleScoreLog,
+        hint: 'Only played notes are held in memory. Switching projects clears the log.' },
     ],
     ADD: () => [
       { label: 'Add channel', submenu: () => actions.channelMenuItems() },

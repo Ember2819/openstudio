@@ -14,12 +14,13 @@ const commandIcon = {
   'browser-search': 'search', 'channel-settings': 'settings', 'new-pattern': 'plus', 'rename-channel': 'pencil',
   'export-options': 'export', 'export-wav': 'export', 'export-mp3': 'export', 'export-stems': 'export', 'save-as': 'save',
   open: 'open', save: 'save', play: 'play', record: 'record', metronome: 'metronome', loop: 'loop',
-  undo: 'undo', redo: 'redo', help: 'help', 'to-start': 'restart',
+  undo: 'undo', redo: 'redo', help: 'help', 'to-start': 'restart', 'score-log': 'pianoroll',
 };
 const aliases = {
   open: 'load import FL Studio flp osp zip', backups: 'restore crash recover autosave history versions',
   'export-options': 'bounce render stems loop range tail sample rate dither wav flac mp3',
   'export-wav': 'render bounce audio', 'export-stems': 'render multitrack split tracks',
+  'score-log': 'MIDI history record dump score log capture retrospective keyboard',
   'toggle-mode': 'pat song', 'browser-search': 'find sample instrument sound preset',
   'channel-settings': 'edit instrument', 'new-pattern': 'create add', preferences: 'options theme keys',
   piano: 'edit notes midi', rack: 'step sequencer drums', playlist: 'arrange song timeline',

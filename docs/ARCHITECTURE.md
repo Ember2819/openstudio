@@ -101,6 +101,19 @@ handles by rebuilding.
 The bundled SoundFont is fetched from the app's own assets and shared between the live engine and
 the offline engine used for export.
 
+## Live note input
+
+MIDI, typing keys, on-screen keys and drum pads share `src/input.js`. The recorder and in-memory
+score log get the pitch after scale snapping. Each sustain pedal belongs to a MIDI port and channel.
+A fresh strike under sustain has its own recording key so lifting the pedal can finish the older note.
+
+`src/scorelog.js` keeps at most 50,000 onsets from the last 30 minutes of this project session.
+Four seconds without a sounding note starts another phrase. The log stores only channel IDs, note
+properties and times. It stays out of projects, undo, backups and MCP reads. The dialog takes a fixed
+snapshot, uses the project BPM to convert elapsed time into steps and schedules separate preview
+voices. Recovery checks that the original project and selection are current before adding notes in one
+transaction. Only the resulting pattern enters project history.
+
 ## Automation (`src/automation.js`)
 Controls describe their target with a JSON object. Channel, mixer and effect targets identify a parameter.
 A tempo target changes the song clock. Each source stores sorted points in local steps and normalized levels.

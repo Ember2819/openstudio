@@ -141,6 +141,11 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   the recording to a mixer insert. **Ctrl+P** toggles the count-in. **Ctrl+I** waits for the first note instead.
   To punch in, Shift-drag a range on the Playlist ruler and choose **Punch in / out** from Record. Enable
   Loop for multiple passes. Material before the range stays out of the recording.
+- **Recover played notes** from Tools or the Record menu, even if you forgot to arm recording.
+  Choose a phrase or the last 2, 5, 10, 20 or 30 minutes. Filter to one instrument or keep all parts,
+  listen and recover a new pattern, or layer on or append to the current pattern. The score log holds
+  up to 50,000 played notes in memory and clears on project changes or exit. Turn it off under Tools.
+  Recovery uses the current project tempo and includes MIDI sustain.
 - **Compare takes** with **Shift+T** on a loop recording. Use ↑ and ↓ to change passes, Space to listen, or
   **Hear current edit** to compare at the same position. Drag across a waveform, type bar and step positions
   or use **Playlist range**. **Use phrase** switches just that section. **Whole** selects a complete pass.
@@ -165,6 +170,8 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Agents** can read your highlighted notes and clips through the [MCP server](docs/AGENTS.md),
   edit a selection, preview a batch of changes, or apply a batch in one undo step. They can also
   arrange patterns, compare measured stems and request a short stereo WAV preview of a render.
+  In **Settings → Agents**, copy the connection details, review recent activity, allow edits, restrict
+  access to inspection and mix measurements, or pause tool calls and live resources.
 
 **Desktop**
 - **Theming** — 13 preset themes (including the new Studio default and three light themes), 10 accent palettes and custom colours in a Settings drawer

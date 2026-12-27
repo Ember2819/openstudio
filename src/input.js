@@ -1,8 +1,10 @@
+import { ScoreLog } from './scorelog.js';
 import { inputPitch } from './notescale.js';
 
 /** Live note input shared by the computer keyboard and MIDI devices: plays the selected channel and records. */
 export function createInput(app) {
   const { store, engine, transport } = app;
+  const scoreLog = new ScoreLog(store);
   const held = new Map(); // source key -> { ch, pitch, voice, source }
   const lead = new WeakMap(); // mono voice -> the key currently sounding
   let midiCapture, sequence = 0;
@@ -16,12 +18,13 @@ export function createInput(app) {
     // Keep the original device key as identity even when two keys resolve
     // to one pitch, or the scale changes before the keys are released.
     pitch = inputPitch(app.ui?.noteScale, ch, source, pitch);
+    const log = scoreLog.press(ch.id, pitch, vel);
     engine.ensure();
     const voice = engine.playNote(ch, pitch, vel, engine.ctx.currentTime, Infinity);
     // A pedal-held note can overlap a fresh strike of the same key.
     // Its eventual release must not shorten the newer recording.
     const recordKey = pedals.has(source) ? Symbol() : key;
-    const h = { ch, pitch, voice, source, order: ++sequence, recordKey };
+    const h = { ch, pitch, voice, source, order: ++sequence, recordKey, log };
     held.set(key, h);
     if (voice?.legato && ch.params.mono) lead.set(voice, h);
     transport.recordNoteOn(ch, pitch, vel, recordKey);
@@ -59,6 +62,7 @@ export function createInput(app) {
   }
 
   function finishNote(h) {
+    scoreLog.release(h.log);
     transport.recordNoteOff(h.ch, h.pitch, h.recordKey);
   }
 
@@ -95,5 +99,5 @@ export function createInput(app) {
   }
 
   store.on('project', () => { midiCapture = null; allOff(); });
-  return { noteOn, noteOff, pressed, allOff, setSustain, captureMidi };
+  return { noteOn, noteOff, pressed, allOff, setSustain, captureMidi, scoreLog };
 }

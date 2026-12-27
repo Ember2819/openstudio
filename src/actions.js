@@ -8,6 +8,7 @@ import { renderableClips } from './playlistops.js';
 import { MAX_STEP, playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
+import { scoreDialog } from './ui/scorelog.js';
 import { inputSetup } from './ui/inputsetup.js';
 import { sampleEditor } from './ui/sampleeditor.js';
 import { autoMixDialog } from './ui/automix.js';
@@ -245,6 +246,12 @@ export function createActions(app) {
 
   const a = {
     inputSetup: () => inputSetup(app),
+    scoreLog: () => scoreDialog(app),
+    async toggleScoreLog() {
+      const log = app.input.scoreLog;
+      if (log.enabled && log.snapshot().notes.length && !await confirmDialog('Turn off the score log?', 'This also clears the recent notes held in memory. Existing patterns stay unchanged.', 'Turn off')) return;
+      log.setEnabled(!log.enabled);
+    },
     exit,
     undo() { store.undo(); },
     redo() { store.redo(); },
