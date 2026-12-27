@@ -23,7 +23,7 @@ export function noteScale(root, intervals) {
 
 export function inputPitch(scale, ch, source, pitch) {
   if (!scale || !pitchedChannel(ch)) return pitch;
-  const apply = source === 'keyboard' ? scale.typing : source === 'piano-roll' ? scale.keys :
+  const apply = source === 'keyboard' ? scale.typing : (source === 'piano-roll' || source === 'instrument-keys') ? scale.keys :
     typeof source === 'string' && source.startsWith('midi:') && scale.midi;
   return apply ? scale.nearest[pitch] ?? pitch : pitch;
 }

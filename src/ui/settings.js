@@ -6,6 +6,7 @@ import { assignSlices, sampleOnsets, equalSlices, guessBars } from '../audio/sli
 import { appendZones, spreadZones, zoneReader } from '../audio/zones.js';
 import { icon } from './icons.js';
 import { createDrumPads } from './drumpads.js';
+import { instrumentKeys } from './instrumentkeys.js';
 import { instrumentControls } from './instrumentcontrols.js';
 import { samplerWave } from './samplerwave.js';
 import { createKnob } from './knob.js';
@@ -29,8 +30,8 @@ export function createSettings(app) {
   win.body.classList.add('cs-body');
 
   let chId = null, editor = null, wave = null, strip = null, controls = null;
-  let picker, voice;
-  const padMemory = new Map();
+  let picker, voice, keys, prepared = false;
+  const padMemory = new Map(), octaves = new Map();
   function audition(ch, pitch = ch.rootPitch ?? 60) {
     if (store.channel(ch.id) !== ch) return;
     engine.stopPreview(voice);
@@ -43,7 +44,8 @@ export function createSettings(app) {
   function open(id) {
     chId = id ?? store.selectedChannel?.id ?? null;
     if (chId == null) return;
-    if (channel()?.type === 'pads') store.selectChannel(chId);
+    if (!channel()) return;
+    if (channel().type === 'pads' || channel().type === 'sf' || ENGINES[channel().type]) store.selectChannel(chId);
     render();
     win.show();
   }
@@ -55,20 +57,23 @@ export function createSettings(app) {
 
   function render() {
     const ch = channel();
+    prepared = true;
     knobs = new Map();
     const wasKit = !!editor;
     editor?.dispose();
-    editor = null;
+    keys?.dispose();
+    keys = editor = null;
     wave?.dispose();
     strip?.dispose();
     strip = wave = controls = picker = null;
     win.body.replaceChildren();
     win.body.classList.toggle('cs-sampling', ch?.type === 'sampler');
     win.body.classList.toggle('cs-pads', ch?.type === 'pads');
+    win.body.classList.toggle('cs-generator', !!ENGINES[ch?.type]);
     if (!ch) { win.setTitle('Channel settings'); return; }
     win.setTitle(`Channel settings — ${ch.name}`);
 
-    const nameBtn = h('button', { class: 'btn cs-name', style: { borderLeft: `4px solid ${ch.color}` } }, icon(iconFor(ch)), h('span', { title: ch.name }, ch.name));
+    const nameBtn = h('button', { class: 'btn cs-name', 'aria-label': 'Rename ' + ch.name, 'data-hint': 'Rename ' + ch.name, style: { borderLeft: `4px solid ${ch.color}` } }, icon(iconFor(ch)), h('span', { title: ch.name }, ch.name));
     nameBtn.addEventListener('click', () => actions.renameChannel(ch.id));
 
     const vol = createKnob({ value: ch.vol, min: 0, max: 1, def: 0.78, size: 38, label: 'Volume', target: { kind: 'channel', id: ch.id, param: 'vol' }, fmt: (v) => `${Math.round((v / 0.78) * 100)}%`, onStart: () => store.checkpoint(), onChange: (v) => { ch.vol = v; store.emit('channelMix'); } });
@@ -99,15 +104,24 @@ export function createSettings(app) {
 
     controls = instrumentControls(store, ch);
     win.body.append(controls.grid);
+    if (controls.rows || ch.type === 'sf') {
+      keys = instrumentKeys(app, ch, octaves);
+      win.body.append(keys.el);
+      keys.resize();
+    }
     const test = h('button', { class: 'btn cs-test', 'aria-label': 'Test note', 'data-hint': 'Play a test note' }, icon('play'), h('span', {}, 'Test note'));
     test.addEventListener('click', () => audition(ch));
     head.querySelector('.tb-flex').after(test);
     if (!wm.tiling && !win.maximized) {
       const room = wm.desktop.clientHeight;
       const rows = Math.ceil(controls.count / 6);
-      const want = Math.min(room, 125 + rows * 91 + (ch.type === 'sampler' ? 166 + (ch.zones ? 42 : 0) : 0));
-      if (win.h < want) {
-        win.setRect(win.x, win.y, win.w, want);
+      const natural = controls.rows ? 166 + controls.rows * 110 + (ch.type === 'organ' ? 64 : ch.type === 'sfx' ? 100 : 0)
+        : 125 + rows * 91 + (keys ? 64 : 0) + (ch.type === 'sampler' ? 166 + (ch.zones ? 42 : 0) : 0);
+      const want = Math.min(room, natural);
+      const width = controls.rows > 1 && ch.type !== 'pluck' ? Math.min(wm.desktop.clientWidth, 768) : win.w;
+      if (win.h < want || win.w < width) {
+        const w = Math.max(win.w, width), height = Math.max(win.h, want);
+        win.setRect(win.x - (w - win.w) / 2, win.y - (height - win.h) / 2, w, height);
         win.clampToDesktop();
       }
     }
@@ -294,13 +308,23 @@ export function createSettings(app) {
   store.on('soundfontReady', () => { if (win.visible && channel()?.type === 'sf') render(); });
   store.on('sampleReady', (id) => { if (win.visible && channel()?.sampleId === id) wave?.refresh(); });
   store.on('project', () => {
-    if (session !== store.session) { padMemory.clear(); session = store.session; }
+    if (session !== store.session) { padMemory.clear(); octaves.clear(); session = store.session; }
     if (win.visible) { chId = store.selectedChannel?.id ?? null; render(); }
   });
-  win.on('hide', () => { engine.stopPreview(voice); voice = null; editor?.dispose(); editor = null; wave?.dispose(); wave = null; strip?.dispose(); strip = null; });
-  win.on('show', () => {
-    if (!editor && !wave && ['sampler', 'pads'].includes(channel()?.type)) render();
+  win.on('hide', () => {
+    prepared = false;
+    engine.stopPreview(voice);
+    editor?.dispose();
+    keys?.dispose();
+    wave?.dispose();
+    strip?.dispose();
+    voice = editor = keys = wave = strip = null;
   });
+  win.on('show', () => {
+    if (!prepared) { chId = store.selectedChannel?.id ?? null; render(); }
+    keys?.resize();
+  });
+  win.on('collapse', () => { if (win.collapsed) keys?.stop(); });
 
   return { open, win, update: () => { if (win.visible && !win.collapsed) editor?.update(); } };
 }

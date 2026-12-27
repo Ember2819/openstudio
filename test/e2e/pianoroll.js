@@ -293,7 +293,7 @@
   stroke([5.2, 60], [9.2, 64]);
   ok('painting a scale triad computes every skipped chord separately', pitchList().endsWith('60,64,67,60,64,67,62,65,69,62,65,69,64,67,71'));
   stamp('Off (single notes)');
-  choose('Piano roll keys');
+  choose('On-screen piano keys');
   play('pointerdown', 21, 61);
   play('pointerup', 21, 61);
   ok('live snapping is explicit and the toolbar shows when live input is affected', seen.at(-1)[0] === 60 &&

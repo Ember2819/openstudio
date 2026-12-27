@@ -15,7 +15,7 @@ const CHORDS = {
 };
 
 const DIATONIC = { 'Scale triad': 3, 'Scale seventh': 4 };
-const INPUTS = { typing: 'Typing keyboard', midi: 'MIDI devices', keys: 'Piano roll keys' };
+const INPUTS = { typing: 'Typing keyboard', midi: 'MIDI devices', keys: 'On-screen piano keys' };
 
 export function pianoScale(app, S, invalidate) {
   const { store } = app;

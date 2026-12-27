@@ -50,6 +50,11 @@ export function createInput(app) {
     v.release(engine.ctx.currentTime);
   }
 
+  function pressed(pitch) {
+    for (const n of held.values()) if (n.pitch === pitch) return true;
+    return false;
+  }
+
   function noteOff(key) {
     const h = held.get(key);
     if (!h) return;
@@ -58,7 +63,7 @@ export function createInput(app) {
     if (pedal && h.voice) pedal.push(h);
     if (!pedal || lead.has(h.voice)) release(h);
     transport.recordNoteOff(h.ch, h.pitch, key);
-    if (![...held.values()].some((n) => n.pitch === h.pitch)) app.emit('keyboardNote', { pitch: h.pitch, on: false });
+    if (!pressed(h.pitch)) app.emit('keyboardNote', { pitch: h.pitch, on: false });
   }
 
   /** Sustain (CC 64) belongs to the device and MIDI channel sending the pedal. */
@@ -83,5 +88,5 @@ export function createInput(app) {
   }
 
   store.on('project', () => { midiCapture = null; allOff(); });
-  return { noteOn, noteOff, allOff, setSustain, captureMidi };
+  return { noteOn, noteOff, pressed, allOff, setSustain, captureMidi };
 }
