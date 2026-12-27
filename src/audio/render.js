@@ -13,53 +13,88 @@ import { TempoMap } from '../tempo.js';
  * Progress is reported each time the render pauses to schedule more steps (OfflineAudioContext has no progress events).
  */
 export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, from = 0, configure, onProgress, signal, channels = 2, only = null } = {}) {
-  const tempo = new TempoMap(store); // follows tempo automation
+  if (![from, steps, sampleRate, tail].every(Number.isFinite) || from < 0 || steps <= from || sampleRate <= 0 || tail < 0) {
+    throw new RangeError('Choose a valid render range with an end after its start.');
+  }
+  const cancelled = () => Object.assign(new Error('Render cancelled'), { name: 'AbortError' });
+  if (signal?.aborted) throw cancelled();
+  const tempo = new TempoMap(store);
   const t0 = tempo.timeAt(from);
-  const at = (step) => tempo.timeAt(step) - t0; // seconds into the render
+  const at = (step) => tempo.timeAt(step) - t0;
   const seconds = at(steps) + tail;
-  const ctx = new OfflineAudioContext(channels, Math.ceil(seconds * sampleRate), sampleRate);
+  const frames = Math.ceil(seconds * sampleRate);
+  if (!Number.isSafeInteger(frames) || frames <= 0 || frames > 0x7fffffff || !Number.isSafeInteger(Math.ceil(steps))) {
+    throw new RangeError('The render is too long. Choose a shorter range.');
+  }
+  const ctx = new OfflineAudioContext(channels, frames, sampleRate);
   const engine = new Engine(store, ctx);
-  configure?.(engine);
-  await engine.ready; // worklet-based effects must be running before the first sample
-  // decode audio clips / sampler samples for this context before scheduling anything
-  const ids = new Set();
-  for (const c of store.project.playlist.clips) if (c.type === 'audio') ids.add(c.sampleId);
-  for (const ch of store.project.channels) {
-    if (ch.type !== 'sampler') continue;
-    if (ch.sampleId != null) ids.add(ch.sampleId);
-    for (const z of ch.zones ?? []) ids.add(z.sampleId);
-  }
-  await Promise.all([...ids].map((id) => engine.ensureSample(id)));
-
-  const AHEAD = 4; // steps scheduled ahead of the render position
-  let next = from;
-  const lengths = new Map(); // the project cannot change mid-render, so pattern lengths are computed once
-  const scheduleUpTo = (end) => {
-    for (; next < Math.min(end, steps); next++) scheduleStep(store, engine, next, at(next), tempo.stepDur(next), { first: next === from, tempo, lengths, only });
-  };
-  scheduleUpTo(from + AHEAD);
-  for (let s = 1; s * AHEAD < steps - from; s++) {
-    const step = from + s * AHEAD;
-    const when = at(step);
-    // suspend times are quantised to 128-frame blocks; suspend a little early so nothing is scheduled in the past
-    ctx.suspend(Math.max(0, when - 0.01)).then(() => {
-      // an aborted render is simply left suspended
-      if (signal?.aborted) return;
-      scheduleUpTo(step + AHEAD);
-      onProgress?.(Math.min(0.99, when / seconds));
-      ctx.resume();
-    });
-  }
-  onProgress?.(0);
-  const aborted = new Promise((_, reject) => {
-    const abort = () => reject(Object.assign(new Error('Render cancelled'), { name: 'AbortError' }));
-    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true });
-  });
+  let active = true;
+  let rejectTask;
+  const failed = new Promise((_, reject) => { rejectTask = reject; });
+  const abort = () => rejectTask(cancelled());
+  const pending = new Map();
   try {
-    const out = await Promise.race([ctx.startRendering(), aborted]);
+    configure?.(engine);
+    const ids = new Set();
+    for (const c of store.project.playlist.clips) if (c.type === 'audio') ids.add(c.sampleId);
+    for (const ch of store.project.channels) {
+      if (ch.type !== 'sampler') continue;
+      if (ch.sampleId != null) ids.add(ch.sampleId);
+      for (const z of ch.zones ?? []) ids.add(z.sampleId);
+    }
+    if (signal?.aborted) throw cancelled();
+    signal?.addEventListener('abort', abort, { once: true });
+    await Promise.race([Promise.all([engine.ready, ...[...ids].map((id) => engine.ensureSample(id))]), failed]);
+
+    // Web Audio allows a single suspension per 128-frame render quantum. A
+    // control change and a scheduling callback may share one. Queue only the
+    // next few steps and propagate callback errors instead of hanging paused.
+    function enqueue(when, fn) {
+      if (!active || signal?.aborted) return;
+      if (when >= seconds) return;
+      const frame = Math.floor(when * sampleRate / 128) * 128;
+      if (frame <= Math.round(ctx.currentTime * sampleRate)) { fn(); return; }
+      if (pending.has(frame)) { pending.get(frame).push(fn); return; }
+      const jobs = [fn];
+      pending.set(frame, jobs);
+      ctx.suspend((frame + 0.25) / sampleRate).then(() => {
+        if (!active || signal?.aborted) return;
+        pending.delete(frame);
+        for (const job of jobs) job();
+        if (!signal?.aborted) return ctx.resume();
+      }).catch(rejectTask);
+    }
+    engine.atRenderTime = enqueue;
+    const first = Math.floor(from);
+    let next = first;
+    const lengths = new Map();
+    function schedule() {
+      const limit = Math.min(next + 4, steps);
+      for (; next < limit; next++) {
+        const pos = Math.max(next, from);
+        scheduleStep(store, engine, next, at(pos), tempo.stepDur(next), {
+          first: next === first, from: pos, to: steps, tempo, lengths, only,
+        });
+      }
+      if (next < steps) {
+        const when = at(next);
+        enqueue(when - 0.01, () => {
+          onProgress?.(Math.min(0.99, when / seconds));
+          if (!signal?.aborted) schedule();
+        });
+      }
+    }
+    onProgress?.(0);
+    if (signal?.aborted) throw cancelled();
+    schedule();
+    const out = await Promise.race([ctx.startRendering(), failed]);
     onProgress?.(1);
     return out;
   } finally {
+    active = false;
+    signal?.removeEventListener('abort', abort);
+    pending.clear();
+    engine.atRenderTime = null;
     engine.dispose();
   }
 }

@@ -1,6 +1,6 @@
 import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
-import { applyTarget, curveAt, normToValue, targetValid } from '../automation.js';
+import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
 import { TempoMap } from '../tempo.js';
 import { secondsBetween, startAudioClip } from './cliptime.js';
 
@@ -96,6 +96,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
     if (len === undefined) { len = noteIndex(store, pat, gen).len; opts.lengths?.set(pat.id, len); }
     return len;
   };
+  let lanes;
   const hits = [];
   // play the notes of a pattern between `lo` and `hi` (song steps, at most one apart); `local` is where `lo` is in it
   const emit = (pat, local, lo, hi) => {
@@ -141,7 +142,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         // slide notes bend what is sounding, so they go after the notes that start with them
         const duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
         if (n.sl) (slides ??= []).push([n, at, duration]);
-        else engine.playNote(ch, n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
+        else engine.playNote(channelAt(store, lanes, ch, lo + into), n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
       }
       if (slides) for (const [n, at, duration] of slides) engine.playNote(ch, n.p, n.v, at, duration, n);
     }
@@ -154,6 +155,9 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
     if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, stepEnd);
     return;
   }
+
+  lanes = automationLanes(store, gen, engine.preMaster);
+  scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
 
   for (const clip of proj.playlist.clips) {
     // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
@@ -176,13 +180,6 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       const sample = store.samples.get(clip.sampleId);
       if (!sample?.buffer) continue;
       startAudioClip(engine, clip, sample, track?.mixer ?? 0, when, lo, sd, tempo);
-    } else if (type === 'auto') {
-      const auto = store.automation(clip.autoId);
-      if (!auto || auto.target?.kind === 'tempo' || !targetValid(store, auto.target)) continue; // tempo: see tempo.js
-      const local = lo - clip.start + (clip.offset || 0);
-      const v0 = normToValue(store, auto.target, curveAt(auto.points, local));
-      const v1 = normToValue(store, auto.target, curveAt(auto.points, local + (hi - lo), true));
-      applyTarget(store, engine, auto.target, v0, when, v1, when + (hi - lo) * sd);
     }
   }
 }
@@ -251,7 +248,9 @@ export class Transport extends Emitter {
 
   setMode(mode) {
     if (this.store.project.mode === mode) return;
+    const position = this.playing ? this.position() : 0;
     this.store.project.mode = mode;
+    if (this.playing) this.seek(position, { setStart: false });
     this.emit('mode');
     this.emit('change');
   }

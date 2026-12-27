@@ -87,6 +87,7 @@ export class Engine {
 
     this.unsubscribe = [
       store.on('project', () => {
+        this.resetAutomation();
         if (store.session !== this.session) {
           this.session = store.session;
           this.killAll();
@@ -103,6 +104,7 @@ export class Engine {
   }
 
   dispose() {
+    this.resetAutomation();
     this.unsubscribe.forEach((off) => off());
     this._releaseEffects();
   }
@@ -234,6 +236,51 @@ export class Engine {
       t.fxNodes.push(inst.fx);
     });
     tail.connect(t.pan);
+  }
+
+  /** Effects use setters rather than AudioParams. Guard pending callbacks by slot identity. */
+  automateEffect(target, value, time) {
+    const { track, slot, key } = target;
+    const effect = this.store.project.mixer[track]?.fx[slot];
+    if (!effect) return;
+    const apply = () => {
+      if (this.store.project.mixer[track]?.fx[slot] === effect) this.setEffectParam(track, slot, key, value);
+    };
+    if (this.offline) {
+      if (this.atRenderTime) this.atRenderTime(time, apply); else apply();
+      return;
+    }
+    (this.automatedFx ??= new Map()).set([track, slot, key].join(':'), { target, effect });
+    const delay = time - this.ctx.currentTime;
+    if (delay <= 0.005) { apply(); return; }
+    const timer = setTimeout(() => {
+      this.fxTimers.delete(timer);
+      apply();
+    }, delay * 1000);
+    (this.fxTimers ??= new Set()).add(timer);
+  }
+
+  /** Restore controls after stopping, seeking or replacing the current playback state. */
+  resetAutomation() {
+    if (this.fxTimers) {
+      for (const timer of this.fxTimers) clearTimeout(timer);
+      this.fxTimers.clear();
+    }
+    if (this.automatedFx) {
+      for (const { target: { track, slot, key }, effect } of this.automatedFx.values()) {
+        if (this.store.project.mixer[track]?.fx[slot] === effect) this.setEffectParam(track, slot, key, effect.params[key]);
+      }
+      this.automatedFx.clear();
+    }
+    if (this.automatedParams) {
+      const now = this.ctx.currentTime;
+      for (const param of this.automatedParams) {
+        param.cancelScheduledValues(now);
+        const base = this.levels.get(param);
+        if (base != null) param.setValueAtTime(base, now);
+      }
+      this.automatedParams.clear();
+    }
   }
 
   setEffectParam(track, slot, key, value) {
@@ -681,6 +728,7 @@ export class Engine {
   }
 
   killAll(fade = 0.03) {
+    this.resetAutomation();
     const now = this.ctx.currentTime;
     this.lastNote.clear();
     for (const inst of this.stepped.values()) inst.fx.reset?.();

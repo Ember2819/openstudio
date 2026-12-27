@@ -178,8 +178,8 @@ export function resizeAutomation(store, auto, len) {
 
 /** Apply `value` (real units) to the target. Audio params are ramped to value1 at time1 when given. */
 export function applyTarget(store, engine, t, value, time, value1 = null, time1 = null) {
-  const ctx = engine.ctx;
   const ramp = (param, v0, v1) => {
+    if (!engine.offline) (engine.automatedParams ??= new Set()).add(param);
     param.setValueAtTime(v0, time);
     if (v1 != null && time1 != null) param.linearRampToValueAtTime(v1, time1);
   };
@@ -198,19 +198,9 @@ export function applyTarget(store, engine, t, value, time, value1 = null, time1 
       else ramp(node.gain.gain, channelGain(value), value1 == null ? null : channelGain(value1));
       break;
     }
-    case 'fx': {
-      // effect parameters are plain properties, not AudioParams: apply them when the step actually sounds
-      // (the scheduler runs ahead of the audio clock; offline renders apply them step by step instead)
-      const apply = () => engine.setEffectParam(t.track, t.slot, t.key, value);
-      const delay = engine.offline ? 0 : time - ctx.currentTime;
-      if (delay > 0.005) setTimeout(apply, delay * 1000); else apply();
+    case 'fx':
+      engine.automateEffect(t, value, time);
       break;
-    }
-    case 'chparam': {
-      const ch = store.channel(t.id);
-      if (ch) ch.params[t.key] = value;
-      break;
-    }
     default:
       break;
   }

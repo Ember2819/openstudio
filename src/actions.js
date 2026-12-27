@@ -490,7 +490,10 @@ export function createActions(app) {
       try {
         // pre-master: the new clip goes through the master's effects, fader and limiter when it plays
         const preMaster = (e) => {
+          e.preMaster = true;
           const m = e.tracks[0];
+          m.gate.gain.cancelScheduledValues(0);
+          m.gate.gain.value = 1;
           m.input.disconnect();
           m.input.connect(m.pan);
           m.pan.pan.cancelScheduledValues(0);

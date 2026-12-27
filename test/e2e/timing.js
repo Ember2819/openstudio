@@ -45,5 +45,66 @@
   clip.mute = true;
   const muted = await render(s, 6);
   check('a muted song renders silence even when there are notes in the rack', volume(muted, 0, 1) === 0);
+  {
+    const range = new Store();
+    range.project.mode = 'song';
+    range.project.bpm = 120;
+    const pat = range.currentPattern;
+    for (const step of [0.75, 1.75, 2.125, 2.25, 2.5]) range.addNote(pat, 1, { p: 60, s: step, l: 0.1 });
+    range.addClip({ pat: pat.id, track: 0, start: 0, len: 8 });
+    const tempo = range.addAutomation({ name: 'Tempo', target, value: valueToNorm(range, target, 60), len: 4 });
+    range.addClip({ type: 'auto', autoId: tempo.id, track: 1, start: 2, len: 4 });
+    const starts = [];
+    await render(range, 2.25, { from: 1.25, configure(e) {
+      e.playNote = (_ch, _p, _v, time) => starts.push(time);
+    } });
+    check('fractional exports keep tempo changes on the project grid', starts.length === 2 && starts[0] === 0.0625 && starts[1] === 0.125, starts.join(', '));
+    const cut = [];
+    await render(range, 2.25, { from: 0, tail: 0.5, configure(e) { e.playNote = (_ch, _p, _v, time) => cut.push(time); } });
+    check('a render tail does not trigger notes at or beyond the selection end', cut.length === 3, cut.join(', '));
+  }
+  {
+    const fx = new Store();
+    fx.project.mode = 'song';
+    fx.project.bpm = 120;
+    fx.project.mixer[1].fx[0] = { type: 'delay', on: true, params: { mix: 0.25 } };
+    const knob = { kind: 'fx', track: 1, slot: 0, key: 'mix' };
+    const a = fx.addAutomation({ name: 'Wet', target: knob, value: 0, len: 9 });
+    a.points = [{ x: 0, y: 0, curve: 'hold' }, { x: 2.5, y: 1, curve: 'hold' }, { x: 5, y: 0 }];
+    fx.addClip({ type: 'auto', track: 0, autoId: a.id, start: 0, len: 9 });
+    const heard = [];
+    const before = fx.snapshot();
+    await render(fx, 9, { configure(e) {
+      e.setEffectParam = (_track, _slot, _key, v) => heard.push([v, e.ctx.currentTime]);
+    } });
+    const jump = heard.find(([v]) => v === 1);
+    const back = heard.find(([v, at]) => v === 0 && at > 0.5);
+    check('FX changes occur in the right offline audio block', jump && back && Math.abs(jump[1] - 0.3125) <= 128 / SR && Math.abs(back[1] - 0.625) <= 128 / SR, JSON.stringify(heard));
+    check('rendering does not write automation into the preset', fx.snapshot() === before);
+  }
+  {
+    const store = new Store();
+    const listeners = () => [...store._l.values()].reduce((n, set) => n + set.size, 0);
+    const before = listeners();
+    const fail = () => { throw new Error('render test error'); };
+    const attempt = async (opts) => {
+      let timer;
+      try {
+        return await Promise.race([
+          render(store, 12, opts).then(() => 'completed', (e) => e.name === 'AbortError' ? e.name : e.message),
+          new Promise((resolve) => { timer = setTimeout(() => resolve('stalled'), 4000); }),
+        ]);
+      } finally { clearTimeout(timer); }
+    };
+    check('a configuration failure releases engine listeners', await attempt({ configure: fail }) === 'render test error' && listeners() === before);
+    const rejected = await attempt({ onProgress: (f) => { if (f > 0 && f < 1) fail(); } });
+    check('a scheduling error rejects the render and releases listeners', rejected === 'render test error' && listeners() === before, rejected);
+    const ctl = new AbortController();
+    const stopped = await attempt({ signal: ctl.signal, onProgress: (f) => { if (f > 0 && f < 1) ctl.abort(); } });
+    check('cancelling from a render callback releases listeners', stopped === 'AbortError' && listeners() === before, stopped);
+    check('already-cancelled renders never set up the graph', await attempt({ signal: ctl.signal, configure: fail }) === 'AbortError');
+    const recovery = await attempt({});
+    check('a new render still completes after a failed one', recovery === 'completed' && listeners() === before, recovery);
+  }
   return log.join('\n');
 })()
