@@ -11,7 +11,7 @@ import { ENGINES, ENGINE_PRESETS, SYNTH_PRESETS } from './audio/instruments.js';
 import { getSoundfont } from './audio/engine.js';
 import { buildCatalog } from './audio/catalog.js';
 import { buildMidi } from './midifile.js';
-import { parseMidi, importMidi } from './midiimport.js';
+import { parseMidi, importMidiClip } from './midiimport.js';
 import { parseFlp, importFlp, flpSamplePaths } from './flp.js';
 import { guessBars, slicesToNotes } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
@@ -100,14 +100,6 @@ export function createActions(app) {
     messageDialog('Open project', 'The current project changed while opening the file. Your latest changes are still here. Try opening the file again.');
     return false;
   }
-
-  /** First playlist track with nothing in [start, start + len). */
-  const firstFreeTrack = (start, len) => {
-    const clips = store.project.playlist.clips;
-    let track = 0;
-    while (clips.some((c) => c.track === track && c.start < start + len && c.start + c.len > start)) track++;
-    return track;
-  };
 
   const a = {
     exit,
@@ -431,22 +423,30 @@ export function createActions(app) {
      */
     addAudioTakes(takes) {
       if (!takes.length) return [];
-      store.checkpoint();
-      const tempo = transport.tempo;
-      const clips = takes.map(({ buffer, step }, i) => {
-        const taken = [...store.samples.values()].filter((s) => /^Take \d+/.test(s.name)).length;
-        const id = store.addSample(`Take ${taken + 1}.wav`, encodeWav(buffer, { float: true }), buffer);
-        const start = Math.round(step * 1000) / 1000;
-        const len = Math.max(0.25, Math.round((tempo.stepAt(tempo.timeAt(start) + buffer.duration) - start) * 1000) / 1000);
-        const track = firstFreeTrack(start, len);
-        const t = store.project.playlist.tracks[track];
-        if (/^Track \d+$/.test(t.name)) t.name = 'Audio';
-        const clip = store.addClip({ type: 'audio', sampleId: id, track, start, len, offset: 0 });
-        if (i < takes.length - 1) clip.mute = true;
-        store.emit('sampleReady', id);
-        return clip;
+      const { tracks } = store.project.playlist;
+      let stacked = false;
+      const clips = store.transaction(() => {
+        const names = new Set([...store.samples.values()].map((s) => s.name));
+        let n = 1;
+        return takes.map(({ buffer, step }, i) => {
+          while (names.has(`Take ${n}.wav`)) n++;
+          const id = store.addSample(`Take ${n++}.wav`, encodeWav(buffer, { float: true }), buffer);
+          const start = Math.max(0, Math.round(step * 1000) / 1000);
+          const len = transport.tempo.stepsForDuration(start, buffer.duration);
+          let [track] = store.freePlaylistTracks(start, len, { audio: true });
+          if (track == null) {
+            // Never lose a recorded pass if every lane is occupied. Prefer a direct route to the master.
+            stacked = true;
+            track = tracks.findLastIndex((t) => !t.mute && t.mixer === 0);
+            if (track === -1) track = tracks.length - 1;
+          }
+          if (/^Track \d+$/.test(tracks[track].name)) tracks[track].name = 'Audio';
+          return store.addClip({ type: 'audio', sampleId: id, track, start, len, mute: i < takes.length - 1 });
+        });
       });
       store.emit('playlist');
+      for (const clip of clips) store.emit('sampleReady', clip.sampleId);
+      if (stacked && app.wm) messageDialog('Recording saved', 'No empty track with a direct route to the master was available. Check the recording for overlapping clips and track mutes.');
       return clips;
     },
 
@@ -482,8 +482,9 @@ export function createActions(app) {
       const start = Math.min(...sel.map((c) => c.start));
       const end = Math.max(...sel.map((c) => c.start + c.len));
       const tail = 2;
-      const renderStore = store.renderCopy({ mode: 'song' });
       transport.stop();
+      const unchanged = watchProject(store);
+      const renderStore = store.renderCopy({ mode: 'song' });
       app.toolbar?.setBusy?.('Rendering to audio…');
       let buf;
       try {
@@ -502,15 +503,22 @@ export function createActions(app) {
       } finally {
         app.toolbar?.setBusy?.(null);
       }
-      if (store.project !== proj || sel.some((c) => !proj.playlist.clips.includes(c))) return null;
+      if (store.project !== proj || !unchanged() || sel.some((c) => !proj.playlist.clips.includes(c))) {
+        messageDialog('Render to audio', 'The arrangement changed during rendering. Your edits are safe. Render the clips again to include them.');
+        return null;
+      }
       const pat = sel.length === 1 && sel[0].type === 'pattern' ? store.pattern(sel[0].pat) : null;
       const name = `${pat ? pat.name : 'Clips'} (audio).wav`;
+      const len = new TempoMap(renderStore).stepsForDuration(start, buf.duration);
+      const [track] = store.freePlaylistTracks(start, len, { audio: true });
+      if (track == null) {
+        messageDialog('Render to audio', 'Free an unmuted playlist track routed to the master for the rendered clip.');
+        return null;
+      }
+      const data = encodeWav(buf, { float: true });
       store.checkpoint();
-      const id = store.addSample(name, encodeWav(buf, { float: true }), buf);
+      const id = store.addSample(name, data, buf);
       for (const c of sel) c.mute = true;
-      const tempo = new TempoMap(renderStore);
-      const len = Math.round((tempo.stepAt(tempo.timeAt(start) + buf.duration) - start) * 1000) / 1000;
-      const track = firstFreeTrack(start, len);
       const clip = store.addClip({ type: 'audio', sampleId: id, track, start, len, offset: 0 });
       if (/^Track \d+$/.test(proj.playlist.tracks[track].name)) proj.playlist.tracks[track].name = 'Rendered';
       store.emit('playlist');
@@ -521,11 +529,16 @@ export function createActions(app) {
     /** Create an automation clip for a knob/fader and open its editor. */
     createAutomation(target) {
       const norm = valueToNorm(store, target, readTarget(store, target));
-      store.checkpoint();
       const bar = store.barSteps;
-      const auto = store.addAutomation({ name: describeTarget(store, target), target, value: norm, len: bar });
       const start = Math.floor(transport.startStep / bar) * bar;
-      store.addClip({ type: 'auto', autoId: auto.id, track: firstFreeTrack(start, auto.len), start, len: auto.len });
+      const [track] = store.freePlaylistTracks(start, bar);
+      if (track == null) {
+        messageDialog('Create automation', 'Free a playlist track here or move the playhead to another bar.');
+        return;
+      }
+      store.checkpoint();
+      const auto = store.addAutomation({ name: describeTarget(store, target), target, value: norm, len: bar });
+      store.addClip({ type: 'auto', autoId: auto.id, track, start, len: auto.len });
       store.emit('playlist');
       app.wm.get('playlist').show();
       a.openAutomation(auto.id);
@@ -533,28 +546,18 @@ export function createActions(app) {
 
     /** Import a .mid file as a new pattern (with its own channels); optionally place it in the playlist. */
     async importMidiFile(file = null, place = null) {
+      const { session } = store;
       file ??= await pickFile('.mid,.midi,.rmi,audio/midi');
       if (!file) return null;
-      let midi;
-      try {
-        midi = parseMidi(await file.arrayBuffer());
-      } catch (err) {
-        messageDialog('Could not import MIDI file', err.message);
-        return null;
-      }
-      const wasEmpty = store.project.channels.every((c) => !store.project.patterns.some((p) => p.notes[c.id]?.length))
-        && !store.project.playlist.clips.length;
-      store.checkpoint();
       let pat;
       try {
-        pat = importMidi(store, midi, { name: file.name.replace(/\.(mid|midi|rmi)$/i, ''), setTempo: wasEmpty, start: place?.start, track: place?.track });
+        const midi = parseMidi(await file.arrayBuffer());
+        if (session !== store.session) return null;
+        pat = importMidiClip(store, midi, { name: file.name.replace(/\.(mid|midi|rmi)$/i, ''), ...place });
       } catch (err) {
-        store.undo();
         messageDialog('Could not import MIDI file', err.message);
         return null;
       }
-      const at = place ?? { track: firstFreeTrack(0, store.patternSteps(pat)), start: 0 };
-      store.addClip({ type: 'pattern', pat: pat.id, track: at.track, start: at.start, len: store.patternSteps(pat) });
       store.emit('channels');
       store.emit('patterns');
       store.emit('selection');

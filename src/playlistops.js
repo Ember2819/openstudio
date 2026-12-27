@@ -1,6 +1,5 @@
 // Playlist operations shared by the playlist window and agent tools: time markers and splitting a pattern clip into
 // one clip per channel. Each mutates the project; the caller checkpoints first and emits afterwards.
-import { PLAYLIST_TRACKS } from './state.js';
 
 /** Time markers, sorted: [{ id, step, name }]. */
 export function markers(store) {
@@ -27,12 +26,7 @@ export function removeMarker(store, id) {
 export function nextMarker(store, step, dir = 1) {
   const list = markers(store);
   if (dir > 0) return list.find((m) => m.step > step + 1e-6) ?? null;
-  return [...list].reverse().find((m) => m.step < step - 0.5) ?? null;
-}
-
-/** Is [start, start + len) free on `track` (ignoring `except`)? */
-function trackFree(store, track, start, len, except) {
-  return !store.project.playlist.clips.some((c) => c !== except && c.track === track && c.start < start + len && c.start + c.len > start);
+  return [...list].reverse().find((m) => m.step < step - 1e-6) ?? null;
 }
 
 /**
@@ -42,21 +36,24 @@ function trackFree(store, track, start, len, except) {
  */
 export function splitByChannel(store, clip) {
   const pat = store.pattern(clip.pat);
-  if (!pat) return [];
+  if (!pat || clip.type !== 'pattern' || !store.project.playlist.clips.includes(clip)) return [];
   const chans = store.project.channels.filter((ch) => pat.notes[ch.id]?.length);
   if (chans.length < 2) return [];
   const clips = store.project.playlist.clips;
+  // Keep the first part where it is. Prefer lanes below it, wrapping at the bottom.
+  const muted = !!store.project.playlist.tracks[clip.track].mute;
+  const free = store.freePlaylistTracks(clip.start, clip.len, { muted });
+  const lanes = [clip.track, ...free.filter((t) => t > clip.track), ...free.filter((t) => t < clip.track)];
+  if (lanes.length < chans.length) throw new Error('Not enough free playlist tracks to split this pattern.');
+  const bars = store.patternSteps(pat) / store.barSteps;
   clips.splice(clips.indexOf(clip), 1);
   const made = [];
-  let track = clip.track;
   for (const ch of chans) {
     const np = store._addPattern(`${pat.name} - ${ch.name}`);
     np.color = ch.color;
-    np.bars = pat.bars;
+    np.bars = bars;
     np.notes[ch.id] = pat.notes[ch.id].map((n) => ({ ...n }));
-    while (track < PLAYLIST_TRACKS - 1 && !trackFree(store, track, clip.start, clip.len)) track++;
-    made.push(store.addClip({ type: 'pattern', pat: np.id, track, start: clip.start, len: clip.len, offset: clip.offset, mute: clip.mute }));
-    track = Math.min(PLAYLIST_TRACKS - 1, track + 1);
+    made.push(store.addClip({ ...clip, pat: np.id, track: lanes[made.length] }));
   }
   return made;
 }

@@ -178,3 +178,17 @@ export function importMidi(store, midi, { name = 'MIDI import', setTempo = true,
   proj.selected.channel = proj.channels[proj.channels.length - 1]?.id ?? proj.selected.channel;
   return pat;
 }
+
+/** Import and place one file as a single undo step, including tempo changes and mixer assignments. */
+export function importMidiClip(store, midi, { name, start = 0, track } = {}) {
+  const p = store.project;
+  const setTempo = !p.playlist.clips.length && !p.patterns.some((pat) => Object.values(pat.notes).some((notes) => notes.length));
+  return store.transaction(() => {
+    const pat = importMidi(store, midi, { name, setTempo, start, track });
+    const len = store.patternSteps(pat);
+    const lane = track ?? store.freePlaylistTracks(start, len)[0];
+    if (lane == null) throw new Error('No free playlist track. Choose another time or specify a track.');
+    store.addClip({ type: 'pattern', pat: pat.id, track: lane, start, len });
+    return pat;
+  });
+}

@@ -1,7 +1,6 @@
 import { COLOR, arr, choice, int, num, obj, str } from '../schema.js';
 import { automationOf, channelOf, edit, fail, mixerTrackOf, round } from '../helpers.js';
 import { describeTarget, readTarget, targetValid, normToValue, valueToNorm } from '../../automation.js';
-import { STEPS_PER_BAR } from '../../state.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -53,11 +52,11 @@ export const tools = [
   {
     name: 'create_automation',
     title: 'Create automation',
-    description: 'Automate a knob or fader over time (like right-click → Create automation clip). Creates the curve and places an automation clip in the playlist, where it only takes effect in song mode. Without `points` the curve is flat at the control\'s current value. Reference positions are steps (16 = 1 bar) from the clip start.',
+    description: 'Automate a knob or fader over time (like right-click → Create automation clip). Creates the curve and places an automation clip in the playlist, where it only takes effect in song mode. Without `points` the curve is flat at the control\'s current value. Reference positions are steps (16 per bar in 4/4) from the clip start.',
     inputSchema: obj({
       target: TARGET,
       name: str('Name (default: describes the target)'),
-      length: num('Curve length in steps (default 16 = 1 bar)', { minimum: 1 }),
+      length: num('Curve length in steps (default one project bar)', { minimum: 1 }),
       points: arr(POINT, 'Curve points (at least 2 recommended)', { minItems: 1 }),
       track: int('Playlist track for the clip (default: first free)', { minimum: 0, maximum: 124 }),
       start: num('Clip start in steps (default 0)', { minimum: 0 }),
@@ -67,15 +66,14 @@ export const tools = [
     run(a, app) {
       const { store } = app;
       const target = checkTarget(store, a.target);
-      const len = a.length ?? STEPS_PER_BAR;
+      const len = a.length ?? store.barSteps;
       const start = a.start ?? 0;
       const points = a.points ? toPoints(store, target, a.points, len) : null;
       const made = edit(store, () => {
         const auto = store.addAutomation({ name: a.name?.trim() || describeTarget(store, target), target, value: valueToNorm(store, target, readTarget(store, target)), len });
         if (points) auto.points = points.length === 1 ? [points[0], { ...points[0], x: len }] : points;
         if (a.color) auto.color = a.color;
-        let track = a.track ?? 0;
-        if (a.track === undefined) while (store.project.playlist.clips.some((c) => c.track === track && c.start < start + len && c.start + c.len > start)) track++;
+        const track = a.track ?? store.freePlaylistTracks(start, len)[0] ?? fail('No free playlist track. Choose another time or specify a track.');
         store.addClip({ type: 'auto', autoId: auto.id, track, start, len });
         return auto;
       });

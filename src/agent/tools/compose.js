@@ -317,22 +317,18 @@ export const tools = [
           return { c, pat };
         }),
       }));
-      let cursor = (a.start ?? (a.clear || !proj.playlist.clips.length ? 1 : Math.ceil(store.playlistEndStep() / STEPS_PER_BAR) + 1)) - 1;
+      let cursor = (a.start ?? (a.clear || !proj.playlist.clips.length ? 1 : Math.ceil(store.playlistEndStep() / store.barSteps) + 1)) - 1;
       const out = [];
       edit(store, () => {
         if (a.clear) proj.playlist.clips = [];
         for (const { s, clips } of plan) {
           for (const { c, pat } of clips) {
             const bars = c.bars ?? s.bars - (c.at ?? 0);
-            const start = (cursor + (c.at ?? 0)) * STEPS_PER_BAR;
-            const len = bars * STEPS_PER_BAR;
-            let track = c.track;
-            if (track === undefined) {
-              track = 0;
-              while (proj.playlist.clips.some((x) => x.track === track && x.start < start + len && x.start + x.len > start)) track++;
-            }
+            const start = (cursor + (c.at ?? 0)) * store.barSteps;
+            const len = bars * store.barSteps;
+            const track = c.track ?? store.freePlaylistTracks(start, len)[0] ?? fail('No free playlist track. Choose another time or specify a track.');
             const clip = store.addClip({ type: 'pattern', pat: pat.id, track, start, len });
-            out.push({ clip: clip.id, section: s.name ?? null, pattern: pat.name, track, startBar: start / STEPS_PER_BAR + 1, bars });
+            out.push({ clip: clip.id, section: s.name ?? null, pattern: pat.name, track, startBar: start / store.barSteps + 1, bars });
           }
           cursor += s.bars;
         }

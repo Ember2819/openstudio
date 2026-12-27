@@ -1,7 +1,7 @@
 import { arr, bool, choice, int, maybe, num, obj, str } from '../schema.js';
 import { edit, fail } from '../helpers.js';
 import { summarize, transportInfo } from '../describe.js';
-import { importMidi, parseMidi } from '../../midiimport.js';
+import { importMidiClip, parseMidi } from '../../midiimport.js';
 import { buildMidi } from '../../midifile.js';
 import { parseFlp, importFlp, flpSamplePaths } from '../../flp.js';
 import { saveSnapshot, watchProject } from '../../projectio.js';
@@ -161,19 +161,14 @@ export const tools = [
     annotations: { ...WRITE, title: 'Import MIDI' },
     async run(a, app) {
       const { store } = app;
+      const { session } = store;
       let parsed;
       try { parsed = parseMidi(await app.files.read(a.path)); } catch (err) { fail(`Could not read MIDI file: ${err.message}`); }
-      const empty = store.project.channels.every((c) => !store.project.patterns.some((p) => p.notes[c.id]?.length)) && !store.project.playlist.clips.length;
+      if (session !== store.session) fail('The project changed while importing MIDI.');
       const name = a.path.split(/[\\/]/).pop().replace(/\.(mid|midi|rmi)$/i, '');
-      const pat = edit(store, () => {
-        const made = importMidi(store, parsed, { name, setTempo: empty, start: a.start, track: a.track });
-        const len = store.patternSteps(made);
-        const start = a.start ?? 0;
-        let track = a.track ?? 0;
-        if (a.track === undefined) while (store.project.playlist.clips.some((c) => c.track === track && c.start < start + len && c.start + c.len > start)) track++;
-        store.addClip({ type: 'pattern', pat: made.id, track, start, len });
-        return made;
-      });
+      let pat;
+      try { pat = importMidiClip(store, parsed, { name, start: a.start, track: a.track }); }
+      catch (err) { fail(err.message); }
       for (const evt of ['channels', 'patterns', 'selection', 'notes', 'playlist', 'mixer']) store.emit(evt);
       app.transport.emit('bpm');
       return { pattern: pat.id, name: pat.name, bars: pat.bars, channels: store.project.channels.filter((c) => pat.notes[c.id]?.length).map((c) => c.id) };

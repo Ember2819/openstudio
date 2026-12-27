@@ -783,8 +783,10 @@ export function createPlaylist(app) {
         { label: 'Rename pattern…', action: () => app.actions.renamePattern(pat.id) },
         { label: 'Make unique', action: () => makeUnique(c) },
         { label: 'Split by channel', disabled: store.project.channels.filter((ch) => pat.notes[ch.id]?.length).length < 2, action: () => {
-          store.checkpoint();
-          const made = splitByChannel(store, c);
+          let made;
+          try { made = store.transaction(() => splitByChannel(store, c)); }
+          catch (err) { messageDialog('Split by channel', err.message); return; }
+          if (!made.length) return;
           S.selection = new Set(made.map((x) => x.id));
           store.emit('patterns');
           store.emit('playlist');

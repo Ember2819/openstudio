@@ -498,7 +498,20 @@ export class Store extends Emitter {
   }
 
   // ---------- playlist ----------
+  /** Available lanes for [start, start + len). Automatic audio placement must not insert extra effects. */
+  freePlaylistTracks(start, len, { audio = false, muted = false } = {}) {
+    const { clips, tracks } = this.project.playlist;
+    const busy = new Set();
+    for (const c of clips) if (c.start < start + len && c.start + c.len > start) busy.add(c.track);
+    const free = [];
+    tracks.forEach((t, i) => {
+      if (!busy.has(i) && !!t.mute === muted && (!audio || t.mixer === 0)) free.push(i);
+    });
+    return free;
+  }
+
   addClip(clip) {
+    if (!Number.isInteger(clip.track) || !this.project.playlist.tracks[clip.track]) throw new RangeError('Invalid playlist track');
     const c = { type: 'pattern', offset: 0, mute: false, ...clip, id: this.uid() };
     this.project.playlist.clips.push(c);
     return c;
@@ -535,7 +548,7 @@ export class Store extends Emitter {
   // ---------- automation ----------
   automation(id) { return this.project.automations.find((a) => a.id === id) || null; }
 
-  addAutomation({ name, target, value, len = 16 }) {
+  addAutomation({ name, target, value, len = this.barSteps }) {
     const a = { id: this.uid(), name, color: '#c9a04f', target, len, points: [{ x: 0, y: value }, { x: len, y: value }] };
     this.project.automations.push(a);
     return a;
