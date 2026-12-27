@@ -33,7 +33,8 @@
     preview.dispatchEvent(new MouseEvent('click', { detail: 1, clientX: r.left + r.width * 0.8, clientY: r.bottom - 2, bubbles: true }));
     await wait();
     const scroller = q('.pr-scroller[aria-label="Piano roll notes"]');
-    const centerPitch = 127.5 - (scroller.scrollTop + scroller.clientHeight / 2) / 16;
+    const rowHeight = scroller.querySelector('.pr-spacer').offsetHeight / 128;
+    const centerPitch = 127.5 - (scroller.scrollTop + scroller.clientHeight / 2) / rowHeight;
     ok('preview opens the correct voice without changing the chord', a.wm.get('piano').visible && store.selectedChannel === keys &&
       Math.abs(centerPitch - 55) < 1 && JSON.stringify(chords.notes) === notes);
     a.wm.get('piano').hide();

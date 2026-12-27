@@ -1,4 +1,5 @@
 import { h, clamp, isBlackKey, noteName, shade, rgba, MAX_PITCH } from '../util.js';
+import { centeredPitch, pianoView, zoomPiano } from './pianoview.js';
 import { showToast } from './toast.js';
 import { icon } from './icons.js';
 import { showMenuBelow } from './menu.js';
@@ -142,22 +143,34 @@ export function createPianoRoll(app) {
   // slide mode: new notes are slide notes (they bend the notes under them instead of playing)
   const slideBtn = h('button', { class: 'tbtn', 'data-hint': 'Slide — new notes glide the notes already playing to their pitch (FL slide notes)', onClick: () => { S.slide = !S.slide; slideBtn.classList.toggle('on', S.slide); } }, icon('slide'));
   const ghostBtn = h('button', { class: 'tbtn on', 'data-hint': 'Show notes of other channels as ghosts', onClick: () => { S.ghosts = !S.ghosts; ghostBtn.classList.toggle('on', S.ghosts); invalidate(); } }, icon('note'));
-  const zoomOut = h('button', { class: 'tbtn', 'data-hint': 'Zoom out (Ctrl+wheel)', onClick: () => zoom(1 / 1.25) }, '−');
-  const zoomIn = h('button', { class: 'tbtn', 'data-hint': 'Zoom in (Ctrl+wheel)', onClick: () => zoom(1.25) }, '+');
+  const zoomOut = h('button', { class: 'tbtn', 'data-hint': 'Zoom out (Page Down)', onClick: () => zoom(1 / 1.3) }, icon('minus'));
+  const zoomIn = h('button', { class: 'tbtn', 'data-hint': 'Zoom in (Page Up)', onClick: () => zoom(1.3) }, icon('plus'));
+  const fit = h('button', {
+    class: 'tbtn pr-fit', 'data-hint': 'Fit pattern · Shift-click to fit selected notes · Right-click for zoom options',
+    onClick: (e) => fitView(e.shiftKey),
+  }, icon('fit'), 'Fit');
+  fit.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showMenuBelow(fit, [
+      { label: 'Fit pattern', action: () => fitView() },
+      { label: 'Fit selected notes', shortcut: 'Shift+5', disabled: !S.selection.size, action: () => fitView(true) },
+      { label: 'Previous zoom', shortcut: 'Shift+4', disabled: !previousView, action: () => setView(previousView) },
+    ]);
+  });
+  const status = h('span', { class: 'pr-status', role: 'status' });
+  win.titleExtra.append(chanBtn, status, h('span', { class: 'tb-flex' }),
+    h('div', { class: 'tb-group pr-zoom' }, zoomOut, fit, zoomIn));
 
   const toolbar = h('div', { class: 'pr-toolbar' },
     h('div', { class: 'tb-group' }, toolBtns),
     h('div', { class: 'pr-sep' }),
     createSnapSelect(app),
     h('div', { class: 'pr-sep' }),
-    chanBtn,
     scaleBtn,
     chordBtn,
     toolsBtn,
     slideBtn,
-    ghostBtn,
-    h('div', { class: 'tb-flex' }),
-    h('div', { class: 'tb-group' }, zoomOut, zoomIn));
+    ghostBtn);
 
   const cRuler = h('canvas', { class: 'pr-ruler', 'data-hint': 'Seek in the current pattern or its nearest audible song clip' });
   const cKeys = h('canvas', { class: 'pr-keys' });
@@ -179,8 +192,13 @@ export function createPianoRoll(app) {
     } })));
   });
 
+  const keySize = h('button', { class: 'pr-corner', 'data-hint': 'Key height · Ctrl+Shift+wheel to zoom vertically',
+    onClick: () => showMenuBelow(keySize, [10, 14, 18, 22, 28, 36].map((height) => ({
+      label: `${height} px`, checked: S.rowH === height, action: () => zoom(1, undefined, height - S.rowH),
+    }))),
+  }, 'Keys', icon('height'));
   const main = h('div', { class: 'pr-main' },
-    h('div', { class: 'pr-corner' }), cRuler,
+    keySize, cRuler,
     cKeys, gridWrap,
     velLabel, cVel,
     overlay);
@@ -190,18 +208,23 @@ export function createPianoRoll(app) {
   const g2 = { grid: cGrid.getContext('2d'), ruler: cRuler.getContext('2d'), keys: cKeys.getContext('2d'), vel: cVel.getContext('2d') };
   const sizes = { gw: 0, gh: 0 };
 
-  let firstLayout = true;
+  let firstLayout = true, openingView = null, previousView = null, pointer = null;
   function layout() {
     const gw = gridWrap.clientWidth;
     const gh = gridWrap.clientHeight;
     if (!gw || !gh) return;
+    // Maximize and tiling can resize the newly shown window immediately.
+    // Refit an untouched opening view, but preserve deliberate navigation.
+    const resizing = gw !== sizes.gw || gh !== sizes.gh;
+    const refit = openingView && resizing && Math.abs(scroller.scrollLeft - openingView.left) < 2 &&
+      Math.abs(scroller.scrollTop - openingView.y) < 2;
     sizes.gw = gw; sizes.gh = gh;
     sizeCanvas(cGrid, g2.grid, gw, gh);
     sizeCanvas(cRuler, g2.ruler, gw, RULER_H);
     sizeCanvas(cKeys, g2.keys, KEYS_W, gh);
     sizeCanvas(cVel, g2.vel, gw, VEL_H);
     updateSpacer();
-    if (firstLayout) { firstLayout = false; scroller.scrollTop = (PITCHES - 1 - 68) * S.rowH; }
+    if (firstLayout || refit) { firstLayout = false; fitView(false, true); }
     invalidate();
   }
   new ResizeObserver(layout).observe(gridWrap);
@@ -223,12 +246,31 @@ export function createPianoRoll(app) {
     spacer.style.height = `${PITCHES * S.rowH}px`;
   }
 
-  function zoom(f, anchorX = sizes.gw / 2) {
-    const worldStep = (scroller.scrollLeft + anchorX) / S.px;
-    S.px = clamp(S.px * f, 4, 140);
+  function captureView() {
+    return { scale: S.px, row: S.rowH, left: scroller.scrollLeft, y: scroller.scrollTop };
+  }
+
+  function setView(view, remember = true) {
+    if (remember) previousView = captureView();
+    S.px = view.scale;
+    S.rowH = view.row;
     updateSpacer();
-    scroller.scrollLeft = worldStep * S.px - anchorX;
+    scroller.scrollLeft = view.left;
+    scroller.scrollTop = view.y;
+    openingView = remember ? null : captureView();
     invalidate();
+  }
+
+  function fitView(selection = false, opening = false) {
+    if (!sizes.gw || !sizes.gh) return;
+    setView(pianoView({
+      width: sizes.gw, height: sizes.gh, steps: store.patternSteps(pat()), root: chan()?.rootPitch,
+      notes: selection && S.selection.size ? S.selection : notes(), selection, opening,
+    }), !opening);
+  }
+
+  function zoom(f, x = sizes.gw / 2, rowDelta = 0, y = sizes.gh / 2) {
+    setView(zoomPiano(captureView(), f, rowDelta, x, y));
   }
 
   // --------------------------------------------------------------- drawing
@@ -240,6 +282,9 @@ export function createPianoRoll(app) {
 
   function draw() {
     if (!sizes.gw) return;
+    const count = S.selection.size || notes().length;
+    const summary = `${pat().name} · ${count} note${count === 1 ? '' : 's'}${S.selection.size ? ' selected' : ''}`;
+    if (status.textContent !== summary) status.textContent = summary;
     const { lines } = timeGrid(scroller.scrollLeft, sizes.gw, S.px, BEAT(), BAR(), snap());
     drawGrid(lines);
     drawRuler(lines);
@@ -338,7 +383,7 @@ export function createPianoRoll(app) {
         roundRect(ctx, x + 0.5, y + 1.5, w - 1, rh - 3, 2);
         ctx.stroke();
         let textX = x + 4;
-        if (n.sl) { // slide notes: a ramp glyph at the front
+        if (n.sl && rh >= 9 && w >= 14) { // slide notes: a ramp glyph at the front
           ctx.fillStyle = sel ? '#14202a' : 'rgba(255,255,255,.9)';
           const gh = Math.min(rh - 5, 9);
           ctx.beginPath();
@@ -452,7 +497,7 @@ export function createPianoRoll(app) {
       ctx.fillRect(0, y, KEYS_W, rh);
       ctx.fillStyle = 'rgba(0,0,0,.35)';
       ctx.fillRect(0, Math.round(y + rh) - 1, KEYS_W, 1);
-      if (name) { ctx.fillStyle = T.keyText; ctx.fillText(name, 6, y + rh / 2 + 0.5); }
+      if (name && rh >= 11) { ctx.fillStyle = T.keyText; ctx.fillText(name, 6, y + rh / 2 + 0.5); }
     }
     ctx.strokeStyle = T.gridEdge;
     ctx.beginPath(); ctx.moveTo(KEYS_W - 0.5, 0); ctx.lineTo(KEYS_W - 0.5, sizes.gh); ctx.stroke();
@@ -611,8 +656,10 @@ export function createPianoRoll(app) {
     invalidate();
   });
 
+  scroller.addEventListener('pointerleave', () => { pointer = null; });
   scroller.addEventListener('pointermove', (e) => {
     const w = world(e);
+    pointer = { x: w.vx, y: w.vy };
     if (!drag) {
       // cursor hints
       const hit = onScrollbar(e) ? null : noteAt(w.x, w.y);
@@ -687,15 +734,11 @@ export function createPianoRoll(app) {
   }
 
   scroller.addEventListener('wheel', (e) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, world(e).vx);
-    } else if (e.altKey) {
-      e.preventDefault();
-      S.rowH = clamp(S.rowH + (e.deltaY < 0 ? 2 : -2), 10, 28);
-      updateSpacer();
-      invalidate();
-    }
+    if (!(e.ctrlKey || e.metaKey || e.altKey) || !e.deltaY) return;
+    e.preventDefault();
+    const { vx, vy } = world(e);
+    if (e.shiftKey || e.altKey) zoom(1, vx, e.deltaY < 0 ? 2 : -2, vy);
+    else zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, vx);
   }, { passive: false });
   scroller.addEventListener('scroll', invalidate);
   appearance.on('change', invalidate);
@@ -957,7 +1000,16 @@ export function createPianoRoll(app) {
     const sel = [...S.selection];
     const key = e.key.toLowerCase();
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
-    if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (!ctrl && !e.altKey && ['PageUp', 'PageDown'].includes(e.key)) {
+      handled();
+      zoom(e.key === 'PageUp' ? 1.3 : 1 / 1.3, pointer?.x);
+    } else if (!ctrl && !e.altKey && e.shiftKey && ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyZ'].includes(e.code)) {
+      handled();
+      const scale = { Digit1: 8, Digit2: 24, Digit3: 64 }[e.code];
+      if (scale) zoom(scale / S.px, pointer?.x);
+      else if (e.code === 'Digit4' && previousView) setView(previousView);
+      else fitView(e.code !== 'Digit4');
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (!sel.length) return;
       handled();
       store.checkpoint();
@@ -1035,13 +1087,30 @@ export function createPianoRoll(app) {
   // ---------------------------------------------------------------- wiring
   function refreshTitle() {
     const ch = chan();
-    win.setTitle(`Piano roll${ch ? ` — ${ch.name}` : ''}`);
+    chanBtn.setAttribute('aria-label', `Piano roll channel, ${ch?.name || 'none'}`);
     chanLabel.textContent = ch ? ch.name : '(no channel)';
     chanSwatch.style.background = ch ? ch.color : 'transparent';
   }
-  const onSelection = () => { S.selection.clear(); refreshTitle(); updateSpacer(); invalidate(); };
-  store.on('selection', onSelection);
-  store.on('project', onSelection);
+  let shownPattern = pat();
+  const onSelection = (reset = false) => {
+    S.selection.clear();
+    refreshTitle();
+    updateSpacer();
+    if (reset || shownPattern.id !== pat().id) {
+      previousView = null;
+      firstLayout = true;
+      if (win.visible) layout();
+    } else if (win.visible) {
+      const { low, high } = noteBounds(notes());
+      if (low <= high && ((MAX_PITCH - high) * S.rowH > scroller.scrollTop + sizes.gh || (PITCHES - low) * S.rowH < scroller.scrollTop)) {
+        scroller.scrollTop = centeredPitch((low + high) / 2, S.rowH, sizes.gh);
+      }
+    }
+    shownPattern = pat();
+    invalidate();
+  };
+  store.on('selection', () => onSelection());
+  store.on('project', (event) => onSelection(!event?.history));
   store.on('channels', () => { refreshTitle(); invalidate(); });
   store.on('notes', () => {
     // drop selected notes that no longer exist
@@ -1052,8 +1121,9 @@ export function createPianoRoll(app) {
   store.on('patterns', () => { refreshTitle(); updateSpacer(); invalidate(); });
   app.on('pianoJump', ({ step, pitch }) => {
     layout();
+    openingView = null;
     scroller.scrollLeft = step * S.px - sizes.gw / 2;
-    scroller.scrollTop = (PITCHES - 0.5 - (pitch ?? chan()?.rootPitch ?? 60)) * S.rowH - sizes.gh / 2;
+    scroller.scrollTop = centeredPitch(pitch ?? chan()?.rootPitch ?? 60, S.rowH, sizes.gh);
     invalidate();
   });
   app.on('snap', invalidate);

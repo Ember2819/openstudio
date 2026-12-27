@@ -90,12 +90,21 @@
 .pr-toolbar.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
 .pr-toolbar.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 .pr-sep { width: 1px; height: 20px; background: var(--line-soft); }
-.pr-chan { min-width: 150px; justify-content: flex-start; }
-.pr-chan .pr-chan-name { flex: 1; text-align: left; }
+.win[data-win=piano] { container: piano / inline-size; }
+.pr-chan { min-width: 120px; width: clamp(148px, 18cqi, 190px); font-weight: 500; font-size: 12px; height: 23px; justify-content: flex-start; }
+.pr-chan .pr-chan-name { flex: 1; text-align: left; text-overflow: ellipsis; overflow: hidden; }
+.pr-status { min-width: 0; color: var(--text-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.win-title-extra .pr-status { flex: 0 1 auto; }
+.pr-zoom .tbtn { background: transparent; border-color: transparent; }
+.pr-zoom .tbtn:hover { background: var(--hover); }
+.pr-zoom .pr-fit { width: auto; gap: 5px; padding: 0 6px; font-size: 11px; }
+@container piano (max-width: 600px) { .pr-status { display: none; } }
 .pr-toolbar .snap-dd { min-width: 106px; }
 
 .pr-main { flex: 1; min-height: 0; position: relative; display: grid; grid-template-columns: 84px minmax(0, 1fr); grid-template-rows: 22px minmax(0, 1fr) 86px; }
-.pr-corner { background: var(--grid-corner); border-right: 1px solid var(--grid-edge); border-bottom: 1px solid var(--grid-edge); }
+.pr-corner { display: flex; justify-content: space-between; align-items: center; padding: 0 9px; font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .08em; border: 0; background: var(--grid-corner); border-right: 1px solid var(--grid-edge); border-bottom: 1px solid var(--grid-edge); }
+.pr-corner:hover { color: var(--text); }
+.pr-corner .ico { width: 13px; }
 .pr-ruler, .pr-keys, .pr-vel, .pr-grid, .pl-ruler, .pl-grid { display: block; min-width: 0; min-height: 0; }
 .pr-ruler, .pr-keys { cursor: pointer; }
 .pr-gridwrap { position: relative; overflow: hidden; min-width: 0; min-height: 0; }
