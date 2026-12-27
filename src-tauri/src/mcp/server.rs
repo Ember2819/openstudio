@@ -1,6 +1,5 @@
-//! A small Model Context Protocol server over the "Streamable HTTP" transport. It is stateless (no sessions, no SSE
-//! stream): every POST carries one JSON-RPC message (or a batch) and is answered with plain JSON, which every MCP
-//! client is required to accept. It only knows about tools; what the tools do is supplied by a [`Backend`].
+//! Stateless MCP over Streamable HTTP. Each POST is answered with JSON.
+//! Older clients can negotiate with initialize and send legacy batches.
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -10,11 +9,13 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use futures_util::future::{join_all, BoxFuture};
+use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-const SUPPORTED_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+use super::protocol::{self, Protocol};
+
+const MAX_BATCH: usize = 128;
 const MAX_BODY: usize = 16 * 1024 * 1024;
 /// Beyond this we stop reading and drop the connection: nothing legitimate is that large.
 const DRAIN_CAP: usize = 64 * 1024 * 1024;
@@ -51,16 +52,21 @@ pub struct Server<B> {
     pub instructions: &'static str,
 }
 
-fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+pub(super) fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
 impl<B: Backend> Server<B> {
-    async fn run(&self, method: &str, params: Option<&Value>) -> Result<Value, RpcError> {
+    async fn run(&self, method: &str, params: Option<&Value>, protocol: Protocol) -> Result<Value, RpcError> {
         match method {
-            "initialize" => {
+            "server/discover" if protocol == Protocol::Modern => Ok(json!({
+                "supportedVersions": protocol::versions(),
+                "capabilities": { "tools": {} },
+                "instructions": self.instructions,
+            })),
+            "initialize" if protocol == Protocol::Legacy => {
                 let asked = params.and_then(|p| p.get("protocolVersion")).and_then(Value::as_str);
-                let version = asked.filter(|v| SUPPORTED_VERSIONS.contains(v)).unwrap_or(SUPPORTED_VERSIONS[0]);
+                let version = asked.filter(|v| protocol::LEGACY.contains(v)).unwrap_or(protocol::LEGACY[0]);
                 Ok(json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
@@ -69,12 +75,17 @@ impl<B: Backend> Server<B> {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": self.backend.list_tools().await? })),
+            "tools/list" => {
+                if params.is_some_and(|p| p.get("cursor").is_some()) {
+                    return Err(RpcError::new(INVALID_PARAMS, "Unknown tool cursor. Request tools/list without a cursor."));
+                }
+                Ok(json!({ "tools": self.backend.list_tools().await? }))
+            }
             "tools/call" => {
                 let name =
                     params.and_then(|p| p.get("name")).and_then(Value::as_str).ok_or_else(|| RpcError::new(INVALID_PARAMS, "tools/call needs a tool name"))?;
                 let args = match params.and_then(|p| p.get("arguments")) {
-                    None | Some(Value::Null) => json!({}),
+                    None => json!({}),
                     Some(args @ Value::Object(_)) => args.clone(),
                     Some(_) => return Err(RpcError::new(INVALID_PARAMS, "Tool arguments must be an object")),
                 };
@@ -84,22 +95,29 @@ impl<B: Backend> Server<B> {
         }
     }
 
-    /// The response to a message, or None for notifications and client responses.
-    async fn handle(&self, msg: &Value) -> Option<Value> {
-        let id = msg.get("id").cloned().unwrap_or(Value::Null);
-        // JSON-RPC ids are strings or numbers (absent for notifications); anything else is a protocol error
-        if !(id.is_null() || id.is_number() || id.is_string()) {
+    /// A notification is the only client request that needs no JSON reply.
+    async fn handle(&self, msg: &Value, protocol: Protocol) -> Option<Value> {
+        let id = msg.get("id").cloned();
+        if id.as_ref().is_some_and(|v| !v.is_number() && !v.is_string()) {
             return Some(rpc_error(Value::Null, INVALID_REQUEST, "The request id must be a string or a number"));
         }
-        if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-            return Some(rpc_error(id, INVALID_REQUEST, "Not a JSON-RPC 2.0 message"));
+        let method = msg.get("method").and_then(Value::as_str);
+        if msg["jsonrpc"] != "2.0" || method.is_none() || msg.get("result").is_some() || msg.get("error").is_some() {
+            return Some(rpc_error(id.unwrap_or(Value::Null), INVALID_REQUEST, "Expected a JSON-RPC 2.0 request or notification"));
         }
-        let method = msg.get("method").and_then(Value::as_str)?; // a response to a server request: we never send any
-        if id.is_null() {
-            return None; // a notification (initialized, cancelled, …)
+        let method = method?;
+        if msg.get("params").is_some_and(|p| !p.is_object()) {
+            return Some(rpc_error(id.unwrap_or(Value::Null), INVALID_PARAMS, "Request params must be an object"));
         }
-        Some(match self.run(method, msg.get("params")).await {
-            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        let id = id?;
+        Some(match self.run(method, msg.get("params"), protocol).await {
+            Ok(mut result) => {
+                if protocol == Protocol::Modern {
+                    result["resultType"] = json!("complete");
+                    result["_meta"]["io.modelcontextprotocol/serverInfo"] = json!({ "name": self.name, "version": self.version });
+                }
+                json!({ "jsonrpc": "2.0", "id": id, "result": result })
+            }
             Err(err) => rpc_error(id, err.code, &err.message),
         })
     }
@@ -167,19 +185,37 @@ async fn serve_request<B: Backend>(State(server): State<Arc<Server<B>>>, req: Re
     if data.len() > MAX_BODY {
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, INVALID_REQUEST, "Request too large");
     }
-    let out = match serde_json::from_slice::<Value>(&data) {
-        Err(_) => return refuse(StatusCode::BAD_REQUEST, PARSE, "Parse error"),
-        Ok(Value::Array(batch)) if batch.is_empty() => return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "Empty batch"),
-        Ok(Value::Array(batch)) => {
-            let replies: Vec<Value> = join_all(batch.iter().map(|m| server.handle(m))).await.into_iter().flatten().collect();
-            (!replies.is_empty()).then_some(Value::Array(replies))
-        }
-        Ok(msg) => server.handle(&msg).await,
+    let Ok(message) = serde_json::from_slice::<Value>(&data) else {
+        return refuse(StatusCode::BAD_REQUEST, PARSE, "Parse error");
     };
-    match out {
-        Some(out) => reply(StatusCode::OK, Some(out)),
-        None => reply(StatusCode::ACCEPTED, None),
-    }
+    let protocol = match protocol::validate(&parts.headers, &message) {
+        Ok(protocol) => protocol,
+        Err(err) => return reply(StatusCode::BAD_REQUEST, Some(err)),
+    };
+    let out = if let Value::Array(batch) = message {
+        if batch.is_empty() || batch.len() > MAX_BATCH {
+            return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "Expected 1 to 128 messages in a legacy batch");
+        }
+        // The webview serializes edits. Preserve order without filling its queue
+        // with hundreds of simultaneous calls that all share a timeout.
+        let mut replies = Vec::new();
+        for msg in &batch {
+            if let Some(response) = server.handle(msg, protocol).await {
+                replies.push(response);
+            }
+        }
+        (!replies.is_empty()).then_some(Value::Array(replies))
+    } else {
+        server.handle(&message, protocol).await
+    };
+    let Some(out) = out else { return reply(StatusCode::ACCEPTED, None) };
+    let status = match out["error"]["code"].as_i64() {
+        Some(METHOD_NOT_FOUND) if protocol == Protocol::Modern => StatusCode::NOT_FOUND,
+        Some(INVALID_REQUEST | INVALID_PARAMS) => StatusCode::BAD_REQUEST,
+        Some(INTERNAL) => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::OK,
+    };
+    reply(status, Some(out))
 }
 
 /// Listen on `port` (0 = any free one) of the loopback interface. Returns the port; serving goes on in the background.
@@ -282,6 +318,110 @@ mod tests {
             let res: Value = post(&url, json!({ "jsonrpc": "2.0", "id": id, "method": "ping" })).await.json().await.unwrap();
             assert_eq!((&res["error"]["code"], &res["id"]), (&json!(INVALID_REQUEST), &Value::Null));
         }
+    }
+
+    const CURRENT: &str = "2026-07-28";
+    const HEADERS: &[(&str, &str)] = &[("MCP-Protocol-Version", CURRENT), ("Mcp-Method", "tools/call"), ("Mcp-Name", "add")];
+
+    fn modern(method: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "id": 4, "method": method,
+            "params": { "_meta": {
+                "io.modelcontextprotocol/protocolVersion": CURRENT,
+                "io.modelcontextprotocol/clientCapabilities": {}
+            } }
+        })
+    }
+
+    #[tokio::test]
+    async fn discovery_and_calls_work_without_an_initialize_handshake() {
+        let url = start().await;
+        for method in ["server/discover", "tools/list", "ping"] {
+            let res = post_with(&url, modern(method), &[("MCP-Protocol-Version", CURRENT), ("Mcp-Method", method)]).await;
+            assert_eq!(res.status(), 200);
+            let body: Value = res.json().await.unwrap();
+            assert_eq!(body["id"], 4);
+            let result = &body["result"];
+            assert_eq!(result["resultType"], "complete");
+            assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["version"], "1.2.3");
+            if method == "server/discover" {
+                assert_eq!(result["supportedVersions"][0], CURRENT);
+                assert_eq!(result["supportedVersions"][1], "2025-11-25");
+                assert_eq!(result["capabilities"]["tools"], json!({}));
+                assert_eq!(result["instructions"], "Be nice.");
+            }
+            if method == "tools/list" {
+                assert_eq!(result["tools"][0]["name"], "add");
+            }
+        }
+        let mut add = modern("tools/call");
+        add["params"]["name"] = json!("add");
+        add["params"]["arguments"] = json!({"a": 2, "b": 7});
+        let value: Value = post_with(&url, &add, HEADERS).await.json().await.unwrap();
+        assert_eq!(value["result"]["structuredContent"]["sum"], 9);
+        // The same endpoint stays usable by a client that has negotiated a legacy version.
+        assert_eq!(rpc(&url, "ping", json!({})).await["result"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn metadata_must_agree_before_a_tool_can_run() {
+        let url = start().await;
+        let mut add = modern("tools/call");
+        add["params"]["name"] = json!("add");
+        add["params"]["arguments"] = json!({"a": 2, "b": 7});
+        for headers in [
+            &HEADERS[1..],
+            &HEADERS[0..2],
+            &[HEADERS[0], HEADERS[2]],
+            &[HEADERS[0], HEADERS[1], ("Mcp-Name", "fail")],
+            &[HEADERS[0], ("Mcp-Method", "ping"), HEADERS[2]],
+            &[HEADERS[0], HEADERS[1], ("Mcp-Name", "=?base64?!?=")],
+            &[("MCP-Protocol-Version", "2025-11-25"), HEADERS[1], HEADERS[2]],
+        ] {
+            let res = post_with(&url, &add, headers).await;
+            assert_eq!(res.status(), 400, "{headers:?}");
+            let body: Value = res.json().await.unwrap();
+            assert_eq!(body["id"], 4);
+            assert_eq!(body["error"]["code"], -32020);
+        }
+        let valid = [HEADERS[0], HEADERS[1], ("Mcp-Name", "=?base64?YWRk?=")];
+        assert_eq!(post_with(&url, &add, &valid).await.status(), 200);
+        add["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] = Value::Null;
+        let res = post_with(&url, &add, HEADERS).await;
+        assert_eq!(res.status(), 400);
+        assert_eq!(res.json::<Value>().await.unwrap()["error"]["code"], INVALID_PARAMS);
+    }
+
+    #[tokio::test]
+    async fn modern_version_and_method_errors_include_recovery_information() {
+        let url = start().await;
+        let mut body = modern("unknown");
+        let method = ("Mcp-Method", "unknown");
+        let res = post_with(&url, &body, &[HEADERS[0], method]).await;
+        assert_eq!(res.status(), 404);
+        assert_eq!(res.json::<Value>().await.unwrap()["error"]["code"], METHOD_NOT_FOUND);
+        body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2999-01-01");
+        let res = post_with(&url, &body, &[("MCP-Protocol-Version", "2999-01-01"), method]).await;
+        assert_eq!(res.status(), 400);
+        let value: Value = res.json().await.unwrap();
+        assert_eq!(value["error"]["code"], -32022);
+        assert_eq!(value["error"]["data"]["supported"][0], CURRENT);
+        assert_eq!(value["error"]["data"]["requested"], "2999-01-01");
+    }
+
+    #[tokio::test]
+    async fn invalid_envelopes_are_not_silently_treated_as_notifications() {
+        let url = start().await;
+        for invalid in [
+            json!({"jsonrpc":"2.0","id":1}),
+            json!({"jsonrpc":"2.0","id":2,"method":23}),
+            json!({"jsonrpc":"2.0","id":null,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":"bad"}),
+        ] {
+            let value: Value = post(&url, invalid).await.json().await.unwrap();
+            assert!(value["error"]["code"].is_number());
+        }
+        let bad = rpc(&url, "tools/list", json!({"cursor":"expired"})).await;
+        assert_eq!(bad["error"]["code"], INVALID_PARAMS);
     }
 
     #[tokio::test]

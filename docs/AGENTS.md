@@ -61,6 +61,17 @@ Help → *Agents (MCP server)…* (Settings → Agents) shows the live endpoint.
 | Another port (0 = any free one) | `--mcp-port=N` or `OPENSTUDIO_MCP_PORT=N` (the port is printed on start-up: `[mcp] listening on …`) |
 | Another URL for the stdio bridge | `--url …` or `OPENSTUDIO_MCP_URL` |
 
+### Protocol compatibility
+
+The same endpoint accepts [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+and the [earlier initialization handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
+The supported revisions are `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`.
+
+For direct calls using the 2026 revision, send one JSON-RPC message per POST. Include the protocol version
+and client capabilities in `params._meta`. Supply matching [HTTP headers](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+for the version, method and, on a tool call, the tool name. Call `server/discover` to read the supported versions
+and server instructions. The server checks this metadata before forwarding any edit to the project.
+
 ## Making a song: the producer workflow
 
 Agents get the best results by working like a producer, and the tools are built for that. You cannot hear what you

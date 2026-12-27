@@ -36,6 +36,31 @@ const ok = (name, cond, extra = '') => { results.push(cond); console.log(`${cond
 const client = new Client({ name: 'openstudio-e2e', version: '1.0.0' });
 let failed = true;
 try {
+  // Exercise modern per-request metadata against the same live endpoint as
+  // the handshake-based SDK client below.
+  async function modern(method, params = {}) {
+    const version = '2026-07-28';
+    const headers = {
+      'content-type': 'application/json', accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': version, 'mcp-method': method,
+      ...(params.name ? { 'mcp-name': params.name } : {}),
+    };
+    const _meta = {
+      'io.modelcontextprotocol/protocolVersion': version,
+      'io.modelcontextprotocol/clientInfo': { name: 'openstudio-e2e', version: '1' },
+      'io.modelcontextprotocol/clientCapabilities': {},
+    };
+    const res = await fetch(url, { method: 'POST', headers, signal: AbortSignal.timeout(45000),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'discover-test', method, params: { ...params, _meta } }) });
+    const body = await res.json();
+    if (!res.ok || body.error) throw new Error('MCP ' + method + ' failed: ' + JSON.stringify(body.error));
+    return body.result;
+  }
+  const info = await modern('server/discover');
+  ok('discovery advertises the server and compatible versions', info.supportedVersions.includes('2025-11-25') && info._meta['io.modelcontextprotocol/serverInfo'].name === 'openstudio');
+  const initialProject = await modern('tools/call', { name: 'get_project', arguments: {} });
+  ok('per-request tool calls return structured project data without initialization', initialProject.resultType === 'complete' && initialProject.structuredContent.patterns.length > 0);
+
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   const run = async (name, a = {}) => {
     // the app allows 5 minutes: a machine without a fast CPU takes a while to render a song
