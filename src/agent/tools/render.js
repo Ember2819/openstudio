@@ -7,7 +7,7 @@ import { exportStemFiles, stemName } from '../../audio/stem-export.js';
 import { MP3_BITRATES } from '../../audio/mp3.js';
 import { projectRevision } from '../revision.js';
 import { roleOf } from '../music/roles.js';
-import { busiestWindow, measure, stemSources, stemLabel } from '../stems.js';
+import { busiestWindow, measure, measureSources, stemSources, stemLabel } from '../stems.js';
 
 const MAX_SECONDS = 900;
 const OUTPUT = {
@@ -56,8 +56,9 @@ async function stemReport(app, win, plan) {
   const players = stemSources(store, win);
   const mix = await measure(app, settings);
   const rows = [];
-  for (const ch of players.slice(0, 24)) {
-    const m = await measure(app, { ...settings, only: ch, withSpectrum: true });
+  const levels = await measureSources(app, { ...settings, withSpectrum: true }, players.slice(0, 24));
+  for (const [i, m] of levels.entries()) {
+    const ch = players[i];
     rows.push({ ...stemLabel(ch), name: ch.name, role: ch.lane == null ? roleOf(ch) : 'audio', rmsDb: Math.round(m.rmsDb * 10) / 10, peakDb: Math.round(m.peakDb * 10) / 10, centroidHz: m.centroidHz, band: m.dominantBand, power: m.rms ** 2 });
   }
   const total = rows.reduce((s, r) => s + r.power, 0) || 1;

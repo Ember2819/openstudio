@@ -10,7 +10,7 @@ import { applyMixPlan } from './music/mixing.js';
 import { flattenSong } from './music/critique.js';
 import { roleOf } from './music/roles.js';
 import { MIX_ROLES } from './music/styles.js';
-import { busiestWindow, measure, stemSources, stemLabel } from './stems.js';
+import { busiestWindow, measure, measureSources, stemSources, stemLabel } from './stems.js';
 
 // A split pad kit needs one adjustment before the split. A shared insert
 // cannot be moved for just one of its inputs. Never fight a linked control.
@@ -132,11 +132,14 @@ async function calibrate(a, app, renderLevels, progress) {
   if (todo.length < stems.length) report.skippedSources = stems.length - todo.length;
   for (let pass = 0; pass < 2 && todo.length; pass++) {
     const adjustments = [];
+    const results = await measureSources(app, opts, todo, {
+      render: renderLevels,
+      onStart: (source, done) => progress(0.05 + 0.42 * (pass + done / todo.length), (pass ? 'Checking ' : 'Measuring ') + source.name),
+    });
     for (const [i, source] of todo.entries()) {
-      progress(0.05 + 0.42 * (pass + i / todo.length), (pass ? 'Checking ' : 'Measuring ') + source.name);
       const role = source.lane == null ? roleOf(source) : 'audio';
       const target = before.rmsDb + (MIX_ROLES[role]?.rel ?? -10);
-      const stem = await renderLevels(app, { ...opts, only: source });
+      const stem = results[i];
       const row = rows.get(source) ?? { ...stemLabel(source), name: source.name, role, changeDb: 0 };
       rows.set(source, row);
       if (stem.rmsDb < -70) { row.note = 'Silent in the measured bars'; continue; }

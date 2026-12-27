@@ -1,6 +1,7 @@
 // Offline measurement of single channels ("stems") for agents: render a stretch of the song once per channel and
 // report how loud, how bright and how much of the mix it is. Shared by render_audio (stems) and auto_mix.
 import { renderSteps } from '../audio/render.js';
+import { TempoMap } from '../tempo.js';
 import { clipMuted, playlistSolo } from '../timeline.js';
 import { flattenSong } from './music/critique.js';
 import { spectrum, BANDS } from './analysis.js';
@@ -92,6 +93,61 @@ export async function measure(app, { from, to, only = null, sampleRate = 22050, 
     }
   }
   return out;
+}
+
+// Each source still passes through its own returns and nonlinear master
+// chain. Running a few short, independent passes together keeps those
+// measurements intact without assuming that the master is a linear sum.
+function parallelism(store, { from, to, sampleRate = 22050 }, cores) {
+  const limit = Math.min(3, Math.max(1, cores - 1));
+  if (limit === 1) return 1;
+  // Each context needs an isolated project and note index, as well as
+  // output samples. Leave room for the active session and its audio graph.
+  const p = store.project;
+  let events = p.playlist.clips.length;
+  for (const auto of p.automations) events += auto.points.length;
+  for (const pat of p.patterns) for (const notes of Object.values(pat.notes)) events += notes.length;
+  if (events > 50000) return 1;
+  const tempo = new TempoMap(store);
+  const bytes = (tempo.timeAt(to) - tempo.timeAt(from) + 2) * sampleRate * 8;
+  return Math.max(1, Math.min(limit, Math.floor(24 * 1024 * 1024 / bytes)));
+}
+
+export async function measureSources(app, settings, sources, {
+  render = measure, onStart, cores = globalThis.navigator?.hardwareConcurrency || 2,
+} = {}) {
+  const { signal } = app;
+  signal?.throwIfAborted();
+  if (!sources.length) return [];
+  const count = sources.length === 1 ? 1 : Math.min(sources.length, parallelism(app.store, settings, cores));
+  const local = new AbortController();
+  const abort = () => local.abort(signal.reason);
+  signal?.addEventListener('abort', abort, { once: true });
+  const context = { ...app, signal: local.signal };
+  const rows = [];
+  let next = 0, done = 0;
+  async function run() {
+    while (next < sources.length) {
+      local.signal.throwIfAborted();
+      const i = next++;
+      onStart?.(sources[i], done);
+      rows[i] = await render(context, { ...settings, only: sources[i] });
+      done++;
+    }
+  }
+  const tasks = Array.from({ length: count }, run);
+  try {
+    await Promise.all(tasks);
+    signal?.throwIfAborted();
+    return rows;
+  } catch (error) {
+    // Do not let a failed or stale measurement keep other graphs alive.
+    local.abort(error);
+    await Promise.allSettled(tasks);
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
 }
 
 export { BANDS };
