@@ -32,23 +32,33 @@ export const describeTools = (tools = TOOLS) => tools.map(({ name, title, descri
 export async function runTool(app, name, args = {}, tools = TOOLS) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) return { ok: false, error: `Unknown tool: ${name}` };
-  const problem = validate(tool.inputSchema, args);
-  if (problem) return { ok: false, error: `Invalid arguments for ${name}: ${problem}` };
   try {
+    app.signal?.throwIfAborted();
+    const problem = validate(tool.inputSchema, args);
+    if (problem) return { ok: false, error: `Invalid arguments for ${name}: ${problem}` };
     const value = await tool.run(args, app);
     // plain JSON only: results cross the bridge to the native side and become MCP text content
     return { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
   } catch (err) {
-    if (!(err instanceof ToolError)) console.error(`[agent] ${name} failed`, err);
+    if (app.signal?.aborted || err.name === 'AbortError') return { ok: false, error: 'Request cancelled' };
+    if (!(err instanceof ToolError || err instanceof RangeError)) console.error(`[agent] ${name} failed`, err);
     return { ok: false, error: err?.message || String(err) };
   }
 }
 
-function fileAccess(api) {
+function fileAccess(api, signal) {
   return {
-    read: (path) => api.readFile(path).catch((e) => { throw new ToolError(e.message); }),
+    async read(path) {
+      signal?.throwIfAborted();
+      const data = await api.readFile(path).catch((e) => { throw new ToolError(e.message); });
+      signal?.throwIfAborted();
+      return data;
+    },
     exportBatch: api.exportBatch,
-    write: (path, data, batch) => api.writeFile(path, data, batch).catch((e) => { throw new ToolError(e.message); }),
+    write(path, data, batch) {
+      signal?.throwIfAborted();
+      return api.writeFile(path, data, batch).catch((e) => { throw new ToolError(e.message); });
+    },
   };
 }
 
@@ -67,10 +77,14 @@ export async function installAgent(app) {
   // one call at a time: tools edit shared state and some (render) are async
   let queue = Promise.resolve();
   app.agent = agent;
-  await api.register(describeTools(), (name, args) => {
+  await api.register(describeTools(), (name, args, signal) => {
+    const session = app.store.session;
     const job = queue.then(async () => {
+      if (signal?.aborted) return { ok: false, error: 'Request cancelled' };
+      if (session !== app.store.session) return { ok: false, error: 'The project changed while this request was queued. Read the current project and try again.' };
+      const context = Object.assign(Object.create(app), { signal, files: fileAccess(api, signal) });
       agent.emit('activity', { name, running: true });
-      const res = await runTool(app, name, args);
+      const res = await runTool(context, name, args);
       agent.calls++;
       agent.emit('activity', { name, running: false, ok: res.ok });
       return res;

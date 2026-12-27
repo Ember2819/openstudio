@@ -34,7 +34,7 @@ export function busiestWindow(store, bars = 4) {
  */
 export async function measure(app, { from, to, only = null, sampleRate = 22050, withSpectrum = false, unlimited = false }) {
   const store = app.store.renderCopy({ solo: only?.id });
-  const buf = await renderSteps(store, to, { from, tail: 1, sampleRate, configure: unlimited ? (engine) => engine.bypassLimiter() : undefined });
+  const buf = await renderSteps(store, to, { from, signal: app.signal, tail: 1, sampleRate, configure: unlimited ? (engine) => engine.bypassLimiter() : undefined });
   const out = levelsOf(buf);
   if (withSpectrum && out.peakDb > -80) {
     const L = buf.getChannelData(0), R = buf.getChannelData(1);

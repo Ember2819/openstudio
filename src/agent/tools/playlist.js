@@ -110,6 +110,7 @@ export const tools = [
         } else if (c.type === 'audio') {
           if (!store.samples.has(c.sample)) fail(`${at}: no sample with id ${c.sample} — use import_sample`);
           const buf = await engine.ensureSample(c.sample);
+          app.signal?.throwIfAborted();
           if (project !== store.project) fail('The project changed while decoding clips. Try again.');
           if (!buf) fail(`${at}: sample ${c.sample} could not be decoded`);
           planned.push({ type: 'audio', sampleId: c.sample, len: Math.max(0.25, transport.tempo.stepsForDuration(c.start, buf.duration) - (c.offset ?? 0)), ...(c.gain !== undefined ? { gain: c.gain } : {}) });
@@ -175,7 +176,7 @@ export const tools = [
       if (a.action === 'group' && sel.length < 2) fail('Select at least two distinct clips to group');
       if (a.action === 'render_to_audio') {
         // renders first, then makes its own single undo step
-        const clip = await app.actions.renderClipsToAudio(sel.map((c) => c.id));
+        const clip = await app.actions.renderClipsToAudio(sel.map((c) => c.id), app.signal);
         if (!clip) fail('Nothing to render: pick pattern or audio clips');
         return { added: [clipInfo(clip)], muted: sel.map((c) => c.id) };
       }

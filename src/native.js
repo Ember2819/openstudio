@@ -104,10 +104,20 @@ if (tauri) {
     // MCP (src/agent): the native side hosts the server, the page owns the project and runs the tools
     agent: {
       info: () => call('agent_info'),
-      register: (tools, handler) => call('agent_register', {
-        tools,
-        onCall: listen(async ({ id, name, args }) => call('agent_result', { id, result: await handler(name, args) })),
-      }),
+      register: (tools, handler) => {
+        const jobs = new Map();
+        const onCall = listen(async ({ type, id, name, args }) => {
+          if (type === 'cancel') { jobs.get(id)?.abort(); return; }
+          const controller = new AbortController();
+          jobs.set(id, controller);
+          let result;
+          try { result = await handler(name, args, controller.signal); }
+          catch (err) { result = { ok: false, error: err?.message || 'The request failed.' }; }
+          finally { jobs.delete(id); }
+          if (!controller.signal.aborted) await call('agent_result', { id, result });
+        });
+        return call('agent_register', { tools, onCall });
+      },
       readFile: (path) => call('agent_read_file', { path }),
       exportBatch,
       writeFile: (path, data, batch) => send('agent_write_file', data, { path, batch }),

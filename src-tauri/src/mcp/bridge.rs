@@ -32,10 +32,10 @@ pub struct Info {
 }
 
 #[derive(Clone, Serialize)]
-pub struct Call {
-    id: u64,
-    name: String,
-    args: Value,
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Call {
+    Run { id: u64, name: String, args: Value },
+    Cancel { id: u64 },
 }
 
 pub struct Agents {
@@ -46,6 +46,25 @@ pub struct Agents {
     page: Mutex<Option<Channel<Call>>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
     next_id: AtomicU64,
+}
+
+// The HTTP request may disappear while waiting on the page. A guard also
+// covers the timeout path, which must release pending entries and stop queued
+// commands from editing the project after the caller has given up.
+struct PendingCall<'a> {
+    agents: &'a Agents,
+    id: u64,
+}
+
+impl Drop for PendingCall<'_> {
+    fn drop(&mut self) {
+        let abandoned = self.agents.pending.lock().unwrap().remove(&self.id).is_some();
+        if abandoned {
+            if let Some(page) = &*self.agents.page.lock().unwrap() {
+                let _ = page.send(Call::Cancel { id: self.id });
+            }
+        }
+    }
 }
 
 impl Default for Agents {
@@ -77,15 +96,15 @@ impl Agents {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
+        let _pending = PendingCall { agents: self, id };
         let sent = match &*self.page.lock().unwrap() {
-            Some(page) => page.send(Call { id, name: name.into(), args }).map_err(|e| e.to_string()),
+            Some(page) => page.send(Call::Run { id, name: name.into(), args }).map_err(|e| e.to_string()),
             None => Err("The OpenStudio window is not open".into()),
         };
         let res = match sent {
             Ok(()) => timeout(CALL_TIMEOUT, rx).await,
             Err(err) => Ok(Ok(Err(err))),
         };
-        self.pending.lock().unwrap().remove(&id);
         match res {
             Ok(Ok(res)) => res,
             Ok(Err(_)) => Err("OpenStudio is closing".into()),
@@ -263,6 +282,34 @@ mod tests {
         assert_eq!(call_result(&json!({ "ok": true }))["content"][0]["text"], "OK");
         assert!(call_result(&json!({ "ok": true, "value": [1] })).get("structuredContent").is_none());
         assert_eq!(call_result(&json!({ "ok": false, "error": "nope" })), tool_error("nope"));
+    }
+
+    #[tokio::test]
+    async fn abandoning_a_request_cancels_its_page_call_and_releases_it() {
+        let agents = Agents::default();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        *agents.page.lock().unwrap() = Some(Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(payload) = body {
+                tx.send(serde_json::from_str::<Value>(&payload).unwrap()).unwrap();
+            }
+            Ok(())
+        }));
+        let mut job = Box::pin(agents.call_page("render_audio", json!({})));
+        assert!(futures_util::poll!(&mut job).is_pending());
+        let run = rx.try_recv().unwrap();
+        assert_eq!(run["name"], "render_audio");
+        assert_eq!(run["type"], "run");
+        drop(job);
+        assert_eq!(rx.try_recv().unwrap(), json!({ "type": "cancel", "id": run["id"] }));
+        assert!(agents.pending.lock().unwrap().is_empty());
+
+        // A completed call already has its sender removed and won't be cancelled.
+        let mut job = Box::pin(agents.call_page("get_project", json!({})));
+        assert!(futures_util::poll!(&mut job).is_pending());
+        let id = rx.try_recv().unwrap()["id"].as_u64().unwrap();
+        agents.pending.lock().unwrap().remove(&id).unwrap().send(Ok(json!({"ok":true}))).unwrap();
+        assert!(job.await.is_ok());
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

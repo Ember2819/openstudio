@@ -4,7 +4,7 @@ import { analyze, BANDS } from '../analysis.js';
 import { TempoMap } from '../../tempo.js';
 import { renderSteps } from '../../audio/render.js';
 import { exportStemFiles } from '../../audio/stem-export.js';
-import { encodeWav } from '../../audio/wav.js';
+import { encodeWavAsync } from '../../audio/wav.js';
 import { encodeFlac } from '../../audio/flac.js';
 import { encodeMp3 } from '../../audio/mp3.js';
 import { roleOf } from '../music/roles.js';
@@ -61,7 +61,7 @@ export const tools = [
       if (new TempoMap(store).timeAt(steps) + (a.tail ?? 2) > MAX_SECONDS) fail(`The song is longer than ${MAX_SECONDS} s`);
       const dir = a.dir.replace(/[\\/]+$/, '');
       return exportStemFiles(store, steps, tracks, {
-        tail: a.tail ?? 2, exportBatch: app.files.exportBatch,
+        tail: a.tail ?? 2, signal: app.signal, exportBatch: app.files.exportBatch,
         write: (name, data, batch) => app.files.write(`${dir}/${name}`, data, batch),
       });
     },
@@ -94,7 +94,8 @@ export const tools = [
       const seconds = tempo.timeAt(steps) + (a.tail ?? 2);
       if (seconds > MAX_SECONDS) fail(`That would be ${Math.round(seconds)} s of audio; the limit is ${MAX_SECONDS} s`);
       const sampleRate = a.sampleRate ?? 44100;
-      const rendered = await renderSteps(store, steps, { tail: a.tail ?? 2, sampleRate });
+      const { signal } = app;
+      const rendered = await renderSteps(store, steps, { tail: a.tail ?? 2, sampleRate, signal });
       const stepDur = 60 / proj.bpm / 4;
       const at = (step) => (scope === 'song' ? tempo.timeAt(step) : step * stepDur);
       const result = {
@@ -106,8 +107,13 @@ export const tools = [
           to: a.toStep === undefined ? undefined : at(a.toStep),
         }),
       };
-      if (a.path) result.path = await app.files.write(a.path, /\.flac$/i.test(a.path) ? await encodeFlac(rendered) : /\.mp3$/i.test(a.path) ? await encodeMp3(rendered, { bitrate: 320 }) : encodeWav(rendered));
-      if (a.stems) result.stems = await stemReport({ store }, a, steps, proj.channels);
+      if (a.stems) result.stems = await stemReport({ store, signal }, a, steps, proj.channels);
+      if (a.path) {
+        const data = /\.flac$/i.test(a.path) ? await encodeFlac(rendered, { signal })
+          : /\.mp3$/i.test(a.path) ? await encodeMp3(rendered, { bitrate: 320, signal }) : await encodeWavAsync(rendered, { signal });
+        signal?.throwIfAborted();
+        result.path = await app.files.write(a.path, data);
+      }
       return result;
     },
   },

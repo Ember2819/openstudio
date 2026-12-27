@@ -23,6 +23,7 @@ function guardUnsaved(app, force, what) {
 const setTitle = (app) => globalThis.window?.studioAPI?.setTitle(`${app.store.dirty ? '*' : ''}${app.store.project.name} — OpenStudio`);
 
 function checkOpen(app, unchanged) {
+  app.signal?.throwIfAborted();
   guardRecording(app);
   if (!unchanged()) fail('The project changed while opening the file. Review the current project and try again.');
 }
@@ -35,6 +36,7 @@ async function openFlp(app, path, unchanged) {
   for (const ref of flpSamplePaths(flp)) {
     const base = ref.split(/[\\/]/).pop();
     for (const candidate of [ref, `${dir}/${base}`, `${dir}/Samples/${base}`]) {
+      app.signal?.throwIfAborted();
       if (candidate.includes('%')) continue;
       try { samples.set(ref, { name: base, data: await app.files.read(candidate) }); break; } catch { /* try the next place */ }
     }
@@ -164,6 +166,7 @@ export const tools = [
       const { session } = store;
       let parsed;
       try { parsed = parseMidi(await app.files.read(a.path)); } catch (err) { fail(`Could not read MIDI file: ${err.message}`); }
+      app.signal?.throwIfAborted();
       if (session !== store.session) fail('The project changed while importing MIDI.');
       const name = a.path.split(/[\\/]/).pop().replace(/\.(mid|midi|rmi)$/i, '');
       let pat;

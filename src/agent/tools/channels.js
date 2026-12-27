@@ -16,8 +16,9 @@ function mixerIndex(v) {
   return v;
 }
 
-function checkProject(store, project) {
-  if (store.project !== project) fail('The project changed during the sample operation. Read the project and try again.');
+function checkProject(app, project) {
+  app.signal?.throwIfAborted();
+  if (app.store.project !== project) fail('The project changed during the sample operation. Read the project and try again.');
 }
 
 async function readSample(app, path, project) {
@@ -26,7 +27,7 @@ async function readSample(app, path, project) {
   let sample;
   try { sample = await decodeImport(app.engine, { name, data }); }
   catch (err) { fail(err.message); }
-  checkProject(app.store, project);
+  checkProject(app, project);
   return sample;
 }
 
@@ -297,7 +298,7 @@ export const tools = [
         slices = list;
       }
       if (a.toPattern && slices && !store.samples.get(ch.sampleId)?.buffer) await app.engine.ensureSample(ch.sampleId);
-      checkProject(store, project);
+      checkProject(app, project);
       if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
       edit(store, () => {
         if (slices) ch.slices = slices; else delete ch.slices;
@@ -343,7 +344,7 @@ export const tools = [
           let root = z.root === undefined ? null : parsePitch(z.root);
           if (root == null) {
             const buf = sample.buffer ?? await app.engine.ensureSample(z.sample);
-            checkProject(store, project);
+            checkProject(app, project);
             root = guessRoot(sample.name, buf?.getChannelData ? buf.getChannelData(0) : null, buf?.sampleRate ?? 44100, 60);
           }
           const zone = { sampleId: z.path ? 0 : z.sample, root };
@@ -362,7 +363,7 @@ export const tools = [
         }
         if (!validZones(zones)) fail('Each zone needs lo <= hi, keys 0-127 and velocities 0-1');
       }
-      checkProject(store, project);
+      checkProject(app, project);
       if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
       edit(store, () => {
         if (zones) {

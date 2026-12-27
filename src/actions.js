@@ -103,11 +103,14 @@ export function createActions(app) {
     return false;
   }
 
-  async function exportProgress(title, run) {
+  async function exportProgress(title, run, external) {
     app.toolbar?.setBusy?.(title + '…');
     const dlg = progressDialog(title, 'Preparing…');
     const controller = new AbortController();
-    dlg.done.then(() => controller.abort());
+    const cancel = () => controller.abort();
+    dlg.done.then(cancel);
+    if (external?.aborted) cancel();
+    else external?.addEventListener('abort', cancel, { once: true });
     const progress = (label, start = 0, share = 1) => (fraction) => {
       dlg.set(start + fraction * share, `${label}… ${Math.round(fraction * 100)}%`);
     };
@@ -117,6 +120,7 @@ export function createActions(app) {
       if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
       return null;
     } finally {
+      external?.removeEventListener('abort', cancel);
       dlg.close();
       app.toolbar?.setBusy?.(null);
     }
@@ -502,7 +506,7 @@ export function createActions(app) {
      * Render playlist clips (pattern or audio) to one new audio clip, like FL Studio's "consolidate": it plays exactly
      * as before (through the mixer and master), the originals are muted, and it is one undo step.
      */
-    async renderClipsToAudio(ids) {
+    async renderClipsToAudio(ids, external) {
       const proj = store.project;
       const sel = proj.playlist.clips.filter((c) => ids.includes(c.id) && c.type !== 'auto');
       if (!sel.length) return null;
@@ -519,8 +523,8 @@ export function createActions(app) {
         });
         const data = await encodeWavAsync(buf, { float: true, signal, onProgress: progress('Encoding WAV', 0.85, 0.15) });
         return { buf, data };
-      });
-      if (!result) return null;
+      }, external);
+      if (!result || external?.aborted) return null;
       const { buf, data } = result;
       if (store.project !== proj || !unchanged() || sel.some((c) => !proj.playlist.clips.includes(c))) {
         messageDialog('Render to audio', 'The arrangement changed during rendering. Your edits are safe. Render the clips again to include them.');
