@@ -23,7 +23,7 @@ export class AgentSession extends Emitter {
     this.warning = '';
     this.emit('access');
     try {
-      const error = await this.api.setAccess(mode);
+      const error = await this.api.setAccess(mode, this.access);
       this.access = mode;
       if (error) this.warning = 'Changed for this session only. Select the mode again to retry saving.';
     } catch (err) {

@@ -158,8 +158,11 @@ Live Playlist edits replace affected pending notes and cancel stale controls in 
 ## Agents (`src/agent/`, `src-tauri/src/mcp/`)
 The native server handles protocol negotiation, discovery and HTTP request lifetimes. `context.rs`
 maps resource URIs to fixed project queries and builds static review prompts. `bridge.rs` applies
-the profile's `access.rs` policy to calls, including screenshots and resource reads. Changing modes
-cancels outstanding calls. Recent activity holds timing, tool names and outcomes in memory.
+the profile's `access.rs` policy to calls, including screenshots and resource reads. It sends the
+authorizing mode with each page request. Changing modes aborts the active and queued page jobs
+together. This prevents the next edit from starting between individual cancellation messages.
+The page rejects late requests from the previous mode. Recent activity holds timing, tool names
+and outcomes in memory.
 
 The page registers tool definitions and runs calls against the same `Store`, `Transport` and `Engine`
 as the desktop. `src/agent/index.js` validates arguments and propagates cancellation. `revision.js`

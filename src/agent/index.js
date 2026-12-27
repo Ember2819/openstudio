@@ -83,7 +83,10 @@ export async function installAgent(app) {
 
   // one call at a time: tools edit shared state and some (render) are async
   let queue = Promise.resolve();
-  await api.register(describeTools(), (name, args, signal) => {
+  await api.register(describeTools(), (name, args, signal, access) => {
+    // A Run sent under the previous mode can still be in transit when
+    // Settings cancels the local queue. Never adopt it into the new one.
+    if (agent.saving || access !== agent.access) return { ok: false, error: 'Request cancelled because MCP access changed.' };
     const session = app.store.session;
     const job = queue.then(async () => {
       if (signal?.aborted) return { ok: false, error: 'Request cancelled' };

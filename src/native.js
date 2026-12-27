@@ -59,6 +59,7 @@ const fileOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'ba
 const byName = (a, b) => (a.dir === b.dir ? fileOrder.compare(a.name, b.name) || a.name.localeCompare(b.name) : a.dir ? -1 : 1);
 
 if (tauri) {
+  const jobs = new Map();
   window.studioAPI = {
     testRun: !!window.__OPENSTUDIO__?.testRun,
     saveProject: ({ text, ...meta }) => send('project_save', text, meta),
@@ -105,20 +106,29 @@ if (tauri) {
     // MCP (src/agent): the native side hosts the server, the page owns the project and runs the tools
     agent: {
       info: () => call('agent_info'),
-      setAccess: (access) => call('agent_set_access', { access }),
+      setAccess: (access, previous) => {
+        // Native cancels one request per message. Finishing the active job
+        // can run the next queued edit between those messages, so abort the
+        // whole queue in this turn, before any of its promises can resume.
+        const update = call('agent_set_access', { access });
+        if (access !== previous) for (const job of jobs.values()) job.abort();
+        return update;
+      },
       register: (tools, handler, activity) => {
-        const jobs = new Map();
-        const onCall = listen(async ({ type, id, name, args, status }) => {
+        const onCall = listen(async ({ type, id, name, args, status, access }) => {
           if (type === 'activity') { activity({ id, name, status }); return; }
-          if (type === 'cancel') { jobs.get(id)?.abort(); return; }
+          if (type === 'cancel') { jobs.get(id)?.abort(); jobs.delete(id); return; }
           if (type !== 'run') return;
           const controller = new AbortController();
           jobs.set(id, controller);
           let result;
-          try { result = await handler(name, args, controller.signal); }
+          try { result = await handler(name, args, controller.signal, access); }
           catch (err) { result = { ok: false, error: err?.message || 'The request failed.' }; }
-          finally { jobs.delete(id); }
-          if (!controller.signal.aborted) await call('agent_result', { id, result });
+          // A client that disconnected needs no reply. For a local abort
+          // still answer in case the native mode change itself failed.
+          if (!jobs.delete(id)) return;
+          if (controller.signal.aborted) result = { ok: false, error: 'Request cancelled because MCP access changed.' };
+          await call('agent_result', { id, result });
         });
         return call('agent_register', { tools, onCall });
       },

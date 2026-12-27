@@ -57,6 +57,7 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 - Stopped the shortcut editor from recording the next key after leaving Settings. Added lookup
   by command or shortcut in **Settings → Keys** and preserved numeric keypad + bindings.
 - Kept cancelled renders, stale selections and provisional agent edits from replacing newer work.
+- Switching MCP access now cancels queued edits together with the active request.
 
 ## [2.1.0]
 

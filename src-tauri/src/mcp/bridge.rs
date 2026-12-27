@@ -36,7 +36,7 @@ pub struct Info {
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Call {
-    Run { id: u64, name: String, args: Value },
+    Run { id: u64, name: String, args: Value, access: Access },
     Cancel { id: u64 },
     Activity { id: u64, name: String, status: &'static str },
 }
@@ -163,7 +163,7 @@ impl Agents {
                 if name == "screenshot" {
                     capture.await
                 } else {
-                    self.call_page(id, name, args).await.map(|res| call_result(&res))
+                    self.call_page(id, name, args, mode).await.map(|res| call_result(&res))
                 }
             } => result.unwrap_or_else(|err| tool_error(&err)),
         };
@@ -171,12 +171,12 @@ impl Agents {
         Ok(result)
     }
 
-    async fn call_page(&self, id: u64, name: &str, args: Value) -> Result<Value, String> {
+    async fn call_page(&self, id: u64, name: &str, args: Value, access: Access) -> Result<Value, String> {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
         let _pending = PendingCall { agents: self, id };
         let sent = match &*self.page.lock().unwrap() {
-            Some(page) => page.send(Call::Run { id, name: name.into(), args }).map_err(|e| e.to_string()),
+            Some(page) => page.send(Call::Run { id, name: name.into(), args, access }).map_err(|e| e.to_string()),
             None => Err("The OpenStudio window is not open".into()),
         };
         let res = match sent {
@@ -410,6 +410,7 @@ mod tests {
         let run = rx.try_recv().unwrap();
         assert_eq!(run["type"], "run");
         assert_eq!(run["id"], start["id"]);
+        assert_eq!(run["access"], "inspect");
         agents.set_access(Access::Inspect);
         assert!(futures_util::poll!(&mut job).is_pending());
         agents.set_access(Access::Paused);
@@ -440,7 +441,7 @@ mod tests {
             }
             Ok(())
         }));
-        let mut job = Box::pin(agents.call_page(1, "render_audio", json!({})));
+        let mut job = Box::pin(agents.call_page(1, "render_audio", json!({}), Access::Edit));
         assert!(futures_util::poll!(&mut job).is_pending());
         let run = rx.try_recv().unwrap();
         assert_eq!(run["name"], "render_audio");
@@ -450,7 +451,7 @@ mod tests {
         assert!(agents.pending.lock().unwrap().is_empty());
 
         // A completed call already has its sender removed and won't be cancelled.
-        let mut job = Box::pin(agents.call_page(2, "get_project", json!({})));
+        let mut job = Box::pin(agents.call_page(2, "get_project", json!({}), Access::Edit));
         assert!(futures_util::poll!(&mut job).is_pending());
         let id = rx.try_recv().unwrap()["id"].as_u64().unwrap();
         agents.pending.lock().unwrap().remove(&id).unwrap().send(Ok(json!({"ok":true}))).unwrap();
@@ -462,9 +463,9 @@ mod tests {
     async fn a_reload_fails_the_calls_in_flight() {
         let agents = Agents::default();
         *agents.page.lock().unwrap() = Some(Channel::new(|_| Ok(())));
-        let (res, ()) = tokio::join!(agents.call_page(3, "render", json!({})), async { agents.page_loading() });
+        let (res, ()) = tokio::join!(agents.call_page(3, "render", json!({}), Access::Edit), async { agents.page_loading() });
         assert!(res.unwrap_err().contains("reloaded"));
-        assert!(agents.call_page(3, "render", json!({})).await.unwrap_err().contains("not open"));
+        assert!(agents.call_page(3, "render", json!({}), Access::Edit).await.unwrap_err().contains("not open"));
         assert!(agents.pending.lock().unwrap().is_empty());
     }
 }
