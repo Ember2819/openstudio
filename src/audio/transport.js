@@ -5,6 +5,7 @@ import { automationLanes, channelAt, scheduleControls } from './automation-playb
 import { playlistSources, preparePlaylist, refreshPlaylist } from './playlist-live.js';
 import { TempoMap } from '../tempo.js';
 import { NoteRecorder, patternLocation, RECORD_TIMING } from './record-notes.js';
+import { notesAtSeek, resumeNotes } from './note-chase.js';
 import { secondsBetween, startAudioClip } from './cliptime.js';
 
 const LOOKAHEAD = 0.12; // seconds scheduled ahead
@@ -76,7 +77,7 @@ function noteIndex(store, pat, gen) {
  * Fire everything that starts on `step`: notes, audio clips, automation. Shared by live playback and
  * offline export. opts: { metronome, first, lengths, from, to } — `first` is true on the first step after a
  * start/seek/loop jump, so audio clips that are already running get started part-way in. `from` is a
- * fractional song position when playback resumes part-way into `step`: notes behind it are skipped and the
+ * fractional song position when playback resumes part-way into `step`. Held instruments resume and the
  * rest keep their exact timing, so Play continues where Pause left off instead of re-playing the step. `to` is
  * a fractional song position inside `step` where playback leaves it (a loop end that is not on a step): nothing
  * from there on is played. `lengths` is an optional Map the caller may keep for a short while (a scheduling tick, a
@@ -166,14 +167,22 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   // An empty arrangement can preview the edited pattern. Muting the last
   // clip or track must leave silence, including during live playback.
   const songFallback = proj.mode === 'song' && !engine.offline && !opts.only && !proj.playlist.clips.length;
-  if (proj.mode === 'pattern' || songFallback) {
+  const pattern = proj.mode === 'pattern' || songFallback;
+  if (!pattern) {
+    lanes = automationLanes(store, gen, engine.preMaster);
+    if (!opts.refill) scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
+  }
+  if (opts.first && step + over > 0) {
+    const events = opts.carry ?? notesAtSeek(store, step + over, sd, tempo, {
+      only: opts.only, fallback: songFallback, playHeld: opts.playHeld,
+    });
+    resumeNotes(store, engine, lanes, events, time, opts.until);
+  }
+  if (pattern) {
     const pat = store.currentPattern;
     if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, stepEnd);
     return;
   }
-
-  lanes = automationLanes(store, gen, engine.preMaster);
-  if (!opts.refill) scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
 
   const solo = playlistSolo(proj);
   for (const original of proj.playlist.clips) {
@@ -223,6 +232,7 @@ export class Transport extends Emitter {
     this.pending = null;
     this.count = null;
     this.metronome = false;
+    this.playHeld = globalThis.localStorage?.getItem('openstudio.playHeld') !== '0';
     this.loopEnabled = false;
     this.punch = false;
     this.punchEnd = null;
@@ -305,6 +315,11 @@ export class Transport extends Emitter {
   }
 
   setMetronome(on) { this.metronome = on; this.emit('change'); }
+  setPlayHeld(on) {
+    this.playHeld = !!on;
+    globalThis.localStorage?.setItem('openstudio.playHeld', on ? '1' : '0');
+    this.emit('change');
+  }
   setLoop(on) { this.loopEnabled = on; this.emit('change'); }
 
   get hasRange() {
@@ -612,6 +627,7 @@ export class Transport extends Emitter {
       if (this.nextTime >= horizon) return;
     }
     this._lengths = new Map(); // valid for this tick only: the user may edit patterns between ticks
+    this._repeat = null;
     let songEnd = null; // the playlist end, looked up once per tick
     while (this.nextTime < horizon) {
       // where playback leaves this step early: a loop end that is not on a step
@@ -644,6 +660,7 @@ export class Transport extends Emitter {
           // under the next one (each loop pass stacked another copy of a clip that spans the loop end)
           wrapped = !this.jumped;
           this.engine.cutAudio?.(this.nextTime);
+          this.engine.cutHeld?.(this.nextTime);
           this._point(wrap);
         }
         // where the song continues somewhere else (loop recording splits takes there); a resume part-way
@@ -685,9 +702,21 @@ export class Transport extends Emitter {
   }
 
   _scheduleStep(step, time, dur, to = null) {
+    // A short loop can wrap several times in one lookahead. Inspect the
+    // notes once for each distinct entry point in this scheduling tick.
+    let carry;
+    const pos = this.from ?? step;
+    if (this.jumped && pos > 0) {
+      if (this._repeat?.pos !== pos) {
+        const fallback = !this.store.project.playlist.clips.length;
+        const events = notesAtSeek(this.store, pos, dur, this.tempo, { fallback, playHeld: this.playHeld });
+        this._repeat = { pos, events };
+      }
+      carry = this._repeat.events;
+    }
     scheduleStep(this.store, this.engine, step, time, dur, {
-      metronome: this.metronome, monitor: this.noteRecorder.monitor, elapsed: this.elapsed,
-      first: this.jumped, tempo: this.tempo, lengths: this._lengths, joins: this.playlist?.joins, from: this.from, to,
+      carry, metronome: this.metronome, monitor: this.noteRecorder.monitor, elapsed: this.elapsed,
+      first: this.jumped, playHeld: this.playHeld, tempo: this.tempo, lengths: this._lengths, joins: this.playlist?.joins, from: this.from, to,
     });
   }
 

@@ -22,6 +22,19 @@ function session() {
   return { engine, add, many };
 }
 
+test('a loop wrap cuts sustained and pending song notes while leaving tails, kit hits and live input alone', () => {
+  const { engine, add } = session();
+  const held = add({ clipId: 10, sustained: true });
+  const swung = add({ clipId: 22, t0: 4.1 });
+  const tail = add({ clipId: 12, sustained: true, noteEnd: 3.9 });
+  const hit = add({ clipId: 20, sustained: false });
+  const input = add({ sustained: true });
+  engine.cutHeld(4);
+  assert.deepEqual(held.stops, [4.01]);
+  assert.deepEqual(swung.stops, [4.01]);
+  assert.ok([tail, hit, input].every((v) => !v.stops.length));
+});
+
 test('live voice pressure never detaches a long playlist recording from loop and mute handling', () => {
   const { engine, add, many } = session();
   const clip = add({ audio: true, clipId: 59, t0: 0 });

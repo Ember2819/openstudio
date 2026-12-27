@@ -1,11 +1,13 @@
 import { clipMuted, playlistSolo } from '../timeline.js';
 import { padAudible } from './pads.js';
+import { notesAtSeek } from './note-chase.js';
+import { TempoMap } from '../tempo.js';
 import { mixerRouting } from './routing.js';
 
 /** Static sources and their downstream mixer paths for one offline pass.
  * Keep the original mixer topology when deciding solo and feedback safety.
  * A vocoder's key can pass its sibilance through even with no carrier. */
-export function renderPlan(store, from, to, only = null) {
+export function renderPlan(store, from, to, only = null, tempo = new TempoMap(store)) {
   const p = store.project;
   const tracks = new Set([0]), channels = new Set(), samples = new Set();
   const patterns = new Set();
@@ -32,7 +34,8 @@ export function renderPlan(store, from, to, only = null) {
 
   // The scheduler still reads every part to determine the repeat length.
   // Only a non-muted onset needs a channel path and its sample data.
-  const parts = new Set();
+  const carry = notesAtSeek(store, from, tempo.stepDur(from), tempo, { only });
+  const parts = new Set(carry.filter((e) => !e.n.sl).map((e) => e.ch.id));
   for (const pattern of p.patterns) {
     if (!patterns.has(pattern.id)) continue;
     for (const [id, list] of Object.entries(pattern.notes)) {
@@ -66,5 +69,5 @@ export function renderPlan(store, from, to, only = null) {
     for (const dest of Object.keys(p.mixer[i].sends)) tracks.add(Number(dest));
     for (const dest of keyed.get(i) ?? []) tracks.add(dest);
   }
-  return { channels, samples, tracks, routing };
+  return { channels, samples, tracks, routing, carry };
 }

@@ -97,6 +97,9 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Curve editor** with exact bar and step times, control units or 0–1 values, eight segment shapes and adjustable
   bend or repetition count. Use **Slide** to move following points together. In the length menu choose **Stretch**
   to scale their timing. **Trim or extend** keeps the remaining points at their original positions.
+- **Playback** resumes sustained instruments when you start inside a note, including at a loop boundary.
+  Drum hits stay on their original attacks. Toggle this under **Options → Resume held notes on seek**.
+  Range exports always include held instruments. Synth oscillators and modulation restart their phase.
 - **Recording** from MIDI, the typing keyboard, the on-screen piano or an audio input. Open the arrow beside
   Record to choose note timing, check input levels, select left, right or stereo, set monitoring and route
   the recording to a mixer insert. **Ctrl+P** toggles the count-in. **Ctrl+I** waits for the first note instead.

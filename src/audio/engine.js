@@ -1,5 +1,6 @@
 import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample, playWavetable, reversed, PARAM_META } from './instruments.js';
 import { decodeWave } from './wave-reader.js';
+import { canResume } from './note-chase.js';
 import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
 import { clipBlocks, playBlocks } from './clipblocks.js';
@@ -740,6 +741,15 @@ export class Engine {
     for (const v of this.voices) if (v.audio && !v.preview && v.end > when) fadeVoice(v, when, fade);
   }
 
+  /** A transport wrap should not stack up the previous pass's sustains.
+   * Let release tails ring and leave live keyboard or MIDI input alone. */
+  cutHeld(when) {
+    for (const v of this.voices) {
+      if (v.clipId == null || v.audio || !(v.noteEnd > when)) continue;
+      if (v.t0 >= when || v.sustained) fadeVoice(v, when, 0.005);
+    }
+  }
+
   cutPlaylist(ids, when, keepPlaying, channels) {
     for (const v of this.voices) {
       if (v.end <= when || v.clipId == null) continue;
@@ -771,7 +781,7 @@ export class Engine {
     const fine = note?.fine ? note.fine / 100 : 0;
     const semis = (this.store.project.masterPitch || 0) + fine;
     const t = Math.max(when, this.ctx.currentTime);
-    if (note?.sl) return this._slide(ch, pitch + semis, t, dur);
+    if (note?.sl) return this._slide(ch, pitch + semis, t, dur, elapsed);
     let dest = node.gain, pad;
     if (ch.type === 'pads') {
       const index = ch.pads.findIndex((p) => p.key === Math.round(pitch));
@@ -850,6 +860,7 @@ export class Engine {
       v.t0 = t;
       if (elapsed) v.elapsed = elapsed;
       v.noteEnd = t + dur;
+      v.sustained = pad ? !!pad.gate : canResume(ch);
       v.pitchAbs = pitch + semis;
       if (pad) {
         v.padKey = pad.key;
@@ -867,17 +878,21 @@ export class Engine {
    * A slide note: every voice of the channel sounding at `t` glides by the same interval (so chords keep their shape),
    * taking the most recent one to `target` (absolute pitch) over `dur` seconds. The pitch stays there afterwards.
    */
-  _slide(ch, target, t, dur) {
+  _slide(ch, target, t, dur, elapsed = 0) {
     let latest = null;
     const active = [];
     for (const v of this.voices) {
       if (v.channelId !== ch.id || !v.pitchParams?.length || v.t0 > t + 1e-4 || v.noteEnd <= t + 1e-4 || v.cutAt <= t) continue;
+      const onset = v.t0 - (v.elapsed || 0);
+      if (elapsed && onset > t - elapsed + 1e-4) continue;
       active.push(v);
-      if (!latest || v.t0 >= latest.t0) latest = v;
+      if (!latest || onset >= latest.t0 - (latest.elapsed || 0)) latest = v;
     }
     if (!latest) return null;
     const delta = target - (latest.pitchAbs + (latest.bend || 0));
-    const end = t + Math.max(0.005, Number.isFinite(dur) ? dur : 0.1);
+    const length = Math.max(0.005, Number.isFinite(dur) ? dur : 0.1);
+    const progress = Math.min(1, elapsed / length);
+    const end = t + Math.max(0, length - elapsed);
     for (const v of active) {
       if (!v.bendSrc) {
         const src = this.ctx.createConstantSource();
@@ -894,8 +909,9 @@ export class Engine {
       }
       const from = v.bend * 100;
       v.bend += delta;
-      v.bendSrc.offset.setValueAtTime(from, t);
-      v.bendSrc.offset.linearRampToValueAtTime(v.bend * 100, end);
+      if (elapsed) v.bendSrc.offset.cancelScheduledValues(t);
+      v.bendSrc.offset.setValueAtTime(from + delta * 100 * progress, t);
+      if (progress < 1) v.bendSrc.offset.linearRampToValueAtTime(v.bend * 100, end);
     }
     return latest;
   }

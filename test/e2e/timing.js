@@ -21,6 +21,37 @@
     sampleRate: SR, tail: 0, configure: (e) => e.bypassLimiter(), ...opts,
   })).getChannelData(0);
 
+  {
+    const song = new Store();
+    song.project.bpm = 120;
+    song.project.mode = 'song';
+    const buffer = new AudioBuffer({ sampleRate: SR, length: SR * 2 });
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = 0.15 * Math.sin(i * i * 0.0000002) + 0.15;
+    const sampleId = song.addSample('Held', new ArrayBuffer(8), buffer);
+    const ch = song.addChannel({ type: 'sampler', name: 'Held', sampleId, mixer: 5 });
+    Object.assign(ch.params, { attack: 0.65, gate: true });
+    song.addNote(song.currentPattern, ch.id, { s: 0, l: 11, p: 60, v: 1 });
+    const c = song.addClip({ pat: song.currentPattern.id, track: 0, start: 0, len: 16 });
+    sliceClip(song, c, 2);
+    const full = await render(song, 12);
+    const part = await render(song, 12, { from: 4, only: new Set([c.id]) });
+    let error = 0;
+    for (let i = 0; i < part.length; i++) error = Math.max(error, Math.abs(part[i] - full[i + SR / 2]));
+    check('a held sampler is frame aligned across a cut and a partial render', error < 0.0001 && volume(part, 0, 0.8) > 0.02, error);
+    song.project.mode = 'pattern';
+    const lead = song.addChannel({ type: 'synth', name: 'Lead' });
+    Object.assign(lead.params, { mix: 0, wave1: 'sine', sub: 0, noise: 0, unison: 1, release: 0.1, cutoff: 10000, sustain: 1 });
+    ch.mute = true;
+    song.addNote(song.currentPattern, lead.id, { s: 0, l: 12, p: 57 });
+    song.addNote(song.currentPattern, lead.id, { s: 2, l: 4, p: 69, sl: true });
+    const during = await render(song, 12, { from: 4 });
+    const after = await render(song, 12, { from: 7 });
+    const f = [hz(during, 0.01, 0.11), hz(during, 0.32, 0.52), hz(after, 0.05, 0.45)];
+    check('a seek resumes a slide from its current pitch and keeps a completed bend', Math.abs(f[0] - 338) <= 13 &&
+      Math.abs(f[1] - 440) < 6 && Math.abs(f[2] - 440) < 4, f);
+  }
+
   const s = new Store();
   s.project.mode = 'song';
   s.project.bpm = 120;

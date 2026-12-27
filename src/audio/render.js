@@ -30,7 +30,7 @@ export async function renderSteps(store, steps, {
   const t0 = tempo.timeAt(from);
   const at = (step) => tempo.timeAt(step) - t0;
   const frames = frameCount ?? Math.ceil((at(steps) + tail) * sampleRate);
-  const plan = renderPlan(store, from, steps, only);
+  const plan = renderPlan(store, from, steps, only, tempo);
   plan.profile = await latencyProfile(sampleRate);
   if (signal?.aborted) throw cancelled();
   const warmup = Math.ceil(0.16 * sampleRate / 128) * 128;
@@ -114,7 +114,7 @@ export async function renderSteps(store, steps, {
       for (; next < limit; next++) {
         const pos = Math.max(next, from);
         scheduleStep(store, engine, next, at(pos), tempo.stepDur(next), {
-          first: next === first, from: pos, to: steps, tempo, lengths, only, until, joins,
+          first: next === first, carry: plan.carry, from: pos, to: steps, tempo, lengths, only, until, joins,
         });
       }
       if (next < steps) {

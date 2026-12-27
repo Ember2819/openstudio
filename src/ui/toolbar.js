@@ -119,6 +119,8 @@ export function createToolbar(app) {
     ],
     OPTIONS: () => [
       { label: 'Metronome', shortcut: keymap.label('metronome'), checked: transport.metronome, action: () => transport.setMetronome(!transport.metronome) },
+      { label: 'Resume held notes on seek', checked: transport.playHeld, action: () => transport.setPlayHeld(!transport.playHeld),
+        hint: 'On Play, seek or loop, hear notes that started earlier. Drum hits do not retrigger.' },
       { label: 'Record', submenu: recordMenu },
       { label: 'Typing keyboard to piano', shortcut: keymap.label('typing-piano'), checked: app.ui.typingPiano, action: actions.toggleTypingPiano },
       { label: 'Audio input', submenu: () => {
