@@ -146,7 +146,7 @@ loadSoundfont().then(() => {
   splashDone();
 });
 
-const panels = [rack, playlist, piano, mixer, settings, app.effectWindow];
+const panels = [rack, playlist, piano, mixer, settings, app.effectWindow, autoEditor];
 
 let lastDirty = app.store.dirty;
 function frame() {

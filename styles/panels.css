@@ -85,7 +85,6 @@
 /* controls keep their size; when the window is narrower than the toolbar it scrolls (wheel over it) */
 .pr-toolbar > * { flex: none; white-space: nowrap; }
 .pr-toolbar > .tb-flex { flex: 1 0 0; }
-.pr-toolbar > .ae-title { flex: 0 1 auto; min-width: 60px; }
 .pr-toolbar.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
 .pr-toolbar.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
 .pr-toolbar.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
@@ -489,13 +488,6 @@
   .cs-sampler-tools .cs-load { flex-basis: 100%; }
   .cs-sampler-tools .dd { min-width: 64px; }
 }
-
-/* ===================================================== Automation editor */
-.ae-wrap { flex: 1; min-height: 0; position: relative; background: var(--grid-bg); }
-.ae-canvas { position: absolute; left: 0; top: 0; cursor: crosshair; }
-.ae-title { font-weight: 600; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ae-lbl { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
-.ae-len { min-width: 54px; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
 
 /* ---------- effect window ---------- */
 .fxw-root { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--surface); }

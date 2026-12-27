@@ -1,224 +1,281 @@
+import { h, clamp, COLORS } from '../util.js';
+import { appearance } from '../theme.js';
+import { formatPosition } from '../musicaltime.js';
+import { CURVES } from '../automationcurve.js';
+import { automationName, describeTarget } from '../automation.js';
+import { applyCurve, flatCurve, invertPoints, removePoints, setLevels, shapePoints } from '../automationedit.js';
 import { showToast } from './toast.js';
-import { h, clamp, rgba } from '../util.js';
-import { T, appearance } from '../theme.js';
-import { showMenu } from './menu.js';
+import { closeMenus, showMenu } from './menu.js';
 import { sizeCanvas } from './draw.js';
-import { snapSize, snapRound, timeGrid } from './snap.js';
-import { curveAt, resizeAutomation, describeTarget, formatTarget, normToValue, targetValid } from '../automation.js';
-import { barSteps, beatSteps } from '../state.js';
+import { canvasList } from './accessibility.js';
+import { automationControls } from './automationcontrols.js';
+import { installAutomationGestures } from './automationgestures.js';
+import { installAutomationKeys, sourcePlacement, visibleWindow, zoomWindow } from './automationnavigation.js';
+import { anchorAt, curveGrid, displayLevel, drawCurve, SHAPES } from './automationplot.js';
 
-const PAD_L = 46;
-const PAD_R = 14;
-const PAD_T = 14;
-const PAD_B = 24;
-
-/** Floating editor for one automation clip's curve. */
+/** A source curve is edited once, even when it appears in several clips. */
 export function createAutomationEditor(app) {
-  const { store, wm } = app;
-  const BAR = () => barSteps(store.project); // steps per bar / beat in the project's time signature
-  const BEAT = () => beatSteps(store.project);
+  const { store, wm, transport } = app;
   const win = wm.create({
     id: 'automation', title: 'Automation', icon: 'fx', minW: 420, minH: 220,
-    rect: (dw, dh) => ({ x: Math.max(20, dw / 2 - 330), y: Math.max(40, dh / 2 - 170), w: 660, h: 340 }),
+    rect: (w, h) => ({ x: Math.max(0, (w - 770) / 2), y: Math.max(0, (h - 398) / 2), w: 770, h: 398 }),
     visible: false,
   });
-
-  let autoId = null;
-  const auto = () => store.automation(autoId);
-
-  const title = h('span', { class: 'ae-title' }, '');
-  const lenLabel = h('span', { class: 'ae-len' }, '');
-  const lenDown = h('button', { class: 'tbtn small', 'data-hint': 'Shorter', onClick: () => setLen(-BAR()) }, '−');
-  const lenUp = h('button', { class: 'tbtn small', 'data-hint': 'Longer', onClick: () => setLen(BAR()) }, '+');
-  const flat = h('button', { class: 'btn', 'data-hint': 'Flatten the curve to its first value', onClick: () => flatten() }, 'Flatten');
-  const toolbar = h('div', { class: 'pr-toolbar' }, title, h('div', { class: 'tb-flex' }), h('span', { class: 'ae-lbl' }, 'Length'), lenDown, lenLabel, lenUp, flat);
-  const canvas = h('canvas', { class: 'ae-canvas' });
-  const wrap = h('div', { class: 'ae-wrap' }, canvas);
-  win.body.append(toolbar, wrap);
-  const ctx = canvas.getContext('2d');
-  let W = 0, H = 0;
-
-  const plot = () => ({ x: PAD_L, y: PAD_T, w: W - PAD_L - PAD_R, h: H - PAD_T - PAD_B });
-  const toX = (step) => plot().x + (step / auto().len) * plot().w;
-  const toY = (v) => plot().y + (1 - v) * plot().h;
-  const fromX = (px) => ((px - plot().x) / plot().w) * auto().len;
-  const fromY = (py) => clamp(1 - (py - plot().y) / plot().h, 0, 1);
-
-  function layout() {
-    W = wrap.clientWidth; H = wrap.clientHeight;
-    if (!W || !H) return;
-    sizeCanvas(canvas, ctx, W, H);
-    draw();
-  }
-  new ResizeObserver(layout).observe(wrap);
-  appearance.on('change', () => { if (win.visible) draw(); });
-
-  function draw() {
-    const a = auto();
-    if (!W || !a) { ctx.clearRect(0, 0, W, H); return; }
-    const p = plot();
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = T.gridBg;
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = T.gridA;
-    ctx.fillRect(p.x, p.y, p.w, p.h);
-
-    // vertical grid
-    ctx.font = '10px "Noto Sans", sans-serif';
-    ctx.textBaseline = 'top';
-    const { lines } = timeGrid(0, p.w, p.w / a.len, BEAT(), BAR(), sz());
-    for (const { step, level, x: pos, label } of lines) {
-      if (step > a.len) continue;
-      const x = p.x + pos;
-      ctx.strokeStyle = level === 'bar' ? T.gridLineBar : level === 'beat' ? T.gridLineBeat : T.gridLineStep;
-      ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
-      if (label) { ctx.fillStyle = T.rulerMajor; ctx.fillText(String(Math.round(step / BAR()) + 1), x + 4, p.y + p.h + 6); }
-    }
-    // horizontal grid + value labels (real units)
-    for (let i = 0; i <= 4; i++) {
-      const v = i / 4;
-      const y = Math.round(toY(v)) + 0.5;
-      ctx.strokeStyle = i === 0 || i === 4 ? T.gridLineBar : T.gridLineEdge;
-      ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
-      if (targetValid(store, a.target)) {
-        ctx.fillStyle = T.rulerMajor;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(formatTarget(store, a.target, normToValue(store, a.target, v)), p.x - 6, y);
-        ctx.textAlign = 'left';
-      }
-    }
-
-    // curve
-    ctx.beginPath();
-    for (let px = 0; px <= p.w; px += 2) {
-      const v = curveAt(a.points, (px / p.w) * a.len);
-      const x = p.x + px, y = toY(v);
-      if (px === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = T.automation;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.lineTo(p.x + p.w, p.y + p.h);
-    ctx.lineTo(p.x, p.y + p.h);
-    ctx.closePath();
-    ctx.fillStyle = rgba(T.automation, 0.14);
-    ctx.fill();
-    ctx.lineWidth = 1;
-
-    // points
-    a.points.forEach((pt, i) => {
-      const x = toX(pt.x), y = toY(pt.y);
-      ctx.beginPath();
-      ctx.arc(x, y, i === hover ? 6 : 5, 0, Math.PI * 2);
-      ctx.fillStyle = i === hover ? T.noteSelOutline : T.automation;
-      ctx.fill();
-      ctx.strokeStyle = T.gridEdge;
-      ctx.stroke();
-    });
-  }
-
-  // ------------------------------------------------------------ editing
-  let hover = -1;
-  let drag = null;
-  const pointAt = (e) => {
-    const a = auto();
-    const r = canvas.getBoundingClientRect();
-    const mx = e.clientX - r.left, my = e.clientY - r.top;
-    let best = -1, bd = 10;
-    a.points.forEach((pt, i) => { const d = Math.hypot(toX(pt.x) - mx, toY(pt.y) - my); if (d < bd) { bd = d; best = i; } });
-    return { index: best, mx, my };
+  // A saved window layout has no source id until the user opens a curve.
+  if (win.visible) win.hide();
+  const state = {
+    mode: 'points', slide: false, stretch: false, normalized: false, cursor: 0, selection: new Set([0]),
+    draft: null, drag: null, view: null, band: null, hover: null, tip: '',
+    // On screen a point chooses the segment arriving at it. In storage
+    // the left endpoint carries the shape, including a trimmed window.
+    get segment() { return Math.max(0, this.cursor - 1); },
   };
-  const touch = () => { store.dirty = true; store.emit('playlist'); draw(); };
-  const sz = () => snapSize(app.ui.snap, plot().w / auto().len, BEAT(), BAR());
+  const canvas = h('canvas', { class: 'ae-canvas', 'aria-hidden': 'true' });
+  const playhead = h('div', { class: 'ae-playhead', hidden: true, 'aria-hidden': 'true' });
+  const grid = h('div', { class: 'ae-wrap', 'aria-label': 'Automation points' }, canvas, playhead);
+  const sourceTarget = h('span', { class: 'ae-target' });
+  win.titleExtra.append(sourceTarget, h('span', { class: 'tb-flex' }));
+  const option = h('div', { class: 'ae-option', role: 'option' });
+  const ctx = canvas.getContext('2d');
+  let id = null, copied = null, selected = null, instances = [];
+  let layout, anchors = [], width = 0, height = 0;
+  const read = () => state.draft ?? store.automation(id);
+  const focus = () => grid.focus({ preventScroll: true });
+  const rename = () => app.actions.renameAutomation(id);
+  const ops = {
+    read, focus, select, commit, shape, actions, visit, copy, paste, remove, selectAll,
+    openPointMenu, curveMenu, redraw, rename, zoom, pan, seek,
+    grid: () => layout, hit: (x, y, size) => anchorAt(anchors, x, y, size),
+    editLevel: () => fields.editLevel(),
+  };
+  const fields = automationControls(app, state, ops);
+  const root = h('div', { class: 'ae-root' }, fields.toolbar, grid, fields.inspector, fields.footer);
+  canvasList(root, grid, option, 'Left and right visit points. Shift and arrows move in time. Up and down change level. Ctrl and arrows extend selection. Insert splits a segment. Enter types a value. Shift F10 opens more actions.');
+  win.body.append(root);
+  ops.cancel = installAutomationGestures(canvas, state, ops);
+  installAutomationKeys(grid, state, ops);
 
-  canvas.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    const a = auto();
-    const { index } = pointAt(e);
-    if (index < 0) return;
-    const pt = a.points[index];
-    showMenu([
-      { title: 'Segment after this point' },
-      ...['linear', 'smooth', 'hold'].map((c) => ({ label: c[0].toUpperCase() + c.slice(1), checked: (pt.curve || 'linear') === c, action: () => { store.checkpoint(); pt.curve = c; touch(); } })),
+  function select(index, indices = null) {
+    const n = read()?.points.length ?? 1;
+    state.cursor = clamp(index, 0, n - 1);
+    state.selection = indices ?? new Set([state.cursor]);
+  }
+  function follow() {
+    if (!state.view) return;
+    const a = read(), x = a.points[state.cursor].x;
+    const { start, end } = state.view;
+    const span = end - start;
+    if (x < start || x > end || end > a.len) state.view = visibleWindow(a.len, x - span / 2, span);
+  }
+  function visit(index, extend = false) {
+    const next = clamp(index, 0, read().points.length - 1);
+    if (extend) {
+      for (let i = Math.min(next, state.cursor); i <= Math.max(next, state.cursor); i++) state.selection.add(i);
+    }
+    select(next, extend ? state.selection : null);
+    state.hover = null;
+    follow();
+    redraw(true);
+  }
+  function selectAll() { state.selection = new Set(read().points.keys()); redraw(); }
+
+  function commit(draft) {
+    const a = store.automation(id);
+    if (!a || state.drag) return;
+    try { store.transaction(() => applyCurve(store, a, draft)); }
+    catch (error) { showToast(error.message); redraw(true); return; }
+    if (draft.index != null || state.cursor >= a.points.length || [...state.selection].some((i) => i >= a.points.length)) {
+      select(draft.index ?? state.cursor);
+    }
+    state.hover = null;
+    selected = a.points;
+    follow();
+    store.emit('playlist');
+    redraw(true);
+  }
+  function shape(patch) {
+    const segments = new Set();
+    for (const i of state.selection) segments.add(Math.max(i - 1, 0));
+    try { commit(shapePoints(read(), segments, patch)); }
+    catch (error) { showToast(error.message); }
+  }
+  function copy() {
+    copied = read().points[state.cursor].y;
+    showToast('Copied level ' + displayLevel(store, read().target, copied), { timeout: 1400 });
+  }
+  function paste() {
+    if (copied == null) { showToast('Copy a point value first.'); return; }
+    commit(setLevels(read(), state.selection, copied));
+  }
+  function remove() {
+    if (read().points.length - state.selection.size < 2) { showToast('Keep at least two points.'); return; }
+    let before = 0;
+    for (const i of state.selection) if (i < state.cursor) before++;
+    commit({ ...removePoints(read(), state.selection), index: state.cursor - before });
+  }
+
+  function curveMenu() {
+    const current = read().points[state.segment];
+    return CURVES.map((curve) => ({
+      label: SHAPES[curve], checked: curve === (current.curve ?? 'linear'),
+      action: () => shape({ curve }),
+    }));
+  }
+  function openPointMenu(e) {
+    const a = read(), pt = a.points[state.cursor], r = grid.getBoundingClientRect();
+    const items = [
+      { title: 'Point ' + (state.cursor + 1) + '  ·  ' + displayLevel(store, a.target, pt.y) },
+      { label: 'Type value…', shortcut: 'Enter', action: ops.editLevel },
+      { label: 'Copy value', shortcut: 'Ctrl+C', action: copy },
+      { label: 'Paste value', shortcut: 'Ctrl+V', disabled: copied == null, action: paste },
+      { label: 'Invert selection', action: () => commit(invertPoints(read(), state.selection)) },
+      { label: 'Delete selection', disabled: a.points.length - state.selection.size < 2, shortcut: 'Del', action: remove },
+    ];
+    if (a.points.length > 1) items.push({ separator: true }, { title: 'Segment to point ' + (state.segment + 2) }, ...curveMenu());
+    showMenu(items, e?.clientX ?? r.left + layout.x(pt.x), e?.clientY ?? r.top + layout.y(pt.y), { trigger: grid, keyboard: !e });
+  }
+  function actions() {
+    const source = read();
+    return [
+      { label: 'Select all points', shortcut: 'Ctrl+A', action: selectAll },
+      { label: 'Invert curve', action: () => commit(invertPoints(read(), read().points.keys())) },
+      { label: 'Flatten to selected level', action: () => commit({ ...flatCurve(read(), read().points[state.cursor].y), index: 0 }) },
+      { label: 'Fit curve', shortcut: 'Ctrl+0', action: () => zoom(0) },
       { separator: true },
-      { label: 'Delete point', disabled: a.points.length <= 2, action: () => { store.checkpoint(); a.points.splice(index, 1); touch(); } },
-    ], e.clientX, e.clientY);
-  });
+      { label: 'Place at playhead', action: () => app.actions.placeAutomation(id) },
+      { label: 'Rename…', shortcut: 'F2', action: rename },
+      { label: 'Color', submenu: COLORS.map((color) => ({
+        label: color, swatch: color, checked: source.color === color, action: () => {
+          if (store.automation(id) !== source) return;
+          store.transaction(() => { source.color = color; });
+          store.emit('playlist');
+          redraw();
+        },
+      })) },
+      { label: 'Delete automation…', action: () => app.actions.removeAutomation(id) },
+    ];
+  }
 
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !auto()) return;
-    const a = auto();
-    canvas.setPointerCapture(e.pointerId);
-    store.checkpoint();
-    let { index, mx, my } = pointAt(e);
-    if (index < 0) {
-      const step = clamp(snapRound(fromX(mx), sz()), 0, a.len);
-      const pt = { x: step, y: fromY(my) };
-      a.points.push(pt);
-      a.points.sort((p, q) => p.x - q.x);
-      index = a.points.indexOf(pt);
+  function zoom(factor, anchor) {
+    const a = read();
+    if (!a || state.drag) return;
+    const current = a.points[state.cursor].x;
+    if (anchor == null) anchor = current >= layout.start && current <= layout.end ? current : (layout.start + layout.end) / 2;
+    state.view = zoomWindow(a.len, state.view, factor, anchor);
+    state.hover = null;
+    redraw();
+  }
+  function pan(delta, grid) {
+    state.view = visibleWindow(read().len, grid.start + delta, grid.end - grid.start);
+    state.hover = null;
+    redraw();
+  }
+  function seek(step) {
+    const at = sourcePlacement(store.project, id, step, transport.position());
+    if (at == null) { showToast('This part of the curve has no active clip in the song.'); return; }
+    if (transport.mode !== 'song') transport.setMode('song');
+    transport.seek(at);
+  }
+  function resize() {
+    width = grid.clientWidth; height = grid.clientHeight;
+    if (!width || !height) return;
+    sizeCanvas(canvas, ctx, width, height);
+    redraw();
+  }
+  function redraw(reset = false) {
+    if (!win.visible || !width || !height) return;
+    const a = read();
+    if (!a) return;
+    const fixed = state.drag && state.drag.kind !== 'pan';
+    layout = fixed ? state.drag.g : curveGrid(app, ctx, a, state.view, width, height);
+    anchors = drawCurve(ctx, layout, a, state);
+    fields.refresh(a, reset);
+    const pt = a.points[state.cursor];
+    const [bar, step] = formatPosition(pt.x, store.barSteps).split(':');
+    const label = ['bar ' + bar, 'step ' + step, displayLevel(store, a.target, pt.y)];
+    if (a.points.length > 1) label.push(SHAPES[a.points[state.segment].curve || 'linear']);
+    if (state.selection.size > 1) label.push(state.selection.size + ' points selected');
+    option.id = 'automation-point-' + state.cursor;
+    option.setAttribute('aria-posinset', String(state.cursor + 1));
+    option.setAttribute('aria-setsize', String(a.points.length));
+    option.setAttribute('aria-selected', 'true');
+    option.setAttribute('aria-label', label.join(', '));
+    grid.setAttribute('aria-activedescendant', option.id);
+    update();
+  }
+  let previous = '';
+  function update() {
+    if (!win.visible || win.collapsed || !layout) return;
+    const now = transport.effectiveMode === 'song' ? transport.position() : -1;
+    let time = null;
+    for (const c of instances) {
+      if (c.start > now) break;
+      time = now < c.start + c.len ? now - c.start + (c.offset || 0) : null;
     }
-    drag = { index };
-    hover = index;
-    touch();
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    const a = auto();
-    if (!a) return;
-    const { index, mx, my } = pointAt(e);
-    if (!drag) {
-      if (index !== hover) { hover = index; draw(); }
-      return;
+    const x = time == null || time < layout.start || time > layout.end ? null : Math.round(layout.x(time));
+    if (x === previous) return;
+    previous = x;
+    playhead.hidden = x == null;
+    if (x != null) playhead.style.transform = `translateX(${x}px)`;
+  }
+
+  function title(a) {
+    const name = automationName(store, a), target = describeTarget(store, a.target);
+    const label = name === target ? name : name + '  ·  ' + target;
+    const text = 'Automation — ' + name;
+    if (win.title !== text || grid.getAttribute('aria-label') !== 'Automation points for ' + label) {
+      win.setTitle(text);
+      sourceTarget.textContent = name === target ? '' : target;
+      win.el.setAttribute('aria-label', 'Automation — ' + label);
+      grid.setAttribute('aria-label', 'Automation points for ' + label);
     }
-    const pt = a.points[drag.index];
-    const lo = drag.index === 0 ? 0 : a.points[drag.index - 1].x;
-    const hi = drag.index === a.points.length - 1 ? a.len : a.points[drag.index + 1].x;
-    pt.x = drag.index === 0 ? 0 : clamp(snapRound(fromX(mx), sz()), lo, hi);
-    pt.y = fromY(my);
-    touch();
-  });
-  const end = () => { drag = null; };
-  canvas.addEventListener('pointerup', end);
-  canvas.addEventListener('pointercancel', end);
-
-  function setLen(delta) {
-    const a = auto();
-    if (!a) return;
-    const next = Math.max(Math.min(a.len, BAR()), a.len + delta);
-    if (next === a.len) return;
-    try { store.transaction(() => resizeAutomation(store, a, next)); }
-    catch (error) { showToast(error.message); return; }
-    refreshHeader();
-    touch();
   }
-
-  function flatten() {
-    const a = auto();
-    if (!a) return;
-    store.checkpoint();
-    a.points = [{ x: 0, y: a.points[0].y }, { x: a.len, y: a.points[0].y }];
-    touch();
+  function dismissMenu() {
+    if (root.querySelector('[aria-haspopup=menu][aria-expanded=true]')) closeMenus();
   }
-
-  function refreshHeader() {
-    const a = auto();
-    if (!a) { title.textContent = ''; lenLabel.textContent = ''; return; }
-    title.textContent = describeTarget(store, a.target);
-    const bars = a.len / BAR();
-    lenLabel.textContent = Number.isInteger(bars) ? `${bars} bar${bars === 1 ? '' : 's'}` : `${Number(a.len.toFixed(3))} steps`;
-    win.setTitle(`Automation — ${describeTarget(store, a.target)}`);
+  function sync(history = false) {
+    if (id == null) return;
+    const a = store.automation(id);
+    if (!a) { id = null; win.hide(); return; }
+    instances = store.project.playlist.clips.filter((c) => c.type === 'auto' && c.autoId === id &&
+      !c.mute && !store.project.playlist.tracks[c.track]?.mute).sort((a, b) => a.start - b.start);
+    title(a);
+    if (history || selected !== a.points) {
+      dismissMenu();
+      selected = a.points;
+      ops.cancel();
+      select(state.cursor);
+      state.hover = null;
+      follow();
+      redraw(true);
+    }
   }
-
-  function open(id) {
-    autoId = id;
-    refreshHeader();
+  function open(source) {
+    if (!store.automation(source)) return;
+    ops.cancel();
+    id = source;
+    state.view = state.hover = null;
+    state.mode = 'points';
+    select(0);
+    sync(true);
     win.show();
-    layout();
+    resize();
+    focus();
   }
 
-  store.on('project', () => { if (!auto()) { autoId = null; win.hide(); } else { refreshHeader(); draw(); } });
-  app.on('snap', draw);
-  win.on('show', () => layout());
-  return { open, win };
+  store.on('project', (e) => {
+    if (e?.history) sync(true);
+    else { id = null; copied = null; win.hide(); }
+  });
+  store.on('playlist', () => sync());
+  for (const event of ['channels', 'mixer']) store.on(event, () => {
+    const a = read();
+    if (win.visible && a) title(a);
+  });
+  win.on('hide', () => { dismissMenu(); ops.cancel(); id = selected = null; instances = []; });
+  win.on('show', resize);
+  app.on('snap', () => redraw());
+  appearance.on('change', () => redraw());
+  new ResizeObserver(resize).observe(grid);
+  return { open, win, update };
 }
