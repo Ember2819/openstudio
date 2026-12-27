@@ -138,6 +138,8 @@ export function createToolbar(app) {
       { separator: true },
       { label: 'Channel settings…', shortcut: keymap.label('channel-settings'), action: () => actions.openChannelSettings(store.selectedChannel?.id) },
       { label: 'Clear current pattern', action: actions.clearPattern },
+      { separator: true },
+      { label: 'Auto Mix…', action: actions.autoMix },
       { label: 'Reset mixer', action: actions.resetMixer },
     ],
     HELP: () => [

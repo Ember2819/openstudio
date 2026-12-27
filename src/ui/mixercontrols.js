@@ -247,7 +247,8 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
   const narrow = toggle('Compact', 'Narrow the strips to see more inserts', 'compact', compact, (v) => { compact = v; });
   const fx = toggle('Rack', 'Show effects and routing for the current track', 'hide-effects', !hidden, (v) => { hidden = !v; });
   const peaks = h('button', { class: 'btn mx-reset-peaks', 'data-hint': 'Reset all peak readings and clip lights', onClick: meters.resetAll }, 'Reset peaks');
-  const bar = h('div', { class: 'mx-tools' }, pick, more, used, narrow, h('div', { class: 'tb-flex' }), peaks, fx);
+  const mix = h('button', { class: 'btn mx-auto-mix', 'data-hint': 'Measure levels and preview a mix', onClick: app.actions.autoMix }, 'Auto Mix…');
+  const bar = h('div', { class: 'mx-tools' }, pick, more, used, narrow, h('div', { class: 'tb-flex' }), mix, peaks, fx);
 
   let text, wasCompact, wasHidden;
   function sync() {

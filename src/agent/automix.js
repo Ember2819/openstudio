@@ -152,6 +152,7 @@ async function calibrate(a, app, renderLevels, progress) {
       const row = rows.get(source) ?? { ...stemLabel(source), name: source.name, role, changeDb: 0 };
       rows.set(source, row);
       if (stem.rmsDb < -70) { row.note = 'Silent in the measured bars'; continue; }
+      row.initialRmsDb ??= round(stem.rmsDb, 1);
       row.rmsDb = round(stem.rmsDb, 1);
       row.targetDb = round(target, 1);
       const fader = adjustment(p, inputs, source, linked);

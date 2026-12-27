@@ -52,6 +52,7 @@ function entries(app, run) {
   add('export-flac', 'Export audio (FLAC)', 'File', 'export', actions.exportFlac, 'render lossless');
   add('clone', 'Clone pattern', 'Patterns', 'pattern', () => store.clonePattern(store.currentPattern.id), 'duplicate');
   add('rename', 'Rename pattern', 'Patterns', 'pencil', actions.renamePattern);
+  add('auto-mix', 'Auto Mix', 'Tools', 'mixer', actions.autoMix, 'balance gain levels compare faders routing mix');
   add('arrange', 'Reset window layout', 'Windows', 'browser', () => wm.resetLayout(), 'restore default workspace');
   add('tile', 'Toggle tiling', 'Windows', 'browser', () => app.tiler.toggle(), 'arrange windows');
   add('mcp', 'Agent connections', 'Help', 'settings', actions.showAgents, 'mcp server ai');

@@ -8,6 +8,7 @@ import { MAX_STEP, playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
 import { sampleEditor } from './ui/sampleeditor.js';
+import { autoMixDialog } from './ui/automix.js';
 import { exportDialog } from './ui/exportdialog.js';
 import { exportStemFiles } from './audio/stem-export.js';
 import { encodeWav, encodeWavAsync } from './audio/wav.js';
@@ -512,6 +513,8 @@ export function createActions(app) {
       store.currentPattern.notes = {};
       store.emit('notes');
     },
+
+    autoMix() { return autoMixDialog(app); },
 
     resetMixer() {
       store.resetMixer();
