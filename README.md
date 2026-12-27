@@ -40,9 +40,16 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   Use Left/Right to visit hits, Up/Down to adjust the value and Delete to reset it.
 - **Piano roll** with a playable keyboard, all 128 MIDI pitches, scale highlighting, chord stamps, slides and
   ghost notes. Double right-click a ghost to switch channels, or enable **Editable ghost notes** with **Ctrl+Alt+V**.
-  Use **Tools** for quantize, legato, glue, flips, arpeggios, strums, chops, flams and pitch or velocity changes.
-- **Event lane** for velocity, pan, mod X, mod Y and fine pitch. Drag its divider to resize it. Right-drag to draw
-  a ramp, Shift-drag a single chord voice or Alt-scroll on a note to adjust its velocity. Tab to the lane and
+  Double-click a note to edit its exact position and properties. Tab to the grid to browse notes, then use
+  **Space** to select, **Enter** to edit or **Insert** to add. The wheel over the channel name switches between
+  parts with notes. Hold **Ctrl** to include empty parts.
+- **Piano roll tools** preview quantization strength and swing (**Alt+Q**), humanization, arpeggios, strums,
+  chops and pitch limits. Apply the displayed take as one undo step. **Shift+Q** quantizes just the starts.
+- **Scale** can highlight a key or snap drawing, typing, MIDI input and on-screen keys independently.
+  Scale triads and sevenths follow the key. Named chord stamps retain their intervals. Drums and slices
+  keep their original keys. Right-click the toolbar keyboard to adjust live snapping even with the roll closed.
+- **Event lane** for velocity, pan, mod X, mod Y and fine pitch. Drag its divider to resize it. **Shift+Enter**
+  hides or restores it. Right-drag to draw a ramp, Shift-drag a single chord voice or Alt-scroll on a note to adjust its velocity. Tab to the lane and
   use Left/Right to visit individual notes and Up/Down to change their values.
 - **Playlist** with pattern, audio and automation clips, time markers, loop regions, split by channel, fades,
   gain, reverse and tempo-following (stretch or resample). Mute, solo or route a track from its header.
