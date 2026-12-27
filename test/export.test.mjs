@@ -58,3 +58,44 @@ test('the multi-channel working set adapts to sample rate and duration', async (
   assert.ok(stemsPerPass(240) < 15 && stemsPerPass(240) > 1);
   assert.equal(stemsPerPass(900, 96000), 1);
 });
+
+test('24-bit PCM saturates, keeps the low byte and pads the file outside the data chunk', async () => {
+  const src = Float32Array.of(-2, -1 / 8388608, 0, 1 / 8388608, 1);
+  const b = { numberOfChannels: 1, length: src.length, sampleRate: 96000, getChannelData: () => src };
+  const out = Buffer.from(await wav.encodeWavAsync(b, { bits: 24 }));
+  assert.equal(out.length, 60);
+  assert.equal(out.readUInt32LE(4), out.length - 8);
+  assert.equal(out.readUInt16LE(20), 1);
+  assert.equal(out.readUInt32LE(28), 288000);
+  assert.equal(out.readUInt16LE(32), 3);
+  assert.equal(out.readUInt16LE(34), 24);
+  assert.equal(out.readUInt32LE(40), 15);
+  assert.deepEqual(Array.from(src, (_, i) => out.readIntLE(44 + 3 * i, 3)), [-8388608, -1, 0, 1, 8388607]);
+  assert.equal(out.at(-1), 0);
+});
+
+test('dither is optional, stereo, repeatable and separately seeded for each stem', () => {
+  const b = buffer(5000);
+  const write = (ditherSeed) => Buffer.from(wav.encodeWav(b, { dither: true, ditherSeed }));
+  const d = write(0);
+  assert.deepEqual(d, write(0));
+  assert.notDeepEqual(d, write(1));
+  assert.notDeepEqual(d, Buffer.from(wav.encodeWav(b)));
+  const diff = new Set();
+  for (let i = 1; i < b.length - 1; i++) {
+    const l = d.readInt16LE(44 + i * 4), r = d.readInt16LE(46 + i * 4);
+    assert.ok(Math.abs(l) <= 1 && Math.abs(r) <= 1);
+    diff.add(l - r);
+  }
+  assert.equal(diff.size, 5);
+  assert.throws(() => wav.encodeWav(b, { bits: 32, dither: true }), /Dither/);
+  assert.throws(() => wav.encodeWav(b, { bits: 20 }), /16 or 24/);
+});
+
+test('explicit 32-bit WAV keeps floating-point samples above full scale', async () => {
+  const b = { ...buffer(1), getChannelData: () => Float32Array.of(-1.25) };
+  const out = await wav.encodeWavAsync(b, { bits: 32 });
+  assert.deepEqual(out, wav.encodeWav(b, { float: true }));
+  assert.equal(new DataView(out).getFloat32(44, true), -1.25);
+  await assert.rejects(encodeFlac(b, { bits: 32 }), /16 or 24/);
+});

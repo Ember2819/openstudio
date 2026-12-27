@@ -1,17 +1,23 @@
-import { checkCancelled, encodingProgress } from './encode.js';
+import { checkCancelled, encodingProgress, pcmConverter } from './encode.js';
 
-/** Encode an AudioBuffer as WAV (ArrayBuffer): 16-bit PCM, or 32-bit float with { float: true } (lossless). */
-function* wavChunks(buffer, float) {
+/** Encode an AudioBuffer as WAV (ArrayBuffer): 16/24-bit PCM, or 32-bit float. */
+function* wavChunks(buffer, options) {
+  const bits = options.bits ?? (options.float ? 32 : 16);
+  const float = bits === 32;
+  if (float && options.dither) throw new RangeError('Dithering is only available for integer PCM audio.');
   const channels = Math.min(2, buffer.numberOfChannels);
   const frames = buffer.length;
-  const bytesPerSample = float ? 4 : 2;
+  const convert = float ? null : Array.from({ length: channels }, (_, c) => pcmConverter(bits, c, options));
+  const bytesPerSample = bits / 8;
   const dataSize = frames * channels * bytesPerSample;
-  if (dataSize > 0xffffffff - 36) throw new RangeError('WAV files cannot exceed 4 GiB. Export a shorter range.');
-  const out = new ArrayBuffer(44 + dataSize);
+  // RIFF chunks must end on a word boundary even with an odd number of mono 24-bit frames.
+  const padded = dataSize + (dataSize % 2);
+  if (padded > 0xffffffff - 36) throw new RangeError('WAV files cannot exceed 4 GiB. Export a shorter range.');
+  const out = new ArrayBuffer(44 + padded);
   const v = new DataView(out);
   const str = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
   str(0, 'RIFF');
-  v.setUint32(4, 36 + dataSize, true);
+  v.setUint32(4, 36 + padded, true);
   str(8, 'WAVE');
   str(12, 'fmt ');
   v.setUint32(16, 16, true);
@@ -33,25 +39,27 @@ function* wavChunks(buffer, float) {
         off += 4;
         continue;
       }
-      const s = Math.max(-1, Math.min(1, data[c][i]));
-      v.setInt16(off, Math.min(0x7fff, Math.round(s * 0x8000)), true);
-      off += 2;
+      const s = convert[c](data[c][i]);
+      v.setInt16(off, s, true);
+      if (bits === 24) v.setUint8(off + 2, s >> 16);
+      off += bytesPerSample;
     }
   }
   return out;
 }
 
 /** Short in-memory recordings use the same writer without yielding to the UI. */
-export function encodeWav(buffer, { float = false } = {}) {
-  const chunks = wavChunks(buffer, float);
+export function encodeWav(buffer, options = {}) {
+  const chunks = wavChunks(buffer, options);
   let result;
   do { result = chunks.next(); } while (!result.done);
   return result.value;
 }
 
-export async function encodeWavAsync(buffer, { float = false, onProgress, signal } = {}) {
+export async function encodeWavAsync(buffer, options = {}) {
+  const { onProgress, signal } = options;
   checkCancelled(signal);
-  const chunks = wavChunks(buffer, float);
+  const chunks = wavChunks(buffer, options);
   for (;;) {
     const part = chunks.next();
     await encodingProgress(part.done ? 1 : part.value, onProgress, signal);
