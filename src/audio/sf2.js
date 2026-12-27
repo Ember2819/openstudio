@@ -158,12 +158,15 @@ export class SoundFont {
     const mode = inst(G.sampleModes) & 3;
     const rootKey = inst(G.overridingRootKey) >= 0 ? inst(G.overridingRootKey) : (sh.pitch === 255 ? 60 : sh.pitch);
 
+    // Some drum and effect regions begin inside their loop. The first
+    // traversal starts at start, subsequent traversals need the earlier PCM.
+    const loop = (mode === 1 || mode === 3) && loopEnd - loopStart > 8 && loopStart >= 0 && loopEnd <= end;
     const sustainDb = Math.min(144, Math.max(0, add(G.sustainVolEnv) / 10));
     return {
       keyLo, keyHi, velLo, velHi,
       sampleIdx, start, end, loopStart, loopEnd, rate: sh.rate,
-      loop: (mode === 1 || mode === 3) && loopEnd - loopStart > 8,
-      loopUntilRelease: mode === 3,
+      loop, bufferStart: loop ? Math.min(start, loopStart) : start,
+      loopUntilRelease: loop && mode === 3,
       rootKey,
       tuneCents: add(G.coarseTune) * 100 + add(G.fineTune) + sh.corr,
       scale: add(G.scaleTuning),
@@ -190,11 +193,12 @@ export class SoundFont {
 
   /** Float32 PCM for a region (trimmed to its start/end), as a context-independent AudioBuffer. */
   audioBuffer(region) {
-    const id = `${region.sampleIdx}:${region.start}:${region.end}`;
+    const first = region.bufferStart ?? region.start;
+    const id = `${region.sampleIdx}:${first}:${region.end}`;
     let buf = this.bufferCache.get(id);
     if (buf) return buf;
-    const len = Math.max(1, region.end - region.start);
-    const pcm = new Int16Array(this.buf, this.smpl.off + region.start * 2, len);
+    const len = Math.max(1, region.end - first);
+    const pcm = new Int16Array(this.buf, this.smpl.off + first * 2, len);
     buf = new AudioBuffer({ length: len, sampleRate: region.rate, numberOfChannels: 1 });
     const out = buf.getChannelData(0);
     for (let i = 0; i < len; i++) out[i] = pcm[i] / 32768;
