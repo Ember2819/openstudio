@@ -1,4 +1,5 @@
 // Standard MIDI File (type 1) writer.
+import { channelEvents } from './timeline.js';
 import { validTimeSig } from './state.js';
 import { markers } from './playlistops.js';
 import { bpmAt, tempoClips, tempoCuts } from './tempo.js';
@@ -98,42 +99,16 @@ function conductorTrack(store, song) {
   return chunk('MTrk', body);
 }
 
-/** Notes of one channel across the song (or the current pattern), in steps. Muted and slide notes are left out. */
-function* collectNotes(store, ch, song, lengths) {
-  const p = store.project;
-  const delay = (n) => Math.floor(n.s + 1e-6) % 2 === 1 ? (p.swing || 0) * 0.5 : 0;
-  if (!song) {
-    for (const n of store.currentPattern.notes[ch.id] || []) if (!n.m && !n.sl) yield { n, s: n.s + delay(n) };
-    return;
-  }
-  for (const clip of p.playlist.clips) {
-    if ((clip.type || 'pattern') !== 'pattern' || clip.mute || p.playlist.tracks[clip.track]?.mute) continue;
-    const pat = store.pattern(clip.pat);
-    const list = pat?.notes[ch.id];
-    if (!list?.length) continue;
-    if (!lengths.has(pat)) lengths.set(pat, store.patternSteps(pat));
-    const len = lengths.get(pat);
-    for (const n of list) {
-      if (n.m || n.sl) continue;
-      // Start at the first audible repetition, even after trimming many loops.
-      const first = ((n.s - (clip.offset || 0)) % len + len) % len;
-      for (let t = first; t < clip.len - 1e-6; t += len) yield { n, s: clip.start + t + delay(n) };
-    }
-  }
-}
-
 export function buildMidi(store, { song }) {
   const proj = store.project;
   const tracks = [conductorTrack(store, song)];
   const lengths = new Map();
-  const anySolo = proj.channels.some((ch) => ch.solo);
   let nextChannel = 0;
   for (const ch of proj.channels) {
-    if (ch.mute || (anySolo && !ch.solo)) continue;
     const isDrum = ch.type === 'sf' && ch.bank === 128;
     const byKey = new Map();
     let count = 0;
-    for (const { n, s } of collectNotes(store, ch, song, lengths)) {
+    for (const { n, s } of channelEvents(store, ch, song, lengths)) {
       // Guard against malformed clips that would expand to billions of repeats.
       if (++count > 1000000) throw new RangeError('A MIDI track exceeds one million notes. Split the arrangement before exporting.');
       const key = Math.max(0, Math.min(127, isDrum && ch.fixedKey != null ? ch.fixedKey + (n.p - 60) : n.p));

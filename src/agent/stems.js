@@ -16,16 +16,25 @@ export function levelsOf(buf) {
 /** The window (in steps) with the most going on: `bars` bars of the song, or all of it when it is shorter. */
 export function busiestWindow(store, bars = 4) {
   const { notes, steps } = flattenSong(store);
-  const total = Math.max(1, Math.ceil(steps / 16));
-  if (total <= bars) return { from: 0, to: Math.max(16, steps) };
-  const energy = new Array(total).fill(0);
-  for (const list of notes.values()) for (const n of list) energy[Math.min(total - 1, Math.floor(n.s / 16))] += n.v;
-  let best = 0, bestSum = -1;
-  for (let b = 0; b + bars <= total; b++) {
-    const sum = energy.slice(b, b + bars).reduce((x, y) => x + y, 0);
-    if (sum > bestSum) { bestSum = sum; best = b; }
+  const bar = store.barSteps;
+  const total = Math.max(1, Math.ceil(steps / bar));
+  if (total <= bars) return { from: 0, to: Math.max(bar, steps) };
+  // A hit in bar b contributes to windows starting at b - bars + 1 through b.
+  // Only visit starts where the sum changes, even in a very sparse playlist.
+  const changes = new Map();
+  const bump = (at, value) => changes.set(at, (changes.get(at) ?? 0) + value);
+  for (const list of notes.values()) for (const n of list) {
+    const b = Math.min(total - 1, Math.floor(n.s / bar));
+    bump(Math.max(0, b - bars + 1), n.v);
+    bump(b + 1, -n.v);
   }
-  return { from: best * 16, to: (best + bars) * 16 };
+  let best = 0, bestSum = 0, sum = 0;
+  for (const b of [...changes.keys()].sort((a, b) => a - b)) {
+    if (b > total - bars) break;
+    sum += changes.get(b);
+    if (sum > bestSum + 1e-9) { bestSum = sum; best = b; }
+  }
+  return { from: best * bar, to: (best + bars) * bar };
 }
 
 /**

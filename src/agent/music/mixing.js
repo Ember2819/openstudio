@@ -92,8 +92,8 @@ export function applyMixPlan(app, { style, bpm }) {
     if (plan.width) addAuto(m, 'stereo', { width: plan.width });
     if (role === 'pad') addAuto(m, 'chorus', { rate: 0.4, depth: 0.45, mix: 0.28 });
     m.sends = Object.fromEntries(Object.entries(m.sends ?? {}).filter(([to]) => Number(to) !== rev && Number(to) !== del));
-    if (rev && plan.send[0] > 0 && !shared) m.sends[rev] = sendLevel(Math.min(0.6, plan.send[0] * space.rev));
-    if (del && plan.send[1] > 0 && !shared) m.sends[del] = sendLevel(Math.min(0.5, plan.send[1] * space.del));
+    if (rev && plan.send[0] > 0 && !shared && !store.wouldCycle(i, rev)) m.sends[rev] = sendLevel(Math.min(0.6, plan.send[0] * space.rev));
+    if (del && plan.send[1] > 0 && !shared && !store.wouldCycle(i, del)) m.sends[del] = sendLevel(Math.min(0.5, plan.send[1] * space.del));
     touched.add(i);
     rows.push({ channel: ch.id, name: ch.name, role, mixer: i, fader: m.vol, pan: m.pan, effects: m.fx.filter((s) => s?.auto).map((s) => s.type), sends: Object.keys(m.sends).length ? { reverb: rev != null ? m.sends[rev] ?? 0 : 0, delay: del != null ? m.sends[del] ?? 0 : 0 } : undefined });
   }

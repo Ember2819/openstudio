@@ -1,13 +1,13 @@
 import { bool, choice, num, obj, str } from '../schema.js';
-import { edit, fail, pickByName, round } from '../helpers.js';
+import { edit, fail, pickByName } from '../helpers.js';
 import { songContext, rememberSong } from '../music/session.js';
-import { roleOf, isDrumRole } from '../music/roles.js';
-import { critique, flattenSong } from '../music/critique.js';
-import { applyMixPlan, gainToFader } from '../music/mixing.js';
-import { STYLES, STYLE_IDS, MIX_ROLES, DRUM_LANES } from '../music/styles.js';
+import { isDrumRole } from '../music/roles.js';
+import { critique } from '../music/critique.js';
+import { applyMixPlan } from '../music/mixing.js';
+import { STYLES, STYLE_IDS, DRUM_LANES } from '../music/styles.js';
 import { ENGINE_PRESETS, DRUM_KIT, allEnginePresets } from '../../audio/instruments.js';
-import { busiestWindow, measure } from '../stems.js';
-import { faderToGain, COLORS } from '../../util.js';
+import { autoMix } from '../automix.js';
+import { COLORS } from '../../util.js';
 import { SFX } from '../../audio/sfx.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -47,20 +47,6 @@ function specFromText(app, text, role) {
     return { name: p.name.replace(/ \(variation \d+\)$/, ''), type: 'sf', bank: p.bank, program: p.program };
   }
   return fail(`"${text}" is not a synth / FM / organ / plucked / sfx preset, and the General MIDI bank is not loaded yet — see list_catalog`);
-}
-
-const renderLevels = (app, opts) => measure(app, opts);
-
-/** Set a channel's loudness by `db`, through its own mixer fader (or the channel volume when the track is shared). */
-function nudge(store, ch, db) {
-  const shared = ch.mixer === 0 || store.project.channels.filter((c) => c.mixer === ch.mixer).length > 1;
-  if (shared) {
-    const g = Math.sqrt(Math.max(1e-4, (ch.vol * ch.vol * 1.15 * Math.pow(10, db / 20)) / 1.15));
-    ch.vol = Math.min(1, Math.max(0.02, round(g, 3)));
-  } else {
-    const m = store.project.mixer[ch.mixer];
-    m.vol = round(gainToFader(faderToGain(m.vol) * Math.pow(10, db / 20)), 3);
-  }
 }
 
 export const tools = [
@@ -160,67 +146,6 @@ export const tools = [
       strength: num('0-1: how far calibration moves faders toward the target (default 0.7)', { minimum: 0.1, maximum: 1 }),
     }),
     annotations: { ...WRITE, destructiveHint: true, title: 'Automatic mix' },
-    async run(a, app) {
-      const { store } = app;
-      const proj = store.project;
-      const style = a.style ?? proj.song?.style ?? 'pop';
-      if (!proj.channels.length) fail('There are no channels to mix');
-      const report = {};
-      if (a.plan !== false) {
-        edit(store, () => { report.plan = applyMixPlan(app, { style, bpm: proj.bpm }); });
-      }
-      if (a.calibrate === false) return { ...report, calibrated: false, next: 'render_audio to check the levels.' };
-
-      const withNotes = flattenSong(store);
-      const stems = proj.channels.filter((c) => (withNotes.notes.get(c.id) ?? []).length);
-      if (!stems.length || withNotes.steps <= 0) return { ...report, calibrated: false, note: 'Nothing to render yet — write some notes (compose / build_song) and run auto_mix again to balance them.' };
-      const { from, to } = busiestWindow(store);
-      const strength = a.strength ?? 0.7;
-
-      // Full-mix renders are the expensive part (a stem is a fraction of the cost), so the mix is measured only
-      // twice: now, to know how loud everything is, and at the end, to set the master level with headroom.
-      // The safety limiter is bypassed for both: it hides how hot a mix really is.
-      const before = await renderLevels(app, { from, to, unlimited: true });
-      if (before.peakDb < -80) return { ...report, calibrated: false, note: 'The render is silent: check that channels are not muted and have notes in the section that plays.' };
-      const rows = new Map();
-      let todo = stems.slice(0, 24);
-      for (let pass = 0; pass < 2 && todo.length; pass++) {
-        const adjustments = [];
-        for (const ch of todo) {
-          const role = roleOf(ch);
-          const target = before.rmsDb + (MIX_ROLES[role] ?? MIX_ROLES.chords).rel;
-          const stem = await renderLevels(app, { from, to, only: ch });
-          const row = rows.get(ch.id) ?? rows.set(ch.id, { channel: ch.id, name: ch.name, role, changeDb: 0 }).get(ch.id);
-          if (stem.rmsDb < -70) { row.note = 'silent in the measured bars'; continue; }
-          row.rmsDb = round(stem.rmsDb, 1);
-          row.targetDb = round(target, 1);
-          const delta = Math.max(-8, Math.min(6, (target - stem.rmsDb) * strength));
-          if (Math.abs(delta) > (pass ? 1.5 : 0.4)) { adjustments.push({ ch, delta }); row.changeDb = round(row.changeDb + delta, 1); }
-        }
-        if (!adjustments.length) break;
-        edit(store, () => {
-          for (const { ch, delta } of adjustments) nudge(store, ch, delta);
-          store.emit('mixer'); store.emit('channels'); store.emit('mixerSelection');
-        });
-        // channels do not affect each other's solo level, so only the ones that moved a lot need a second look
-        todo = adjustments.filter(({ delta }) => Math.abs(delta) > 3).map(({ ch }) => ch);
-      }
-
-      const ceiling = -2;
-      const hot = await renderLevels(app, { from, to, unlimited: true });
-      let masterDb = 0;
-      if (hot.peakDb > ceiling || hot.peakDb < -14) {
-        masterDb = Math.max(-18, Math.min(6, ceiling - hot.peakDb));
-        edit(store, () => { proj.mixer[0].vol = round(gainToFader(faderToGain(proj.mixer[0].vol) * Math.pow(10, masterDb / 20)), 3); store.emit('mixer'); });
-      }
-      const rows_ = [...rows.values()];
-      return {
-        ...report, calibrated: true,
-        measuredBars: `${from / 16 + 1}-${to / 16}`,
-        stems: rows_,
-        master: { peakDb: round(hot.peakDb + masterDb, 1), rmsDb: round(hot.rmsDb + masterDb, 1), faderChangeDb: round(masterDb, 1), before: { peakDb: round(before.peakDb, 1), rmsDb: round(before.rmsDb, 1) }, note: 'levels before the final safety limiter' },
-        next: 'render_audio (stems: true) to confirm, and listen on the user\'s side: tell them what you changed.',
-      };
-    },
+    run: autoMix,
   },
 ];
