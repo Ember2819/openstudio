@@ -55,7 +55,8 @@ async function exportBatch(run) {
   return result;
 }
 
-const byName = (a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1);
+const fileOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a, b) => (a.dir === b.dir ? fileOrder.compare(a.name, b.name) || a.name.localeCompare(b.name) : a.dir ? -1 : 1);
 
 if (tauri) {
   window.studioAPI = {

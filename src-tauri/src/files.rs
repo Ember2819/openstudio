@@ -524,28 +524,43 @@ pub async fn lib_remove(path: String, files: State<'_, Files>, dirs: State<'_, D
     Ok(files.save_library(&dirs).await)
 }
 
+// Use the path chosen in the folder picker for labels and drag/drop.
+// Resolve it again when opening a sample. Never recurse down a symlink,
+// even one that happens to point to another approved folder.
+fn library_entries(real: &Path, dir: &Path) -> Result<Vec<Entry>> {
+    let entries = std::fs::read_dir(real).map_err(|e| describe(real, e))?;
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| describe(real, e))?;
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else { continue };
+        let is_dir = kind.is_dir();
+        if !is_dir && (!(kind.is_file() || kind.is_symlink()) || !has_ext(Path::new(&name), &AUDIO_EXT)) {
+            continue;
+        }
+        out.push(Entry { path: to_str(&dir.join(&name)), name, dir: is_dir });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn lib_list(dir: String, files: State<'_, Files>) -> Result<Vec<Entry>> {
     let real = files.in_library(&dir).ok_or("Not in a sample folder")?;
-    let entries = std::fs::read_dir(&real).map_err(|e| describe(&real, e))?;
-    Ok(entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                return None;
-            }
-            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            (is_dir || has_ext(Path::new(&name), &AUDIO_EXT)).then(|| Entry { path: to_str(&Path::new(&dir).join(&name)), name, dir: is_dir })
-        })
-        .take(3000)
-        .collect())
+    // Large sample packs can have tens of thousands of files in one
+    // folder. Leave the async runtime free for playback and MCP requests.
+    tokio::task::spawn_blocking(move || library_entries(&real, Path::new(&dir))).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn lib_read(file: String, files: State<'_, Files>) -> Result<Response> {
     let real = files.in_library(&file).filter(|p| has_ext(p, &AUDIO_EXT)).ok_or("Not an audio file in a sample folder")?;
     let meta = tokio::fs::metadata(&real).await.map_err(|e| describe(&real, e))?;
+    if !meta.is_file() {
+        return Err("That path is not a sample file".into());
+    }
     if meta.len() > MAX_SAMPLE {
         return Err("That file is too large".into());
     }
@@ -611,6 +626,26 @@ mod tests {
         assert_eq!(export_name(".wav"), None);
         let long = export_name(&format!("{}.wav", "x".repeat(300))).unwrap();
         assert!(long.ends_with(".wav") && long.len() == 120);
+    }
+
+    #[test]
+    fn large_sample_folders_are_complete_and_do_not_recurse_through_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for i in 0..3002 {
+            std::fs::write(root.join(format!("Kit {i}.WAV")), []).unwrap();
+        }
+        for other in [".hidden.wav", "notes.txt", "cover.png"] {
+            std::fs::write(root.join(other), []).unwrap();
+        }
+        std::fs::create_dir(root.join("Kits")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root, root.join("Loop")).unwrap();
+        let label = Path::new("Selected");
+        let list = library_entries(root, label).unwrap();
+        assert_eq!(list.len(), 3003);
+        assert!(list.iter().any(|e| e.dir && e.name == "Kits"));
+        assert!(list.iter().all(|e| Path::new(&e.path).starts_with(label)));
     }
 
     #[test]
