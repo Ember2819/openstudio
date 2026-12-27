@@ -55,7 +55,15 @@ function drumNotes(ch, role, drums, only) {
   for (const lane of lanes) {
     for (const n of drums[lane] ?? []) {
       let p = 60;
-      if (kit) p = lane === 'tom' && n.alt !== undefined ? TOM_KEYS[n.alt] : (LANE_KEY[lane] ?? 60);
+      if (kit) {
+        p = lane === 'tom' && n.alt !== undefined ? TOM_KEYS[n.alt] : (LANE_KEY[lane] ?? 60);
+        // A remapped starter kit still plays the intended pad.
+        if (ch.pads) {
+          const pad = ch.pads[lane === 'perc' ? 1 : p - 36];
+          if (!pad?.layers.length) continue;
+          p = pad.key;
+        }
+      }
       else if (ch.type === 'drum' && lane === 'tom' && n.alt !== undefined) p = 60 + TOM_SEMIS[n.alt];
       notes.push({ p, s: n.s, l: n.l, v: n.v });
     }

@@ -194,8 +194,12 @@ export function applyTarget(store, engine, t, value, time, value1 = null, time1 
     case 'channel': {
       const node = engine.channelNodes.get(t.id);
       if (!node) return;
-      if (t.param === 'pan') ramp(node.pan.pan, value, value1);
-      else ramp(node.gain.gain, channelGain(value), value1 == null ? null : channelGain(value1));
+      const apply = (route) => {
+        if (t.param === 'pan') ramp(route.pan.pan, value, value1);
+        else ramp(route.gain.gain, channelGain(value), value1 == null ? null : channelGain(value1));
+      };
+      apply(node);
+      for (const route of node.routes?.values() ?? []) apply(route);
       break;
     }
     case 'fx':

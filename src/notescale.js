@@ -4,7 +4,7 @@ import { nearestScalePitch } from './notetools.js';
 // Drum keys and slice markers address particular sounds. Snapping their
 // input would silently trigger different samples.
 export function pitchedChannel(ch) {
-  return !!ch && ch.type !== 'drum' && !(ch.type === 'sf' && ch.bank === 128) &&
+  return !!ch && ch.type !== 'drum' && ch.type !== 'pads' && !(ch.type === 'sf' && ch.bank === 128) &&
     !(ch.type === 'sampler' && ch.slices?.length);
 }
 

@@ -126,6 +126,11 @@ const SAMPLER_PARAMS = [
   { key: 'loopEnd', label: 'Loop end', min: 0.01, max: 1, def: 1, fmt: pct },
 ];
 
+const PAD_PARAMS = [
+  ...SAMPLER_PARAMS.filter((m) => ['pitch', 'attack', 'release', 'cutoff'].includes(m.key)),
+  { key: 'velocity', label: 'Scale volume', type: 'toggle', def: true },
+];
+
 const SF_PARAMS = [
   { key: 'tune', label: 'Tune', min: -12, max: 12, def: 0, fmt: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} st` },
   { key: 'attack', label: 'Attack', min: 0, max: 1.5, def: 0, fmt: (v) => `+${(v * 1000).toFixed(0)} ms` },
@@ -133,7 +138,7 @@ const SF_PARAMS = [
   { key: 'cutoff', label: 'Low-pass', min: 200, max: 20000, def: 20000, log: true, fmt: (v) => (v >= 19999 ? 'Open' : hz(v)) },
 ];
 
-export const PARAM_META = { drum: DRUM_PARAMS, synth: SYNTH_PARAMS, fm: FM_PARAMS, organ: ORGAN_PARAMS, pluck: PLUCK_PARAMS, sfx: SFX_PARAMS, wavetable: WAVETABLE_PARAMS, sampler: SAMPLER_PARAMS, sf: SF_PARAMS };
+export const PARAM_META = { drum: DRUM_PARAMS, synth: SYNTH_PARAMS, fm: FM_PARAMS, organ: ORGAN_PARAMS, pluck: PLUCK_PARAMS, sfx: SFX_PARAMS, wavetable: WAVETABLE_PARAMS, sampler: SAMPLER_PARAMS, pads: PAD_PARAMS, sf: SF_PARAMS };
 
 export function defaultParams(type) {
   const out = {};

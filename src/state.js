@@ -1,5 +1,6 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
 import { checkClipTime, checkTimeline } from './timeline.js';
+import { makePads, checkPads, defaultPadKey } from './audio/pads.js';
 import { paintSteps } from './stepedit.js';
 import { pruneGroups } from './playlistops.js';
 import { loadProjectData } from './projectload.js';
@@ -239,7 +240,7 @@ export class Store extends Emitter {
   }
 
   // ---------- channels ----------
-  _addChannel({ name, type, voice = null, preset = null, mixer = 0, sampleId = null, color = null, bank = 0, program = 0, fixedKey = null, rootPitch = ROOT_NOTE }) {
+  _addChannel({ name, type, voice = null, preset = null, mixer = 0, sampleId = null, color = null, bank = 0, program = 0, fixedKey = null, rootPitch = ROOT_NOTE, emptyPads = false }) {
     const id = this.uid();
     const ch = {
       id,
@@ -256,6 +257,10 @@ export class Store extends Emitter {
       sampleId,
       rootPitch,
     };
+    if (type === 'pads') {
+      ch.pads = makePads(emptyPads);
+      ch.rootPitch = defaultPadKey(ch.pads);
+    }
     if (type === 'sf') Object.assign(ch, { bank, program, fixedKey });
     this.project.channels.push(ch);
     return ch;
@@ -268,6 +273,17 @@ export class Store extends Emitter {
     this.emit('channels');
     this.emit('selection');
     return ch;
+  }
+
+  setPads(id, pads) {
+    const ch = this.channel(id);
+    if (ch?.type !== 'pads') throw new RangeError('Choose a drum pad channel.');
+    checkPads(this, pads);
+    if (JSON.stringify(pads) === JSON.stringify(ch.pads)) return;
+    this.checkpoint();
+    ch.pads = pads;
+    ch.rootPitch = defaultPadKey(pads);
+    this.emit('pads', id);
   }
 
   removeChannel(id) {
@@ -316,7 +332,10 @@ export class Store extends Emitter {
   usedMixerTracks() {
     const p = this.project;
     const used = new Set([0]);
-    for (const ch of p.channels) used.add(ch.mixer);
+    for (const ch of p.channels) {
+      used.add(ch.mixer);
+      for (const pad of ch.pads ?? []) if (pad.mixer != null) used.add(pad.mixer);
+    }
     for (const t of p.playlist.tracks) used.add(t.mixer);
     for (const { target } of [...p.automations, ...p.controllerLinks]) {
       if (target.kind === 'mixer' || target.kind === 'fx') used.add(target.track);

@@ -105,7 +105,7 @@ export function buildMidi(store, { song }) {
   const lengths = new Map();
   let nextChannel = 0;
   for (const ch of proj.channels) {
-    const isDrum = ch.type === 'sf' && ch.bank === 128;
+    const isDrum = ch.type === 'pads' || (ch.type === 'sf' && ch.bank === 128);
     const byKey = new Map();
     let count = 0;
     for (const { n, s } of channelEvents(store, ch, song, lengths)) {

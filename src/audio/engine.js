@@ -3,6 +3,8 @@ import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
 import { scheduleClipGain } from './clipgain.js';
 import { wsola } from './stretch.js';
+import { chokePads, padTap, strikePad } from './pad-playback.js';
+import { padAudible } from './pads.js';
 import { pickZones } from './zones.js';
 import { playSoundfont } from './soundfont.js';
 import { createEffect, loadEffectWorklets, pendingEffectWorklets, compressorMakeupDb } from './effects.js';
@@ -95,6 +97,7 @@ export class Engine {
     this.channelNodes = new Map();
     this.voices = new Set();
     this.exclusive = new Map();
+    this.padHistory = new WeakMap();
     this.presetCache = new Map();
     this.fxInstances = new Map(); // `${track}:${slot}` -> {type, fx}
     this.sendNodes = new Map(); // `${from}:${to}` -> GainNode
@@ -119,6 +122,7 @@ export class Engine {
         this.syncAll();
       }),
       store.on('channels', () => this.syncChannels()),
+      store.on('pads', () => this.syncChannels()),
       store.on('channelMix', () => this.syncChannels()),
       store.on('mixer', () => this.syncMixer()),
       store.on('channelParams', (id) => this._decodeSampleFor(store.channel(id))),
@@ -454,14 +458,25 @@ export class Engine {
     this.syncMixer();
   }
 
-  _channelNode(ch) {
-    let n = this.channelNodes.get(ch.id);
-    if (!n) {
-      n = { gain: this.ctx.createGain(), pan: this.ctx.createStereoPanner(), mixer: -1, mute: this.ctx.createGain() };
-      n.gain.connect(n.pan).connect(n.mute);
-      this.channelNodes.set(ch.id, n);
-    }
+  _channelPath() {
+    const n = { gain: this.ctx.createGain(), pan: this.ctx.createStereoPanner(), mixer: -1, mute: this.ctx.createGain() };
+    n.gain.connect(n.pan).connect(n.mute);
     return n;
+  }
+
+  _channelNode(ch) {
+    if (!this.channelNodes.has(ch.id)) this.channelNodes.set(ch.id, this._channelPath());
+    return this.channelNodes.get(ch.id);
+  }
+
+  _routeChannel(n, ch, mixer) {
+    this._level(n.gain.gain, channelGain(ch.vol));
+    this._level(n.pan.pan, ch.pan);
+    if (n.mixer !== mixer) {
+      n.mute.disconnect();
+      n.mute.connect(this.track(mixer).source);
+      n.mixer = mixer;
+    }
   }
 
   syncChannels() {
@@ -470,17 +485,35 @@ export class Engine {
       if (this.plan && !this.plan.channels.has(ch.id)) continue;
       ids.add(ch.id);
       const n = this._channelNode(ch);
-      this._level(n.gain.gain, channelGain(ch.vol));
-      this._level(n.pan.pan, ch.pan);
-      if (n.mixer !== ch.mixer) {
-        n.mute.disconnect();
-        n.mute.connect(this.track(ch.mixer).source);
-        n.mixer = ch.mixer;
+      this._routeChannel(n, ch, ch.mixer);
+      if (ch.pads || n.routes) {
+        // Pads with the same override share the channel's fader, pan,
+        // automation and mute state on their way to the chosen insert.
+        n.routes ??= new Map();
+        const used = new Set();
+        for (const { mixer } of ch.pads ?? []) {
+          if (mixer == null || mixer === ch.mixer || used.has(mixer)) continue;
+          used.add(mixer);
+          if (!n.routes.has(mixer)) n.routes.set(mixer, this._channelPath());
+          this._routeChannel(n.routes.get(mixer), ch, mixer);
+        }
+        for (const [i, route] of n.routes) {
+          if (used.has(i)) continue;
+          route.mute.disconnect();
+          n.routes.delete(i);
+        }
+        for (const [index, tap] of n.taps ?? []) {
+          if (ch.pads?.[index]?.layers.length) padTap(this, n, ch, index);
+          else { tap.pan.disconnect(); n.taps.delete(index); }
+        }
       }
       if (!this.plan) this._decodeSampleFor(ch);
     }
     for (const [id, n] of this.channelNodes) {
-      if (!ids.has(id)) { n.mute.disconnect(); this.channelNodes.delete(id); }
+      if (ids.has(id)) continue;
+      n.mute.disconnect();
+      for (const route of n.routes?.values() ?? []) route.mute.disconnect();
+      this.channelNodes.delete(id);
     }
     this._applyChannelMuting();
   }
@@ -493,11 +526,15 @@ export class Engine {
       if (!n) continue;
       const audible = !ch.mute && (!anySolo || ch.solo);
       this._level(n.mute.gain, audible ? 1 : 0, 0.005);
+      for (const route of n.routes?.values() ?? []) this._level(route.mute.gain, audible ? 1 : 0, 0.005);
     }
   }
 
   // ---------------------------------------------------------------- samples
   _decodeSampleFor(ch) {
+    if (ch?.type === 'pads') {
+      for (const pad of ch.pads) for (const layer of pad.layers) if (layer.sampleId != null) this.ensureSample(layer.sampleId);
+    }
     if (ch?.type !== 'sampler') return;
     if (ch.sampleId != null) this.ensureSample(ch.sampleId);
     for (const z of ch.zones ?? []) this.ensureSample(z.sampleId);
@@ -607,7 +644,13 @@ export class Engine {
     const semis = (this.store.project.masterPitch || 0) + fine;
     const t = Math.max(when, this.ctx.currentTime);
     if (note?.sl) return this._slide(ch, pitch + semis, t, dur);
-    let dest = node.gain;
+    let dest = node.gain, pad;
+    if (ch.type === 'pads') {
+      const index = ch.pads.findIndex((p) => p.key === Math.round(pitch));
+      pad = ch.pads[index];
+      if (!pad?.layers.length || !padAudible(ch.pads, pad)) return null;
+      dest = padTap(this, node, ch, index);
+    }
     if (note?.pan) {
       const p = this.ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, note.pan));
@@ -627,8 +670,9 @@ export class Engine {
       }
     }
     let v = null;
-    if (this.offline) selectRenderChannel(this.ctx, ch.id);
-    if (ch.type === 'drum') v = playDrum(this.ctx, dest, ch.voice, t, vel, pitch - ROOT_NOTE + semis, ch.params);
+    if (this.offline) selectRenderChannel(this.ctx, pad ? `${ch.id}:${pad.key}` : ch.id);
+    if (pad) v = strikePad(this, dest, ch, pad, t, dur, vel, semis);
+    else if (ch.type === 'drum') v = playDrum(this.ctx, dest, ch.voice, t, vel, pitch - ROOT_NOTE + semis, ch.params);
     else if (ch.type === 'synth') {
       // portamento and mono / legato (808 glides): the channel remembers its last note
       const p = ch.params;
@@ -678,6 +722,7 @@ export class Engine {
       v.t0 = t;
       v.noteEnd = t + dur;
       v.pitchAbs = pitch + semis;
+      if (pad) chokePads(this.voices, v, fadeVoice);
       this.voices.add(v);
       // The offline queue contains future starts. Never silence an
       // earlier note because many strikes are scheduled in a later step.
@@ -778,6 +823,7 @@ export class Engine {
     const now = this.ctx.currentTime;
     this.lastNote.clear();
     this.exclusive.clear();
+    this.padHistory = new WeakMap();
     for (const inst of this.stepped.values()) inst.fx.reset?.();
     for (const v of this.voices) fadeVoice(v, now, fade);
     this.voices.clear();

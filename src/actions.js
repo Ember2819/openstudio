@@ -646,7 +646,10 @@ export function createActions(app) {
     /** Mixer tracks worth a stem: anything a channel, a playlist track or a send feeds, or that has effects. */
     stemTracks(p = store.project) {
       const used = new Set();
-      for (const c of p.channels) if (c.mixer > 0) used.add(c.mixer);
+      for (const c of p.channels) {
+        if (c.mixer > 0) used.add(c.mixer);
+        for (const pad of c.pads ?? []) if (pad.mixer > 0) used.add(pad.mixer);
+      }
       for (const t of p.playlist.tracks) if (t.mixer > 0) used.add(t.mixer);
       p.mixer.forEach((m, i) => {
         if (i === 0) return;

@@ -1,4 +1,5 @@
 import { clipMuted, playlistSolo } from '../timeline.js';
+import { padAudible } from './pads.js';
 import { mixerRouting } from './routing.js';
 
 /** Static sources and their downstream mixer paths for one offline pass.
@@ -43,6 +44,11 @@ export function renderPlan(store, from, to, only = null) {
     if (c.mute || (solo && !c.solo) || !parts.has(c.id)) continue;
     tracks.add(c.mixer);
     channels.add(c.id);
+    for (const pad of c.pads ?? []) {
+      if (pad.mixer != null) tracks.add(pad.mixer);
+      if (!padAudible(c.pads, pad)) continue;
+      for (const layer of pad.layers) if (layer.sampleId != null) samples.add(layer.sampleId);
+    }
     if (c.type !== 'sampler') continue;
     if (c.sampleId != null && !c.zones?.length) samples.add(c.sampleId);
     for (const z of c.zones ?? []) samples.add(z.sampleId);
