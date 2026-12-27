@@ -6,6 +6,8 @@ import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { promptDialog, formDialog, messageDialog } from './dialog.js';
 import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
+import { applyTiming, retimeAudio } from '../audio/cliprange.js';
+import { watchProject } from '../projectio.js';
 import { guessLoopBpm } from '../audio/stretch.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
@@ -18,7 +20,7 @@ import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
 import { keymap } from '../keymap.js';
 import { clipMuted, playlistSolo, MAX_STEP } from '../timeline.js';
 import { showToast } from './toast.js';
-import { clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, trimClip } from '../clipedit.js';
+import { captureSources, movePlan, clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, trimClip } from '../clipedit.js';
 import { fitSelection, laneHeight, overviewScale, MIN_SCALE, MAX_SCALE } from './playlistview.js';
 
 const RULER_H = 26;
@@ -705,11 +707,9 @@ export function createPlaylist(app) {
     invalidate();
   }
 
-  let dirtyNotify = false;
+  let dirtyNotify;
   function emitPlaylist() {
-    if (dirtyNotify) return;
-    dirtyNotify = true;
-    requestAnimationFrame(() => { dirtyNotify = false; store.emit('playlist'); });
+    dirtyNotify ??= requestAnimationFrame(() => { dirtyNotify = null; store.emit('playlist'); });
   }
 
   const patLen = (patId) => store.patternSteps(store.pattern(patId));
@@ -751,7 +751,7 @@ export function createPlaylist(app) {
 
   function startMove(list, step, track, extra = {}) {
     return { type: 'move', anchor: step, anchorTrack: track, bounds: clipBounds(list),
-      orig: list.map((c) => ({ c, start: c.start, track: c.track })), ...extra };
+      orig: list.map((c) => ({ c, base: { ...c } })), sources: captureSources(store, list), ...extra };
   }
 
   function cutLine(cut) {
@@ -858,7 +858,7 @@ export function createPlaylist(app) {
     emitPlaylist(); invalidate();
   });
 
-  scroller.addEventListener('pointermove', (e) => {
+  function movePointer(e) {
     const w = world(e);
     const step = w.x / pxStep();
     if (!drag) {
@@ -880,15 +880,22 @@ export function createPlaylist(app) {
       const ds = clamp(snapRound(step - drag.anchor, sz), -start, MAX_STEP - end);
       const dt = clamp(trackAt(w.y) - drag.anchorTrack, -top, PLAYLIST_TRACKS - bottom);
       if (ds === (drag.ds ?? 0) && dt === (drag.dt ?? 0)) return;
+      let moved;
+      try { moved = movePlan(store, drag.orig.map((o) => o.base), ds, dt, drag.sources, drag.copy); }
+      catch (err) { if (!drag.warned) showToast(err.message); drag.warned = true; return; }
       beginDragEdit();
       if (drag.copy) {
         const copies = copyClips(store, drag.orig.map((o) => o.c), 0);
-        drag.orig.forEach((o, i) => { o.c = copies[i]; });
+        drag.orig.forEach((o, i) => { o.c = copies[i]; o.base.id = copies[i].id; });
         S.selection = new Set(copies.map((c) => c.id));
         drag.copy = false;
       }
       drag.ds = ds; drag.dt = dt;
-      for (const o of drag.orig) { o.c.start = o.start + ds; o.c.track = o.track + dt; }
+      drag.orig.forEach(({ c }, i) => {
+        c.start = moved[i].start;
+        c.track = moved[i].track;
+        if (drag.sources?.[i]) applyTiming(c, moved[i]);
+      });
       updateSpacer();
     } else if (drag.type === 'resize') {
       const ds = snapRound(step - drag.anchor, sz);
@@ -932,11 +939,13 @@ export function createPlaylist(app) {
       drag.point = point;
     }
     invalidate();
-  });
+  }
+  scroller.addEventListener('pointermove', movePointer);
 
   const endDrag = (e) => {
     if (!drag || e.pointerId !== pointer) return;
     if (e.type === 'pointerup') {
+      movePointer(e);
       if (drag.type === 'slice') cutLine(drag);
       if (drag.copy && !drag.changed) {
         if (S.selection.has(drag.toggle)) S.selection.delete(drag.toggle);
@@ -1016,7 +1025,7 @@ export function createPlaylist(app) {
           store.emit('playlist');
         } },
         { label: 'Follow the project tempo', submenu: [
-          { label: 'Off (play as recorded)', checked: !c.stretch, action: () => { store.checkpoint(); delete c.stretch; store.emit('playlist'); } },
+          { label: 'Off (play as recorded)', checked: !c.stretch, action: () => tempoFollow(c, null) },
           { label: 'Stretch (keep the pitch)…', checked: c.stretch?.mode === 'stretch', action: () => tempoFollow(c, 'stretch') },
           { label: 'Resample (pitch follows)…', checked: c.stretch?.mode === 'resample', action: () => tempoFollow(c, 'resample') },
         ] },
@@ -1045,22 +1054,28 @@ export function createPlaylist(app) {
     showMenu(items, x, y);
   }
 
-  /** Make an audio clip follow the project tempo: ask the loop's own tempo (guessed from its length) and fit the clip. */
   async function tempoFollow(c, mode) {
-    const buf = store.samples.get(c.sampleId)?.buffer;
-    if (!buf) return;
-    const guess = c.stretch?.bpm ?? guessLoopBpm(buf.duration, BAR() / 4, store.project.bpm);
-    const v = await formDialog(mode === 'stretch' ? 'Stretch to the project tempo' : 'Resample to the project tempo', [
-      { key: 'bpm', label: 'The loop\'s own tempo (BPM)', value: guess, min: 20, max: 400, step: 0.01 },
-    ], 'Apply', `At ${store.project.bpm} BPM the clip will play ${mode === 'stretch' ? 'at its own pitch' : 'faster or slower, and higher or lower'}. The tempo is guessed from the length of the sample; correct it if the loop drifts.`);
-    if (!v) return;
-    store.checkpoint();
-    c.stretch = { mode, bpm: v.bpm };
-    // the clip covers the whole loop at the new speed (whole steps where it is close)
-    const steps = (buf.duration * v.bpm * 4) / 60;
-    c.len = Math.abs(steps - Math.round(steps)) < 0.05 ? Math.round(steps) : Math.round(steps * 4) / 4;
-    c.offset = 0;
-    store.emit('playlist');
+    if (!mode && !c.stretch) return;
+    const unchanged = watchProject(store);
+    let stretch = null, fit;
+    if (mode) {
+      const buf = store.samples.get(c.sampleId)?.buffer ?? await app.engine.ensureSample(c.sampleId);
+      if (!buf) { showToast('Could not decode this recording.'); return; }
+      const guess = c.stretch?.bpm ?? guessLoopBpm(buf.duration, BAR() / 4, store.project.bpm);
+      const v = await formDialog(mode === 'stretch' ? 'Stretch to the project tempo' : 'Resample to the project tempo', [
+        { key: 'bpm', label: 'Source tempo (BPM)', value: guess, min: 20, max: 400, step: 0.01 },
+        { key: 'range', label: 'Source range', value: 'trim', options: [['trim', 'Keep current trim'], ['full', 'Whole recording']] },
+      ], 'Apply', mode === 'stretch' ? 'The recording follows the song tempo and keeps its pitch.' : 'The pitch changes as the song speeds up or slows down.');
+      if (!v) return;
+      stretch = { mode, bpm: v.bpm };
+      if (v.range === 'full') fit = buf.duration;
+    }
+    if (!clips().includes(c) || !unchanged()) { showToast('Project changed. Check the clip and try again.'); return; }
+    try {
+      const next = retimeAudio(c, transport.songTempo, { stretch, fit });
+      store.transaction(() => applyTiming(c, next));
+      store.emit('playlist');
+    } catch (err) { showToast(err.message); }
   }
 
   /** Clone the clip's pattern and point the clip at the clone so it can be edited independently. */
@@ -1077,13 +1092,13 @@ export function createPlaylist(app) {
     store.emit('playlist');
   }
 
-  function copyTo(list, steps, tracks = 0) {
+  function copyTo(list, steps, tracks = 0, sources) {
     // A pattern, sample or automation may have gone away since Copy.
     const missing = list.some((c) => typeOf(c) === 'pattern' ? !store.pattern(c.pat)
       : typeOf(c) === 'auto' ? !store.automation(c.autoId) : !store.samples.has(c.sampleId));
     if (missing) { showToast('A clip source was removed. Copy the clips again.'); return; }
     let made;
-    try { made = store.transaction(() => copyClips(store, list, steps, tracks)); }
+    try { made = store.transaction(() => copyClips(store, list, steps, tracks, sources)); }
     catch (err) { showToast(err.message); return; }
     S.selection = new Set(made.map((c) => c.id));
     store.emit('playlist');
@@ -1238,16 +1253,16 @@ export function createPlaylist(app) {
     } else if (ctrl && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x')) {
       if (!sel.length) return;
       handled();
-      const { start, top } = clipBounds(sel);
-      S.clipboard = structuredClone(sel).map((c) => ({ ...c, start: c.start - start, track: c.track - top }));
+      S.clipboard = structuredClone(sel);
+      S.copiedSources = captureSources(store, sel, true);
       if (e.key.toLowerCase() === 'x') { store.checkpoint(); removeSelection(); }
     } else if (ctrl && e.key.toLowerCase() === 'v') {
       if (!S.clipboard.length) return;
       handled();
       const at = snapFloor(transport.playing || transport.mode === 'song' ? transport.position() : scroller.scrollLeft / pxStep(), BAR());
-      const limit = PLAYLIST_TRACKS - clipBounds(S.clipboard).bottom;
-      const track = clamp(Math.floor(scroller.scrollTop / trackHeight), 0, limit);
-      copyTo(S.clipboard, at, track);
+      const { start, top, bottom } = clipBounds(S.clipboard);
+      const track = clamp(Math.floor(scroller.scrollTop / trackHeight), 0, PLAYLIST_TRACKS - (bottom - top));
+      copyTo(S.clipboard, at - start, track - top, S.copiedSources);
     } else if (ctrl && e.key.toLowerCase() === 'b') {
       handled();
       duplicateSelection();
@@ -1268,6 +1283,8 @@ export function createPlaylist(app) {
 
   // ---------------------------------------------------------------- wiring
   store.on('project', () => {
+    if (dirtyNotify != null) cancelAnimationFrame(dirtyNotify);
+    dirtyNotify = null;
     pruneGroups(store);
     swatches.clear();
     S.selection.clear();
@@ -1276,6 +1293,7 @@ export function createPlaylist(app) {
     if (session !== store.session) {
       session = store.session;
       S.clipboard.length = 0;
+      S.copiedSources = null;
       previousView = manualHeight = null;
       openingEnd = store.playlistEndStep();
       scroller.scrollLeft = scroller.scrollTop = 0;

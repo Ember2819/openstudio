@@ -3,6 +3,8 @@
 import { clamp } from './util.js';
 import { checkClipTime, MAX_STEP } from './timeline.js';
 import { sweepTest } from './sweep.js';
+import { applyTiming, retimeAudio, sourceRange } from './audio/cliprange.js';
+import { TempoMap } from './tempo.js';
 import { remapGroups } from './playlistops.js';
 
 export function clipBounds(clips) {
@@ -83,15 +85,44 @@ export function sliceClip(store, clip, at) {
   return right;
 }
 
-/** Clone only after every destination has been checked, keeping groups independent. */
-export function copyClips(store, clips, steps, tracks = 0) {
-  const copies = structuredClone(clips);
-  for (const c of copies) {
-    c.start += steps;
-    c.track += tracks;
-    checkClipTime(c);
+const natural = (c) => c.type === 'audio' && !c.stretch;
+const tempoClip = (store, c) => c.type === 'auto' && store.automation(c.autoId)?.target?.kind === 'tempo';
+
+/** Capture once at pointer-down or Copy. A preceding tempo edit may disappear on Cut. */
+export function captureSources(store, clips, clipboard = false) {
+  if (!clips.some(natural)) return null;
+  const map = new TempoMap(store, 'song');
+  if (!clipboard && !map.varies && !clips.some((c) => tempoClip(store, c))) return null;
+  return clips.map((c) => natural(c) ? sourceRange(c, map) : null);
+}
+
+/** Preview the destination tempo if the move includes its own tempo clips. */
+function destinationTempo(store, moved, copy) {
+  if (!moved.some((c) => tempoClip(store, c))) return new TempoMap(store, 'song');
+  const p = store.project;
+  const replacements = new Map(moved.map((c) => [c.id, c]));
+  const clips = copy ? [...p.playlist.clips, ...moved] : p.playlist.clips.map((c) => replacements.get(c.id) ?? c);
+  return new TempoMap({
+    project: { ...p, playlist: { ...p.playlist, clips } },
+    automation: (id) => store.automation(id),
+  }, 'song');
+}
+
+/** Keep natural recordings on the same recorded frames. Tempo-locked clips stay on the grid. */
+export function movePlan(store, clips, steps, tracks = 0, sources = captureSources(store, clips), copy = false) {
+  const moved = clips.map((c) => ({ ...c, start: c.start + steps, track: c.track + tracks }));
+  const map = sources && destinationTempo(store, moved, copy);
+  moved.forEach((c, i) => {
     if (!store.project.playlist.tracks[c.track]) throw new RangeError('Destination outside the playlist');
-  }
+    if (sources?.[i]) applyTiming(c, retimeAudio(c, map, { range: sources[i] }));
+    checkClipTime(c);
+  });
+  return moved;
+}
+
+/** Clone only after every destination has been checked, keeping groups independent. */
+export function copyClips(store, clips, steps, tracks = 0, sources) {
+  const copies = structuredClone(movePlan(store, clips, steps, tracks, sources, true));
   const made = copies.map((c) => store.addClip(c));
   remapGroups(made, store);
   return made;

@@ -159,6 +159,10 @@
   ok('pointer cancellation drops a pending slice', clips().length === 5);
   key('p', 'KeyP');
   pointer('down', 8, 0);
+  pointer('up', 12, 1);
+  ok('a fast move includes the final release coordinates', clips().some((c) => c.track === 1 && c.start === 4));
+  s.undo();
+  pointer('down', 8, 0);
   s.resetToDefault();
   pointer('move', 12, 1);
   pointer('up', 12, 1);

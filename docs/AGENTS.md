@@ -140,6 +140,19 @@ Every channel is one of:
 | `sampler` | Plays an audio file, slices or zones |
 | `pads` | Two banks of 16 drum pads, with layered samples or synthesized drums |
 
+### Position audio across tempo changes
+
+`edit_clips` move and duplicate keep the same section of a recording, including its
+trim and fades. For natural playback the number of steps can change at the destination.
+Tempo-locked loops keep their length in steps. For `update_clips`, add `preserveSource` when
+changing a start or playback mode to recalculate the offset and length from the same
+recorded interval. Omit `offset` and `length` in this case. Leave `preserveSource` out
+to keep working in steps.
+
+```json
+{"clips":[{"id":24,"start":32,"stretch":{"mode":"stretch","bpm":92.5},"preserveSource":true}]}
+```
+
 ### Audition and edit a sample
 
 Use `import_sample` or `get_project` to find the source id. `edit_sample` uses frames in the

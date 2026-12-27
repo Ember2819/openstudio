@@ -3,8 +3,9 @@ import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '..
 import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
 import { markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
-import { clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
+import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
 import { MAX_STEP } from '../../timeline.js';
+import { applyTiming, retimeAudio, sourceRange } from '../../audio/cliprange.js';
 import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
 
@@ -18,7 +19,7 @@ const NEW_CLIP = obj({
   automation: int('Automation id from create_automation (for automation clips)'),
   track: TRACK,
   start: step('Start in steps (16 per bar in 4/4)'),
-  length: step('Length in steps (default: the pattern / sample / automation length)', { minimum: 0.25 }),
+  length: step('Length in steps (default: the pattern / sample / automation length)', { minimum: 0.000001 }),
   offset: step('Steps into the source where playback starts'),
   gain: num('Audio clip gain, 1 = unchanged', { minimum: 0, maximum: 4 }),
 }, ['type', 'track', 'start']);
@@ -27,7 +28,7 @@ const CLIP_PATCH = obj({
   id: int('Clip id'),
   track: TRACK,
   start: step('New start in steps'),
-  length: step('New length in steps', { minimum: 0.25 }),
+  length: step('New length in steps', { minimum: 0.000001 }),
   offset: step('Steps into the source where playback starts'),
   mute: bool('Mute the clip'),
   gain: num('Audio clip gain', { minimum: 0, maximum: 4 }),
@@ -35,7 +36,8 @@ const CLIP_PATCH = obj({
   fadeOut: step('Audio clip fade-out length in steps (0 = none)'),
   reverse: bool('Play the audio clip backwards'),
   pitch: num('Audio clip pitch shift in semitones, keeping its length (0 = none)', { minimum: -24, maximum: 24 }),
-  stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off. The clip length is not changed — set length too.', additionalProperties: false, properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
+  preserveSource: bool('When changing start or stretch on audio, keep the same recorded segment and fades. Omit length and offset. Default false.'),
+  stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off. Length stays fixed unless you also set length or preserveSource.', additionalProperties: false, properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
 }, ['id']);
 
 export const tools = [
@@ -162,11 +164,17 @@ export const tools = [
         if (seen.has(p.id)) fail(`Only specify clip ${p.id} once in update_clips.`);
         seen.add(p.id);
         if (p.track !== undefined) playlistTrackOf(store, p.track);
+        if (p.preserveSource && (p.length !== undefined || p.offset !== undefined)) fail('Omit length and offset with preserveSource.');
         if (clip.type !== 'audio') {
-          for (const key of ['gain', 'fadeIn', 'fadeOut', 'reverse', 'pitch', 'stretch']) {
+          for (const key of ['gain', 'fadeIn', 'fadeOut', 'reverse', 'pitch', 'stretch', 'preserveSource']) {
             if (p[key] !== undefined) fail(`${key} is only available on audio clips.`);
           }
         }
+      }
+      const map = new TempoMap(store, 'song');
+      for (const target of targets) {
+        const { p, clip } = target;
+        if (p.preserveSource) target.range = sourceRange(clip, map);
       }
       edit(store, () => {
         for (const { p, clip } of targets) {
@@ -175,6 +183,11 @@ export const tools = [
           if (p.length !== undefined) clip.len = p.length;
           if (p.offset !== undefined) clip.offset = p.offset;
           if (p.mute !== undefined) clip.mute = p.mute;
+        }
+        // A batch can move or mute the tempo automation itself.
+        const destination = new TempoMap(store, 'song');
+        for (const { p, clip, range } of targets) {
+          if (range) applyTiming(clip, retimeAudio(clip, destination, { stretch: p.stretch, range }));
           if (p.gain !== undefined) clip.gain = p.gain;
           for (const k of ['fadeIn', 'fadeOut']) {
             const duration = p[k] ?? clip[k];
@@ -262,7 +275,8 @@ export const tools = [
             const dx = a.steps ?? 0, dy = a.tracks ?? 0;
             if (start + dx < 0 || end + dx > MAX_STEP || top + dy < 0 || bottom + dy > store.project.playlist.tracks.length)
               fail('The move would place part of the selection outside the playlist');
-            for (const c of sel) { c.start += dx; c.track += dy; }
+            const moved = movePlan(store, sel, dx, dy);
+            sel.forEach((c, i) => Object.assign(c, moved[i]));
             return { updated: sel.map(clipInfo) };
           }
           case 'slip': {
