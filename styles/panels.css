@@ -1,7 +1,8 @@
 /* Channel rack. Both header and rows use the same step geometry, including when scrolled. */
+.win[data-win=rack] { container: rack / inline-size; }
 .cr-body { --channel-width: 250px; background: var(--surface); }
 .cr-scroll { flex: 1; overflow: auto; background: var(--surface); outline: none; }
-.cr-header { display: flex; align-items: center; height: 26px; position: sticky; top: 0; z-index: 3; background: var(--surface); border-bottom: 1px solid var(--line-soft); min-width: max-content; }
+.cr-header { display: flex; align-items: center; height: 24px; position: sticky; top: 0; z-index: 3; background: var(--surface); border-bottom: 1px solid var(--line-soft); min-width: max-content; }
 .cr-left { width: var(--channel-width); display: flex; align-items: center; gap: 6px; padding: 0 9px; position: sticky; left: 0; z-index: 2; background: inherit; flex: none; }
 .cr-left > * { flex: none; }
 .cr-left-head { height: 100%; background: var(--surface); font-size: 10px; font-weight: 500; color: var(--text-dim); }
@@ -14,15 +15,15 @@
 .cr-pled.gap, .cr-pad.gap, .cr-bar.gap { margin-left: var(--beat-gap); }
 .cr-pled.on { background: var(--green); color: var(--green-ink); }
 
-.cr-rows { min-width: max-content; padding-top: 2px; }
-.cr-row { display: flex; align-items: center; height: 35px; position: relative; }
+.cr-rows { min-width: max-content; padding: 3px 0; }
+.cr-row { display: flex; align-items: center; height: var(--rack-row, 35px); position: relative; }
 .cr-row .cr-left { height: 100%; background: var(--surface); }
 .cr-row:hover .cr-left { background: var(--surface-hover); }
 .cr-led { width: 10px; height: 10px; }
 .cr-mix { min-width: 26px; height: 22px; padding: 0 2px; font: 500 11px var(--font-mono); color: var(--text-2); background: var(--inset); border: 1px solid var(--line); border-radius: 3px; }
 .cr-mix:hover { border-color: var(--border-hover); color: var(--text-bright); }
 .cr-name {
-  flex: 1; min-width: 0; height: 27px; padding: 0 8px; display: flex; align-items: center; gap: 7px; text-align: left;
+  flex: 1; min-width: 0; height: min(29px, var(--rack-row, 35px) - 4px); padding: 0 8px; display: flex; align-items: center; gap: 7px; text-align: left;
   background: var(--surface-2); border: 0; border-left: 3px solid var(--ch-color); border-radius: 3px; color: var(--text); overflow: hidden;
 }
 .cr-name:hover { background: var(--surface-3); color: var(--text-bright); }
@@ -32,18 +33,24 @@
 .cr-row.selected .cr-name { color: var(--text-bright); background: color-mix(in srgb, var(--ch-color) 26%, var(--surface)); box-shadow: inset 0 0 0 1px var(--ch-color); }
 .cr-row .knob .k-value { stroke: var(--ch-color); }
 
-.cr-pad { position: relative; height: 27px; cursor: pointer; background: var(--pad-off); border: 1px solid var(--line-soft); }
+.cr-pad { position: relative; height: min(29px, var(--rack-row, 35px) - 4px); cursor: pointer; background: var(--pad-off); border: 1px solid var(--line-soft); }
 .cr-pad.g1 { background: var(--pad-off-alt); }
 .cr-pad:hover { border-color: var(--ch-color); background: var(--surface-3); }
 .cr-pad.on { background: color-mix(in srgb, var(--ch-color) 84%, white); border-color: var(--ch-color); }
 .cr-pad.on:hover { filter: brightness(1.12); }
 .cr-footer { display: flex; align-items: center; gap: 15px; padding: 5px 10px; position: sticky; left: 0; }
+.cr-footer:empty { display: none; }
 .cr-add { height: 24px; padding: 0 6px; gap: 6px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; border-radius: 3px; color: var(--text-dim); font-size: 11px; }
 .cr-add:hover { background: var(--hover); color: var(--text-bright); }
 .cr-add .ico { width: 13px; }
 .cr-steps-lbl { color: var(--text-dim); font-size: 11px; font-weight: 500; }
 .cr-steps { height: 20px; padding: 0 7px; font-size: 11px; color: var(--text); background: var(--inset); border: 1px solid var(--line); border-radius: 3px; }
 .cr-steps:hover { border-color: var(--border-hover); }
+@container rack (max-width: 590px) {
+  .cr-steps-lbl { display: none; }
+  .win-title-extra :is(.cr-add, .cr-graph-toggle) { width: 23px; font-size: 0; gap: 0; justify-content: center; overflow: hidden; }
+  .win-title-extra { gap: 4px; }
+}
 .cr-steps .caret { font-size: 7px; color: var(--text-dim); }
 
 /* ================================================= Piano roll / playlist */

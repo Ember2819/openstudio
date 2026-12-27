@@ -203,7 +203,9 @@ export class Tiler extends Emitter {
     this.sanitize();
     this.layout();
     // enable transitions after the first placement so windows don't fly in from their floating spots
-    requestAnimationFrame(() => this.desk.classList.toggle('tile-anim', this.cfg.animate && animate !== null));
+    requestAnimationFrame(() => {
+      if (this.active) this.desk.classList.toggle('tile-anim', this.cfg.animate && animate !== null);
+    });
     this.save();
     this.emit('mode');
   }
@@ -213,7 +215,7 @@ export class Tiler extends Emitter {
     this.wm.tiling = false;
     this.fullscreen = null;
     this.desk.classList.remove('tiling', 'tile-anim');
-    for (const w of this.wm.windows.values()) { w.el.classList.remove('tile-fullscreen'); w._apply(); }
+    for (const w of this.wm.windows.values()) { w.el.classList.remove('tile-fullscreen', 'tile-focus'); w.clampToDesktop(); w._apply(); }
     this.minimap.replaceChildren();
     this.wm.emit('desktop-resize');
     this.save();

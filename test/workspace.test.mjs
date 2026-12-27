@@ -22,3 +22,21 @@ test('panels reclaim the space when the other is hidden or collapsed', () => {
   const collapsed = workspaceRects(1000, 750, 4, true, true, true);
   assert.ok(collapsed.playlist.h > 690 && collapsed.playlist.y >= collapsed.rack.h);
 });
+
+test('the default stacked layout fits the demo at laptop height without partial channel rows', () => {
+  const { rack, playlist } = workspaceRects(720, 507, 7, true, true);
+  assert.ok(rack.h >= 33 + 24 + 7 * 25);
+  assert.ok(playlist.h >= 260);
+  assert.equal(playlist.y + playlist.h, 507);
+});
+
+test('the shared divider scales with the desktop and honors both panel limits', () => {
+  const layout = (split, height = 806) => workspaceRects(1000, height, 6, true, true, false, false, { split });
+  assert.equal(layout(0.4).rack.h, 320);
+  assert.equal(layout(0.4, 606).rack.h, 240);
+  assert.equal(layout(1).playlist.h, 260);
+  assert.equal(layout(0).rack.h, 140);
+  const compact = workspaceRects(1000, 800, 6, true, true, false, false, { playlistCollapsed: true });
+  assert.ok(compact.rack.h > 750);
+  assert.equal(compact.playlist.h, 33);
+});

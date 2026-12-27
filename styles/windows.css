@@ -6,7 +6,7 @@
 }
 .win.hidden { display: none; }
 #desktop:not(.tiling) .win.maximized { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; border-radius: 0; }
-.win.collapsed .win-body, .win.collapsed .win-resize { display: none; }
+#desktop:not(.tiling) .win.collapsed :is(.win-body, .win-resize) { display: none; }
 .win.dragging { opacity: .94; }
 
 /* ================================================================ floating mode */
@@ -26,9 +26,9 @@
 .win.pop { animation: win-in var(--win-anim, 220ms) cubic-bezier(.22, .8, .24, 1); }
 
 .win-title {
-  height: 28px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px;
+  height: 31px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px;
   background: var(--surface-2); border-bottom: 1px solid var(--line);
-  color: var(--text-2); font-size: 12px; font-weight: 600; cursor: grab;
+  color: var(--text); font-size: 13px; font-weight: 600; cursor: grab;
 }
 .win.active .win-title { background: var(--title-bg-active); color: var(--text-bright); }
 .win-title-ico { color: var(--text-2); display: inline-flex; }
@@ -39,7 +39,7 @@
 .win-title-extra > .tb-flex { flex: 1; }
 .win-title-text { flex: 0 1 auto; min-width: 40px; }
 .win-btns { display: flex; gap: 2px; }
-.win-btn { width: 22px; height: 20px; padding: 0; background: transparent; border: 0; border-radius: 3px; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; }
+.win-btn { width: 24px; height: 23px; padding: 0; background: transparent; border: 0; border-radius: 3px; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; }
 .win-btn .ico { width: 12px; height: 12px; }
 .win-btn:hover { background: var(--hover); color: var(--text-bright); }
 .win-btn:last-child:hover { background: var(--red); color: var(--red-ink); }
@@ -78,3 +78,18 @@
 .tile-map-col { position: absolute; top: 0; bottom: 0; padding: 0; border: 0; border-radius: 2px; background: var(--scroll-thumb); cursor: pointer; }
 .tile-map-col.on { background: var(--accent); }
 .tile-map-view { position: absolute; top: -2px; bottom: -2px; border: 1px solid var(--text-dim); border-radius: 3px; pointer-events: none; }
+
+/* The two docked editors share a single boundary. Floating panels retain
+   their individual resize handles and shadows. */
+#desktop:not(.tiling) .win.auto-place {
+  border-radius: 0; border-inline-color: transparent; box-shadow: none;
+}
+#desktop:not(.tiling) .win.auto-place[data-win=rack] > .win-resize.s,
+#desktop:not(.tiling) .win.auto-place[data-win=playlist] > .win-resize.n { display: none; }
+.workspace-divider { position: absolute; left: 0; right: 0; z-index: 1; cursor: row-resize; touch-action: none; }
+.workspace-divider::before {
+  content: ''; display: block; width: 45px; height: 2px; border-radius: 1px; margin: 2px auto; background: var(--border-hover);
+}
+.workspace-divider:is(:hover, .dragging, :focus-visible) { background: var(--sel-fill); }
+.workspace-divider:is(:hover, .dragging, :focus-visible)::before { background: var(--accent); }
+#desktop.tiling .workspace-divider { display: none; }

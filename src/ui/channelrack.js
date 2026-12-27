@@ -56,7 +56,7 @@ export function createChannelRack(app) {
   const rowsEl = h('div', { class: 'cr-rows' });
   const addBtn = h('button', { class: 'cr-add', 'data-hint': 'Add channel' }, icon('plus'), 'Add channel');
   addBtn.addEventListener('click', () => showMenuBelow(addBtn, actions.channelMenuItems()));
-  const footer = h('div', { class: 'cr-footer' }, addBtn);
+  const footer = h('div', { class: 'cr-footer' });
   const scroll = h('div', { class: 'cr-scroll' }, header, rowsEl, footer);
   win.body.append(scroll);
   overlayScrollbars(scroll, { host: win.body });
@@ -66,6 +66,7 @@ export function createChannelRack(app) {
   scroll.style.setProperty('--beat-gap', `${BEAT_GAP}px`);
   let viewport = { first: 0, end: 0, group: 4, count: 0 };
   const graph = installStepGraph(store, win, scroll, footer, () => viewport);
+  win.titleExtra.prepend(addBtn);
 
   // ------------------------------------------------------------- row build
   const rowMap = new Map();

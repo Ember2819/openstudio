@@ -51,5 +51,45 @@
   a.input.noteOff('ext');
   q('.typing-piano').click();
   ok('typing piano toggle shows enabled state', q('.typing-piano').getAttribute('aria-pressed') === 'true');
+  const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  a.actions.loadDemo();
+  const app = q('#app');
+  app.style.width = '960px';
+  app.style.height = '600px';
+  await settle();
+  const rack = a.wm.get('rack'), playlist = a.wm.get('playlist');
+  const divider = q('.workspace-divider');
+  const natural = rack.h;
+  ok('seven channel rows and the add button fit at minimum size',
+    q('.cr-rows').children.length === 7 && q('.cr-scroll').scrollHeight <= q('.cr-scroll').clientHeight + 1 &&
+    q('.cr-add').offsetWidth > 60 && rack.titleExtra.scrollWidth === rack.titleExtra.clientWidth);
+  const resize = (key) => divider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  resize('ArrowUp');
+  ok('a keyboard resize moves both editors and saves the split',
+    rack.h < natural && playlist.y === rack.h + divider.offsetHeight && Number(localStorage.getItem('openstudio.rack-split')) > 0);
+  divider.dispatchEvent(new MouseEvent('dblclick'));
+  ok('double-click fits the channels again', rack.h === natural && localStorage.getItem('openstudio.rack-split') === null);
+  rack.toggleCollapse();
+  ok('the playlist reclaims the minimized rack', divider.hidden && playlist.y === rack.el.offsetHeight + 6);
+  rack.toggle();
+  ok('rack switch restores the minimized window', !divider.hidden && rack.visible && rack.h === natural);
+  playlist.toggleMaximize();
+  ok('the divider stays behind a maximized editor', !divider.offsetWidth && playlist.el.offsetHeight === q('#desktop').clientHeight);
+  rack.toggle();
+  ok('the first press brings a covered editor to the front', rack.visible && a.wm.active === rack);
+  playlist.toggleMaximize();
+  a.tiler.enter(false);
+  ok('only one layout controls the divider in tiled mode', !divider.offsetWidth);
+  app.style.height = '760px';
+  await settle();
+  a.tiler.exit();
+  ok('leaving tiling reflows the docked editors', divider.offsetWidth && rack.h > natural && playlist.y + playlist.h === q('#desktop').clientHeight);
+  a.tiler.enter();
+  a.tiler.exit();
+  await settle();
+  ok('rapid tiling changes leave no stale transitions', !q('#desktop.tile-anim'));
+  resize('Home');
+  a.wm.resetLayout();
+  ok('reset restores automatic layout', !divider.hidden && rack.h > natural && !localStorage.getItem('openstudio.rack-split'));
   return log.join('\n');
 })()
