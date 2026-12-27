@@ -7,26 +7,44 @@
  * slices. Always starts with 0.
  */
 export function detectOnsets(data, sampleRate, { sensitivity = 0.5, minGap = 0.06, max = 64 } = {}) {
-  const hop = 128;
-  const win = 512;
-  const frames = Math.max(0, Math.floor((data.length - win) / hop) + 1);
-  if (!frames) return [0];
-  // two detection functions: full-band energy (kicks, bass) and the energy of the first difference, which favours
-  // highs (hats, snares) so a hat on top of a ringing kick still shows up
-  const full = new Float32Array(frames);
-  const high = new Float32Array(frames);
-  for (let f = 0; f < frames; f++) {
-    let e = 0;
-    let d = 0;
-    const o = f * hop;
-    for (let i = 0; i < win; i++) {
-      const x = data[o + i];
-      const dx = x - (o + i > 0 ? data[o + i - 1] : 0);
-      e += x * x;
-      d += dx * dx;
+  return findAttacks([data], sampleRate, { sensitivity, minGap, max });
+}
+
+/** Measure energy across channels, without cancelling antiphase attacks
+ * or missing hits panned hard right. Coordinates follow playback order. */
+export function sampleOnsets(buffer, { reverse = false, sensitivity = 0.5, minGap = 0.06, max = 64 } = {}) {
+  const channels = Array.from({ length: buffer.numberOfChannels ?? 1 }, (_, i) => buffer.getChannelData(i));
+  return findAttacks(channels, buffer.sampleRate, { reverse, sensitivity, minGap, max });
+}
+
+function findAttacks(channels, sampleRate, { reverse, sensitivity, minGap, max }) {
+  const hop = 128, win = 4 * hop;
+  const length = channels[0].length;
+  const frames = Math.max(0, Math.floor((length - win) / hop) + 1);
+  if (!frames || max <= 1) return [0];
+  // The four overlapping blocks are shared between consecutive windows.
+  const full = new Float32Array(frames), high = new Float32Array(frames);
+  const power = new Float64Array(4), diff = new Float64Array(4);
+  const step = reverse ? -1 : 1;
+  for (let block = 0; block < frames + 3; block++) {
+    let e = 0, d = 0;
+    const pos = reverse ? length - 1 - block * hop : block * hop;
+    for (const data of channels) {
+      let previous = block ? data[pos - step] : 0;
+      for (let i = 0, j = pos; i < hop; i++, j += step) {
+        const x = data[j];
+        const dx = x - previous;
+        e += x * x;
+        d += dx * dx;
+        previous = x;
+      }
     }
-    full[f] = 10 * Math.log10(1e-12 + e / win);
-    high[f] = 10 * Math.log10(1e-12 + d / win);
+    power[block % 4] = e;
+    diff[block % 4] = d;
+    if (block < 3) continue;
+    const norm = win * channels.length;
+    full[block - 3] = 10 * Math.log10(1e-12 + (power[0] + power[1] + power[2] + power[3]) / norm);
+    high[block - 3] = 10 * Math.log10(1e-12 + (diff[0] + diff[1] + diff[2] + diff[3]) / norm);
   }
   let loudest = -Infinity;
   let loudestHigh = -Infinity;
@@ -46,8 +64,8 @@ export function detectOnsets(data, sampleRate, { sensitivity = 0.5, minGap = 0.0
   let last = -gap;
   for (let f = 1; f < frames - 1; f++) {
     if (strength[f] < jump || strength[f] < strength[f - 1] || strength[f] < strength[f + 1] || f - last < gap) continue;
-    const frac = refine(data, Math.max(0, (f - back) * hop), Math.min(data.length, f * hop + win)) / data.length;
-    if (frac - out[out.length - 1] >= (minGap * sampleRate) / data.length) out.push(frac);
+    const frac = refine(channels, Math.max(0, (f - back) * hop), Math.min(length, f * hop + win), step) / length;
+    if (frac - out[out.length - 1] >= (minGap * sampleRate) / length) out.push(frac);
     last = f;
     if (out.length >= max) break;
   }
@@ -59,17 +77,46 @@ export function detectOnsets(data, sampleRate, { sensitivity = 0.5, minGap = 0.0
  * is 4× the most it reached in the blocks just before `from`. The first difference ignores the slow swing of a
  * ringing kick, which would otherwise make short blocks look like onsets.
  */
-function refine(data, from, to) {
+function refine(channels, from, to, step) {
   const B = 32;
   const energy = (i) => {
     let e = 0;
-    for (let k = Math.max(1, i); k < i + B && k < data.length; k++) { const x = data[k] - data[k - 1]; e += x * x; }
-    return e / B;
+    for (const data of channels) {
+      for (let k = Math.max(1, i); k < i + B && k < data.length; k++) {
+        const j = step > 0 ? k : data.length - 1 - k;
+        const x = data[j] - data[j - step];
+        e += x * x;
+      }
+    }
+    return e / (B * channels.length);
   };
   let before = 1e-12;
   for (let k = 1; k <= 4; k++) before = Math.max(before, energy(Math.max(0, from - k * B)));
   for (let i = from; i < to; i += B) if (energy(i) > before * 4) return i;
   return from;
+}
+
+/** Keep every assigned slice playable without permanently transposing the
+ * original sample. Clearing an automatic remap restores its old pitch. */
+export function assignSlices(ch, slices, root) {
+  if (!slices?.length) {
+    delete ch.slices;
+    ch.rootPitch = root ?? ch.unslicedRoot ?? ch.rootPitch ?? 60;
+    delete ch.unslicedRoot;
+    return;
+  }
+  if (slices.length > 128) throw new RangeError('A sampler can map at most 128 slices.');
+  if (slices[0] !== 0 || slices.some((v, i) => !Number.isFinite(v) || v >= 1 || (i > 0 && v <= slices[i - 1]))) {
+    throw new RangeError('Slice starts must increase from 0 and stay below 1.');
+  }
+  const preferred = Math.round(root ?? ch.unslicedRoot ?? ch.rootPitch ?? 60);
+  if (!Number.isInteger(preferred) || preferred < 0 || preferred > 127) throw new RangeError('Choose a MIDI root between 0 and 127.');
+  const low = Math.min(preferred, 128 - slices.length);
+  if (low < 0 || (root != null && low !== root)) throw new RangeError('Choose a lower root so every slice fits below MIDI note 128.');
+  if (low !== preferred) ch.unslicedRoot = preferred;
+  else delete ch.unslicedRoot;
+  ch.rootPitch = low;
+  ch.slices = slices;
 }
 
 /** `n` equal slices. */
@@ -86,10 +133,11 @@ export function sliceBounds(slices, i) {
  * per bar); `velocity` 0..1.
  */
 export function slicesToNotes(slices, loopSteps, root = 60, velocity = 0.8) {
-  const round = (x) => Math.round(x * 1000) / 1000;
+  if (root < 0 || root + slices.length > 128) throw new RangeError('Choose a lower root for these slices.');
+  const round = (x) => Math.round(x * 1e6) / 1e6;
   return slices.map((s, i) => {
     const { start, end } = sliceBounds(slices, i);
-    return { p: root + i, s: round(start * loopSteps), l: round(Math.max(0.0625, (end - start) * loopSteps)), v: velocity };
+    return { p: root + i, s: round(start * loopSteps), l: Math.max(1e-6, round(round(end * loopSteps) - round(start * loopSteps))), v: velocity };
   });
 }
 

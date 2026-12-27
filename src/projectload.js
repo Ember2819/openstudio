@@ -4,6 +4,7 @@ import { COLORS, ROOT_NOTE, clamp, base64ToArrayBuffer } from './util.js';
 import { PARAM_META } from './audio/instruments.js';
 import { EFFECT_DEFS } from './audio/effects.js';
 import { checkPads, defaultPadKey } from './audio/pads.js';
+import { assignSlices } from './audio/slicing.js';
 import { validZones } from './audio/zones.js';
 import { targetValid } from './automation.js';
 import { checkTimeline } from './timeline.js';
@@ -140,6 +141,8 @@ function normalizeChannel(store, ch, i) {
   if (ch.zones !== undefined && !(validZones(ch.zones) && ch.zones.every((z) => store.samples.has(z.sampleId)))) delete ch.zones;
   if (ch.slices !== undefined && !(Array.isArray(ch.slices) && ch.slices[0] === 0 &&
       ch.slices.every((x, k) => Number.isFinite(x) && x >= 0 && x < 1 && (k === 0 || x > ch.slices[k - 1])))) delete ch.slices;
+  if (!ch.slices || !Number.isInteger(ch.unslicedRoot) || ch.unslicedRoot < 0 || ch.unslicedRoot > 127) delete ch.unslicedRoot;
+  if (ch.type === 'sampler' && ch.slices?.length <= 128) assignSlices(ch, ch.slices);
 }
 
 function normalizeClip(c, tracks) {

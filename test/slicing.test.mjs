@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectOnsets, equalSlices, sliceBounds, slicesToNotes, guessBars } from '../src/audio/slicing.js';
+import { assignSlices, sampleOnsets, detectOnsets, equalSlices, sliceBounds, slicesToNotes, guessBars } from '../src/audio/slicing.js';
 
 /** A fake drum loop: decaying noise bursts at the given times (seconds). */
 function loop(hits, seconds = 2, sr = 22050) {
@@ -52,4 +52,38 @@ test('slice helpers', () => {
   assert.equal(guessBars(2, 120), 1);
   assert.equal(guessBars(4.1, 120), 2);
   assert.equal(guessBars(7.5, 128), 4);
+});
+
+test('the editor and agent measure each channel and respect reverse playback', () => {
+  const { d, sr } = loop([0, 0.35, 0.65, 0.9], 1);
+  const silent = new Float32Array(d.length);
+  const inverted = d.map((x) => -x);
+  const stereo = (l, r) => ({ getChannelData: (i) => [l, r][i], numberOfChannels: 2, sampleRate: sr });
+  const mono = detectOnsets(d, sr);
+  assert.equal(mono.length, 4);
+  assert.deepEqual(sampleOnsets(stereo(silent, d)), mono);
+  assert.deepEqual(sampleOnsets(stereo(d, inverted)), mono);
+  assert.deepEqual(sampleOnsets(stereo(d.slice().reverse(), silent), { reverse: true }), mono);
+  assert.deepEqual(sampleOnsets(stereo(d, inverted), { max: 1 }), [0]);
+});
+
+test('automatic root changes fit the whole MIDI keyboard and are reversible', () => {
+  const ch = { rootPitch: 92 };
+  assignSlices(ch, equalSlices(128));
+  assert.equal(ch.rootPitch, 0);
+  assert.equal(ch.unslicedRoot, 92);
+  assignSlices(ch, equalSlices(64));
+  assert.equal(ch.rootPitch, 64);
+  assignSlices(ch, null);
+  assert.deepEqual(ch, { rootPitch: 92 });
+  assert.throws(() => assignSlices(ch, equalSlices(128), 2), /lower root/);
+  assert.throws(() => assignSlices(ch, equalSlices(129)), /128/);
+  assert.deepEqual(ch, { rootPitch: 92 });
+});
+
+test('slice events meet exactly on small meters and fractional steps', () => {
+  const notes = slicesToNotes(equalSlices(128), 1, 0);
+  assert.equal(notes.at(-1).p, 127);
+  for (const [i, n] of notes.entries()) assert.ok(Math.abs(n.s + n.l - (notes[i + 1]?.s ?? 1)) < 1e-9);
+  assert.throws(() => slicesToNotes(equalSlices(128), 1, 60), /lower root/);
 });

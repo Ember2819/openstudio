@@ -1,5 +1,6 @@
 import { h, noteName, rgba } from '../util.js';
-import { detectOnsets, equalSlices } from '../audio/slicing.js';
+import { showToast } from './toast.js';
+import { assignSlices, sampleOnsets, equalSlices } from '../audio/slicing.js';
 import { guessRoot, spreadZones } from '../audio/zones.js';
 import { icon } from './icons.js';
 import { createDrumPads } from './drumpads.js';
@@ -185,7 +186,19 @@ export function createSettings(app) {
     const root = h('button', { class: 'dd', 'data-hint': 'Root note: the key that plays the sample at its own pitch (with slices: the key of the first slice)' }, h('span', {}, `Root ${noteName(ch.rootPitch ?? 60)}`), h('span', { class: 'caret' }, '▼'));
     root.addEventListener('click', () => {
       const r = root.getBoundingClientRect();
-      showMenu([3, 4, 5, 6].map((oct) => ({ label: `Octave ${oct}`, submenu: Array.from({ length: 12 }, (_, k) => oct * 12 + k).map((p) => ({ label: noteName(p), checked: ch.rootPitch === p, action: () => { store.checkpoint(); ch.rootPitch = p; touch(); store.emit('channels'); render(); } })) })), r.left, r.bottom);
+      const max = Math.max(0, 128 - (ch.slices?.length || 1));
+      showMenu(Array.from({ length: 1 + Math.floor(max / 12) }, (_, oct) => ({
+        label: `Octave ${oct}`, checked: Math.floor(ch.rootPitch / 12) === oct,
+        submenu: Array.from({ length: Math.min(12, max - oct * 12 + 1) }, (_, k) => {
+          const pitch = oct * 12 + k;
+          return { label: noteName(pitch), checked: ch.rootPitch === pitch, action: () => {
+            if (ch.rootPitch === pitch) return;
+            store.checkpoint();
+            assignSlices(ch, ch.slices, pitch);
+            touch(); store.emit('channels');
+          } };
+        }),
+      })), r.left, r.bottom);
     });
     const sliceBtn = h('button', { class: 'dd', 'data-hint': 'Chop the sample into slices played from the root key up (like FL Studio\'s Slicex)' }, h('span', {}, ch.slices?.length ? `${ch.slices.length} slices` : 'Slice'), h('span', { class: 'caret' }, '▼'));
     sliceBtn.addEventListener('click', () => {
@@ -195,7 +208,7 @@ export function createSettings(app) {
         { label: 'Auto-slice at the hits', disabled: !ready, action: () => sliceAuto(ch, 0.5) },
         { label: 'Auto-slice (more slices)', disabled: !ready, action: () => sliceAuto(ch, 0.85) },
         { label: 'Auto-slice (fewer slices)', disabled: !ready, action: () => sliceAuto(ch, 0.2) },
-        { label: 'Equal slices', disabled: !ready, submenu: [2, 4, 8, 16, 32].map((n) => ({ label: `${n}`, action: () => setSlices(ch, equalSlices(n)) })) },
+        { label: 'Equal slices', disabled: !ready, submenu: [2, 4, 8, 16, 32, 64, 128].map((n) => ({ label: `${n}`, action: () => setSlices(ch, equalSlices(n)) })) },
         { separator: true },
         { label: 'Slices → pattern (plays the loop in time)', disabled: !ch.slices?.length, action: () => actions.slicesToPattern(ch.id) },
         { label: 'Clear slices', disabled: !ch.slices?.length, action: () => setSlices(ch, null) },
@@ -261,7 +274,7 @@ export function createSettings(app) {
       });
       ch.sampleId ??= zones[0].sampleId;
       if (!ch.zones && files.length > 1 && /^Sampler( \d+)?$/.test(ch.name)) ch.name = files[0].name.replace(/[\s_-]*[a-g](#|b)?-?\d?\.[^.]+$/i, '') || ch.name;
-      delete ch.slices;
+      assignSlices(ch, null);
       setZones(ch, spreadZones(zones));
     });
   }
@@ -321,19 +334,18 @@ export function createSettings(app) {
   }
 
   function setSlices(ch, slices) {
+    if (slices?.length > 128) { showToast('A sampler can map at most 128 slices.'); return; }
+    const previous = ch.rootPitch;
     store.checkpoint();
-    if (slices?.length) ch.slices = slices; else delete ch.slices;
+    assignSlices(ch, slices);
+    if (ch.rootPitch !== previous) showToast('Root moved to ' + noteName(ch.rootPitch) + (slices ? ' to fit every slice.' : '.'));
     touch();
-    render();
+    store.emit('channels');
   }
 
   function sliceAuto(ch, sensitivity) {
-    const s = store.samples.get(ch.sampleId);
-    if (!s?.buffer) return;
-    const b = s.buffer;
-    const mono = new Float32Array(b.length);
-    for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / b.numberOfChannels; }
-    setSlices(ch, detectOnsets(mono, b.sampleRate, { sensitivity }));
+    const buffer = store.samples.get(ch.sampleId)?.buffer;
+    if (buffer) setSlices(ch, sampleOnsets(buffer, { reverse: ch.params.reverse, sensitivity }));
   }
 
   /** Markers on the waveform: start / end / loop points, or slice lines. */
@@ -387,7 +399,7 @@ export function createSettings(app) {
     canvas.addEventListener('dblclick', (e) => {
       if (!ch.slices?.length) return;
       const f = fracAt(e);
-      if (ch.slices.some((x) => Math.abs(x - f) < 0.004)) return;
+      if (f >= 0.99999 || ch.slices.some((x) => Math.abs(x - f) < 0.004)) return;
       setSlices(ch, [...ch.slices, Math.round(f * 1e5) / 1e5].sort((a, b) => a - b));
     });
     canvas.addEventListener('contextmenu', (e) => {

@@ -1,6 +1,7 @@
 import { COLOR, PITCH, bool, choice, int, num, obj, ref, str, arr } from '../schema.js';
 import { channelOf, checkParam, edit, fail, noteName, parsePitch, pickByName, round } from '../helpers.js';
-import { detectOnsets, equalSlices } from '../../audio/slicing.js';
+import { watchProject } from '../../projectio.js';
+import { assignSlices, sampleOnsets, equalSlices } from '../../audio/slicing.js';
 import { guessRoot, spreadZones, validZones } from '../../audio/zones.js';
 import { channelInfo } from '../describe.js';
 import { DRUM_KIT, PARAM_META, ENGINE_PRESETS, ENGINES, DRUM_VOICES, defaultParams } from '../../audio/instruments.js';
@@ -277,6 +278,7 @@ export const tools = [
     inputSchema: obj({
       channel: ref('Sampler channel'),
       mode: choice(['auto', 'equal', 'set', 'clear'], 'How to slice'),
+      root: { ...PITCH, description: 'First slice key, or root of the sample when clearing. By default the current root moves down only if the slices would exceed MIDI 127.' },
       sensitivity: num('auto: 0 (fewer slices) to 1 (more), default 0.5', { minimum: 0, maximum: 1 }),
       count: int('equal: number of slices', { minimum: 1, maximum: 128 }),
       slices: arr(num('', { minimum: 0, maximum: 1 }), 'set: slice starts as fractions of the sample'),
@@ -289,11 +291,13 @@ export const tools = [
       if (ch.type !== 'sampler' || ch.sampleId == null) fail('Only sampler channels with a sample can be sliced');
       const { project } = store;
       if (ch.zones?.length && a.mode !== 'clear') fail('This channel has sample zones. Clear them with set_zones before slicing.');
+      const unchanged = watchProject(store, { selection: !!a.toPattern });
+      const root = a.root == null ? undefined : parsePitch(a.root);
       let slices = null;
       if (a.mode === 'auto') {
         const buf = await app.engine.ensureSample(ch.sampleId);
         if (!buf?.getChannelData) fail('The sample could not be decoded');
-        slices = detectOnsets(buf.getChannelData(0), buf.sampleRate, { sensitivity: a.sensitivity ?? 0.5 });
+        slices = sampleOnsets(buf, { reverse: ch.params.reverse, sensitivity: a.sensitivity ?? 0.5 });
       } else if (a.mode === 'equal') {
         slices = equalSlices(a.count ?? fail('equal needs count'));
       } else if (a.mode === 'set') {
@@ -305,13 +309,14 @@ export const tools = [
       if (a.toPattern && slices && !store.samples.get(ch.sampleId)?.buffer) await app.engine.ensureSample(ch.sampleId);
       checkProject(app, project);
       if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
+      if (!unchanged()) fail('The sampler or its target changed during decoding. Check the project and retry.');
       edit(store, () => {
-        if (slices) ch.slices = slices; else delete ch.slices;
+        try { assignSlices(ch, slices, root); } catch (err) { fail(err.message); }
         if (a.toPattern && slices && !app.actions.slicesToPattern(ch.id)) fail('Could not write the slices into the pattern (is the sample decoded?)');
         store.emit('channelParams', ch.id);
         store.emit('channels');
       });
-      return { channel: ch.id, slices: (ch.slices ?? []).map((x) => round(x, 4)), keys: ch.slices ? `${noteName(ch.rootPitch ?? 60)} and up` : null };
+      return { channel: ch.id, slices: ch.slices?.slice() ?? [], root: ch.rootPitch, keys: ch.slices ? `${noteName(ch.rootPitch ?? 60)} and up` : null };
     },
   },
   {
@@ -337,6 +342,7 @@ export const tools = [
       const ch = channelOf(store, a.channel);
       if (ch.type !== 'sampler') fail('Zones are for sampler channels');
       const { project } = store;
+      const unchanged = watchProject(store);
       const imports = new Map();
       let zones = null;
       if (!a.clear) {
@@ -370,6 +376,7 @@ export const tools = [
       }
       checkProject(app, project);
       if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
+      if (!unchanged()) fail('The project changed while preparing the sample zones. Check it and retry.');
       edit(store, () => {
         if (zones) {
           const ids = new Map();
@@ -377,7 +384,7 @@ export const tools = [
           zones.forEach((z, i) => { if (a.zones[i].path) z.sampleId = ids.get(a.zones[i].path); });
           ch.zones = zones;
           ch.sampleId = zones[0].sampleId;
-          delete ch.slices;
+          assignSlices(ch, null);
         } else delete ch.zones;
         store.emit('channelParams', ch.id);
         store.emit('channels');

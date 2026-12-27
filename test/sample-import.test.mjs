@@ -90,3 +90,37 @@ test('slice_sample with toPattern has a single undo point including the slices',
   assert.ok(store.undo());
   assert.equal(store.snapshot(), before);
 });
+
+test('large slice maps stay playable, expose exact positions and restore the original root', async () => {
+  const app = setup();
+  const { store } = app;
+  const id = store.addSample('Loop', new ArrayBuffer(32), { duration: 2 });
+  const ch = store._addChannel({ type: 'sampler', name: 'Loop', sampleId: id });
+  const slice = { channel: ch.id, mode: 'equal', count: 128, toPattern: true };
+  assert.match(await callFails(app, 'slice_sample', { ...slice, root: 'C5' }), /lower root/);
+  assert.equal(ch.slices, undefined);
+  assert.equal(store.undoStack.length, 0);
+  const result = await call(app, 'slice_sample', slice);
+  assert.equal(result.root, 0);
+  assert.equal(result.slices[1], 1 / 128);
+  assert.equal(store.currentPattern.notes[ch.id].at(-1).p, 127);
+  const data = await call(app, 'get_project', { detail: 'full' });
+  assert.deepEqual(data.channels.find((c) => c.id === ch.id).slices, result.slices);
+  await call(app, 'slice_sample', { channel: ch.id, mode: 'clear' });
+  assert.equal(ch.rootPitch, 60);
+  assert.match(await callFails(app, 'slice_sample', { channel: ch.id, mode: 'set', slices: Array.from({ length: 129 }, (_, i) => i / 129) }), /128/);
+});
+
+test('a slice analysis cannot overwrite edits made during decoding', async () => {
+  const app = setup();
+  const { store } = app;
+  const id = store.addSample('Loop', new ArrayBuffer(32));
+  const ch = store._addChannel({ type: 'sampler', name: 'Loop', sampleId: id });
+  app.engine.ensureSample = async () => {
+    ch.slices = [0, 0.5];
+    return { duration: 1, sampleRate: 16000, getChannelData: () => new Float32Array(16000) };
+  };
+  assert.match(await callFails(app, 'slice_sample', { channel: ch.id, mode: 'auto' }), /changed/);
+  assert.deepEqual(ch.slices, [0, 0.5]);
+  assert.equal(store.undoStack.length, 0);
+});

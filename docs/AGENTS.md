@@ -117,7 +117,7 @@ referred to by id (channels and patterns also by unique name).
 | Project | `get_project`, `set_project` (name, tempo, time signature, swing, master pitch, pattern/song mode, loop, metronome), `new_project`, `open_project` (also imports FL Studio `.flp`), `save_project`, `import_midi`, `export_midi`, `history` (undo/redo) |
 | Transport | `transport` (play, pause, stop, seek by step or bar, status) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, presets of the five built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
-| Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler), `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
+| Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
 | Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track` (incl. `toMaster`), `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
@@ -137,7 +137,17 @@ Every channel is one of:
 | `pluck` | Karplus-Strong plucked strings (nylon and steel guitar, harp, koto, banjo, mandolin, pizzicato, upright bass) |
 | `sfx` | Sound effects: risers, downlifters, tonal swells, noise sweeps, whooshes, reverse crashes, impacts, booms, bass drops, lasers, zaps, droplets, sirens, wind, ocean, vinyl crackle, sparkle, tape stop. A riser as long as its note |
 | `drum` | 26 synthesized drum voices (808 / punchy / acoustic-style kicks and snares, claps, snaps, rimshots, hats, toms, congas, bongos, cowbell, wood block, triangle, cabasa, shakers, cymbals) |
-| `sampler` | Plays an audio file |
+| `sampler` | Plays an audio file, slices or zones |
+| `pads` | Two banks of 16 drum pads, with layered samples or synthesized drums |
+
+### Sampler slices
+
+`slice_sample` shares the editor's multi-channel onset detector. The slice positions are
+fractions in playback order, including when the sample is reversed. `root` accepts a MIDI
+number or note name for the first key. If you omit it, the root moves down as needed
+to fit all keys and returns when you clear the slices. An explicit root has to fit.
+The result includes the actual root and exact slice starts. Use `toPattern: true` to
+replace that channel's notes in the selected pattern in the same undo step.
 
 ### Build and edit a drum kit
 

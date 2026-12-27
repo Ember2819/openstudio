@@ -19,7 +19,7 @@ import { buildCatalog } from './audio/catalog.js';
 import { buildMidi } from './midifile.js';
 import { parseMidi, importMidiClip } from './midiimport.js';
 import { parseFlp, importFlp, flpSamplePaths } from './flp.js';
-import { guessBars, slicesToNotes } from './audio/slicing.js';
+import { assignSlices, guessBars, slicesToNotes } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
 import { STYLES } from './agent/music/styles.js';
 import { describeTarget, readTarget, valueToNorm } from './automation.js';
@@ -399,7 +399,7 @@ export function createActions(app) {
           const name = sampleTitle(file.name);
           if (!i && target?.type === 'sampler') {
             Object.assign(target, { name, sampleId });
-            delete target.slices;
+            assignSlices(target, null);
             delete target.zones;
           } else {
             const ch = store._addChannel({ name, type: 'sampler', sampleId });
@@ -555,6 +555,10 @@ export function createActions(app) {
       const ch = store.channel(chId);
       const s = ch && store.samples.get(ch.sampleId);
       if (!ch?.slices?.length || !s?.buffer) return null;
+      if (ch.slices.length + (ch.rootPitch ?? 60) > 128) {
+        messageDialog('Slices to pattern', 'Use fewer slices or a lower root to fit all the notes on the keyboard.');
+        return null;
+      }
       const beatsPerBar = store.barSteps / 4;
       const bars = guessBars(s.buffer.duration, store.project.bpm, beatsPerBar);
       const pat = store.currentPattern;

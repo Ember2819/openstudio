@@ -30,6 +30,8 @@ export function channelInfo(app, ch) {
   }
   if (ch.type === 'sampler') {
     out.sampleId = ch.sampleId;
+    out.rootPitch = ch.rootPitch;
+    if (ch.slices) out.slices = ch.slices.slice();
     if (ch.zones) out.zones = ch.zones.map((z) => ({ sample: z.sampleId, root: z.root, lo: z.lo, hi: z.hi, ...(z.vlo != null ? { velocityMin: z.vlo } : {}), ...(z.vhi != null ? { velocityMax: z.vhi } : {}) }));
   }
   out.params = ch.params;
