@@ -286,7 +286,14 @@ export function mixerRack(app, win, fxPanel, controls) {
   }
 
   function sourcesBlock(rows) {
-    const box = h('div', { class: 'mx-sources' }, h('div', { class: 'mx-sub' }, 'Inputs', h('span', {}, String(rows.length))));
+    const input = h('button', { class: 'mx-route mx-set-input', 'data-hint': 'Route recorded audio here and open input settings',
+      onClick: () => {
+        const rec = app.recorder;
+        if (rec.capturing && rec.recordTrack !== store.project.selected.mixer) return showToast('Stop recording to change the input route.');
+        rec.setRecordTrack(store.project.selected.mixer);
+        app.actions.inputSetup();
+      } }, icon('mic'), 'Audio in');
+    const box = h('div', { class: 'mx-sources' }, h('div', { class: 'mx-sub' }, 'Inputs · ' + rows.length, input));
     if (!rows.length) box.append(h('div', { class: 'mx-send-note' }, 'No inputs assigned'));
     for (const { kind, label, track, channel, lane, inactive } of rows) {
       const click = track != null ? () => controls.select(track) : channel != null ? () => {

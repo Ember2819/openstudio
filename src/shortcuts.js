@@ -28,6 +28,7 @@ export function installShortcuts(app) {
     metronome: () => transport.setMetronome(!transport.metronome),
     'typing-piano': () => actions.toggleTypingPiano(),
     record: () => transport.setRecording(!transport.recording),
+    'audio-input': actions.inputSetup,
     'count-in': () => transport.toggleCountIn(),
     'wait-input': () => transport.setWaitForInput(!transport.waitForInput),
     loop: () => transport.setLoop(!transport.loopEnabled),

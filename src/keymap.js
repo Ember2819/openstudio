@@ -11,6 +11,7 @@ export const COMMANDS = [
   ['metronome', 'Metronome', 'Transport', ['Ctrl+M']],
   ['typing-piano', 'Typing keyboard to piano', 'Transport', ['Ctrl+T']],
   ['record', 'Record', 'Transport', []],
+  ['audio-input', 'Set up audio input', 'Transport', []],
   ['count-in', 'Count in before recording', 'Transport', ['Ctrl+P']],
   ['wait-input', 'Wait for first note', 'Transport', ['Ctrl+I']],
   ['loop', 'Loop the loop region', 'Transport', []],

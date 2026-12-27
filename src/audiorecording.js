@@ -20,7 +20,15 @@ export function installAudioRecording(app) {
   let route = 0, session = app.store.session;
   rec.recordTrack = 0;
   rec.monitorTrack = null;
-  const wanted = () => (transport.recording && transport.recordAudio) || rec.monitorTrack != null;
+  rec.testing = false;
+  const wanted = () => (transport.recording && transport.recordAudio) || rec.monitorTrack != null || rec.testing;
+  rec.testInput = async (on) => {
+    if (rec.testing === on) return;
+    rec.testing = on;
+    if (on) engine.ensure();
+    await sync();
+    rec.emit('change');
+  };
   function applyRoute(monitor) {
     rec.recordTrack = stripIndex(app.store.project, route);
     rec.monitorTrack = monitor ? rec.recordTrack : null;
@@ -43,6 +51,7 @@ export function installAudioRecording(app) {
     if (session !== app.store.session) {
       session = app.store.session;
       route = 0;
+      rec.testing = false;
       applyRoute(false);
       sync();
     } else if (route || rec.monitorTrack != null) applyRoute(rec.monitorTrack != null);
@@ -50,10 +59,11 @@ export function installAudioRecording(app) {
 
   function inputFailed(err) {
     if (!wanted()) return;
+    rec.testing = false;
     rec.monitorTrack = null;
     rec.monitor(null);
     app.store.emit('monitor');
-    transport.setRecordAudio(false);
+    if (transport.recording && transport.recordAudio) transport.setRecordAudio(false);
     messageDialog('Audio recording', err.message + '.\n\nChoose an input under Options → Audio input, and check that OpenStudio may use the microphone.');
   }
   rec.on('lost', inputFailed);
@@ -105,6 +115,9 @@ export function installAudioRecording(app) {
   // Save/close must wait for the worklet's final batch after Stop, including a
   // recording that started in an otherwise clean project.
   rec.whenFinished = () => busy;
+  // Changing devices can supersede a pending arm. Wait for the device
+  // that actually connected, even if the original request was cancelled.
+  rec.on('change', () => { if (rec.armed && transport.pending === 'opening') sync(); });
   transport.on('change', () => { sync(); });
   transport.on('seek', ({ time }) => {
     if (take) {

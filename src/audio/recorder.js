@@ -93,7 +93,11 @@ export class AudioRecorder extends Emitter {
   }
 
   refreshDevices() {
-    return this.devices().then((list) => { this.known = list; return list; }, () => this.known);
+    return this.devices().then((list) => {
+      this.known = list;
+      this.emit('devices');
+      return list;
+    }, () => this.known);
   }
 
   get armed() { return !!this.node; }

@@ -7,6 +7,7 @@ const ICONS = {
   search: L('<circle cx="6.75" cy="6.75" r="4.9"/><path d="m10.4 10.4 3.8 3.8"/>'),
   fades: L('<path d="M1.5 3c7 0 6 10 13 10M1.5 13c7 0 6-10 13-10"/><path d="M1.5 1.5v3m13-3v3"/>'),
   range: L('<path d="M5 2.5H2v11h3m6-11h3v11h-3M5 8h6M5 6.5v3m6-3v3"/>'),
+  mic: L('<rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7a5 5 0 0 0 10 0m-5 5v2.5M6 14.5h4"/>'),
   graph: L('<path d="M2 13V9M6 13V3m4 10V6m4 7V2"/>'),
   // transport (solid)
   play: '<path d="M4.5 2.8v10.4a.5.5 0 0 0 .76.43l8.3-5.2a.5.5 0 0 0 0-.86l-8.3-5.2a.5.5 0 0 0-.76.43z"/>',

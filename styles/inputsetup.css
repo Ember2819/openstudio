@@ -1,0 +1,49 @@
+.mx-set-input { display: inline-flex; align-items: center; gap: 5px; }
+.mx-set-input .ico { width: 13px; height: 13px; }
+.in-setup { width: 480px; }
+.in-setup .modal-title { padding: 16px 20px 0; }
+.in-setup .modal-body { gap: 14px; padding: 14px 20px 16px; }
+.in-setup .modal-buttons { display: none; }
+.in-setup .btn, .in-setup select, .in-setup input { height: 30px; font-size: 12px; }
+.in-setup :is(select, input) { border: 1px solid var(--line); background: var(--inset); border-radius: var(--radius); }
+.in-setup b { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.in-setup :is(.btn, .in-zero, .in-reset) { white-space: nowrap; }
+.in-setup :is(.in-zero,.in-reset) { font-size: 11px; color: var(--text-dim); border: 0; background: transparent; padding: 3px; }
+.in-setup :is(.in-zero,.in-reset):hover { color: var(--text-bright); }
+.in-setup :is(.in-device,.in-listen,.in-footer,.in-level-head,.in-timing) { display: flex; gap: 10px; align-items: center; }
+.in-setup :is(.in-listen,.in-timing,.in-help,.in-footer) { font-size: 11.5px; color: var(--text-dim); }
+.in-device .select-field { min-width: 0; flex: 1; }
+.in-device select { text-overflow: ellipsis; }
+.in-check, .in-monitor { min-width: 104px; justify-content: center; }
+.in-levels { background: var(--inset); padding: 6px 12px 9px; border: 1px solid var(--line); border-radius: 4px; font-variant-numeric: tabular-nums; }
+.in-level-head { justify-content: space-between; font-size: 11px; margin-bottom: 4px; color: var(--text-dim); }
+.in-level-head [role="status"]::before { content: ""; display: inline-block; background: currentColor; height: 6px; width: 6px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
+.in-levels.live [role="status"]::before { background: var(--green); }
+.in-level, .in-scale { display: grid; grid-template-columns: 12px 1fr 36px; gap: 10px; align-items: center; }
+.in-level { height: 19px; font: 500 12px var(--font-mono); }
+.in-level.unused { opacity: .5; }
+.in-bar { position: relative; height: 10px; background: linear-gradient(to right, var(--meter-1), var(--meter-2) 73%, var(--meter-3) 90%, var(--meter-4)); }
+.in-bar i { position: absolute; right: 0; height: 100%; background: var(--surface-3); }
+.in-bar b { position: absolute; width: 2px; height: 100%; background: var(--text-bright); transform: translateX(-1px); }
+.in-level output { text-align: right; }
+.in-level output.over { color: var(--red); }
+.in-scale { margin-top: 2px; color: var(--text-dim); font-size: 10px; text-align: right; }
+.in-scale div { display: flex; justify-content: space-between; }
+.in-scale div span { width: 0; display: flex; justify-content: center; }
+.in-routing { display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+.in-routing > div { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
+.in-layout [role="group"] { display: flex; padding: 2px; background: var(--inset); height: 30px; border: 1px solid var(--line); border-radius: var(--radius); }
+.in-layout button { background: none; border: 0; font-size: 12px; flex: 1; border-radius: 3px; color: var(--text-2); }
+.in-layout button[aria-pressed="true"], .in-monitor[aria-pressed="true"] { background: var(--surface-selected); color: var(--accent); }
+.in-route span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.in-route .ico { flex: none; color: var(--text-dim); }
+.in-setup .in-timing { border-top: 1px solid var(--line-soft); padding-top: 13px; }
+.in-timing div { flex: 1; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.in-timing input::-webkit-inner-spin-button { appearance: none; }
+.in-timing input { padding: 0 8px; width: 79px; margin-right: 6px; color: var(--text); text-align: right; font-family: var(--font-mono); }
+.in-help { margin-top: -12px; }
+.in-setup .in-footer { border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.in-arm .ico { color: var(--red); }
+.in-arm[aria-pressed="true"] { border-color: var(--red); color: var(--red); }
+.in-footer .in-done { margin-left: auto; min-width: 76px; font-weight: 600; background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.in-footer .in-done:hover { background: var(--accent-hover); }

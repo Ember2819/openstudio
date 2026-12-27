@@ -7,6 +7,7 @@ import { renderableClips } from './playlistops.js';
 import { MAX_STEP, playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
+import { inputSetup } from './ui/inputsetup.js';
 import { sampleEditor } from './ui/sampleeditor.js';
 import { autoMixDialog } from './ui/automix.js';
 import { exportDialog } from './ui/exportdialog.js';
@@ -235,6 +236,7 @@ export function createActions(app) {
   }
 
   const a = {
+    inputSetup: () => inputSetup(app),
     exit,
     undo() { store.undo(); },
     redo() { store.redo(); },

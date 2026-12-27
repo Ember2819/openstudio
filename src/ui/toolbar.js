@@ -32,6 +32,7 @@ export function createToolbar(app) {
     ] },
     { label: 'Audio into the playlist', checked: transport.recordAudio, action: () => transport.setRecordAudio(!transport.recordAudio) },
     { separator: true },
+    { label: 'Set up audio input…', action: actions.inputSetup, shortcut: keymap.label('audio-input') },
     { label: 'Punch in / out at Playlist range', checked: transport.punch, disabled: !transport.hasRange || (transport.playing && transport.recording),
       hint: 'Shift-drag the Playlist ruler to choose a range. Turn on Loop to repeat it.', action: () => transport.setPunch(!transport.punch) },
     { label: 'Count in before recording', shortcut: keymap.label('count-in'),
@@ -126,6 +127,7 @@ export function createToolbar(app) {
         rec?.refreshDevices();
         const sel = store.project.selected.mixer;
         return [
+          { label: 'Input levels and routing…', action: actions.inputSetup },
           { label: rec?.monitorTrack != null ? `Stop monitoring (through ${store.project.mixer[rec.monitorTrack].name})` : `Monitor through mixer track “${store.project.mixer[sel].name}”`,
             checked: rec?.monitorTrack != null,
             action: () => rec.setMonitor(rec.monitorTrack != null ? null : sel) },
