@@ -2,6 +2,7 @@
 // one clip per channel. Each mutates the project; the caller checkpoints first and emits afterwards.
 
 import { clipMuted, playlistSolo, MAX_STEP } from './timeline.js';
+import { pruneTakes, remapTakes } from './takegroups.js';
 import { automationName } from './automation.js';
 
 /** Fork each selected pattern or automation, preserving placement, trims,
@@ -162,6 +163,7 @@ export function ungroupClips(store, list) {
 
 /** Drop group fields that no longer group anything: deletions can leave a group with a single clip. */
 export function pruneGroups(store) {
+  pruneTakes(store.project.playlist.clips);
   const counts = new Map();
   for (const c of store.project.playlist.clips) if (c.group != null) counts.set(c.group, (counts.get(c.group) ?? 0) + 1);
   for (const c of store.project.playlist.clips) if (c.group != null && counts.get(c.group) < 2) delete c.group;
@@ -172,6 +174,7 @@ export function pruneGroups(store) {
  * members, so a copied set stays grouped together but no longer moves with the originals. Mutates `clips` in place.
  */
 export function remapGroups(clips, store) {
+  remapTakes(store, clips);
   const fresh = new Map();
   for (const c of clips) {
     if (c.group == null) continue;

@@ -53,6 +53,7 @@ export function clipInfo(c) {
   if (c.type === 'pattern') out.pattern = c.pat;
   else if (c.type === 'audio') {
     out.sample = c.sampleId;
+    if (c.takeGroup != null) out.take = { group: c.takeGroup, pass: c.takePass };
     out.gain = c.gain ?? 1;
     if (c.manualFades) out.manualFades = true;
     for (const k of ['fadeIn', 'fadeOut']) {

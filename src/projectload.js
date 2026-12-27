@@ -12,6 +12,7 @@ import { validZones } from './audio/zones.js';
 import { validMixerOrder } from './mixerorder.js';
 import { targetValid } from './automation.js';
 import { checkTimeline } from './timeline.js';
+import { clearTake, validTake } from './takegroups.js';
 import { pruneGroups } from './playlistops.js';
 
 const record = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
@@ -105,7 +106,11 @@ function normalizeIds(store) {
       reserve(item.id);
     }
   }
-  for (const c of p.playlist.clips) if (typeof c.group === 'string' && /^g[0-9]{1,15}$/.test(c.group)) reserve(Number(c.group.slice(1)));
+  for (const c of p.playlist.clips) {
+    if (typeof c.group === 'string' && /^g[0-9]{1,15}$/.test(c.group)) reserve(Number(c.group.slice(1)));
+    if (validTake(c)) reserve(Number(c.takeGroup.slice(1)));
+    else clearTake(c);
+  }
   for (const id of store.samples.keys()) reserve(id);
   p.nextId = next;
   for (const item of missing) item.id = store.uid();

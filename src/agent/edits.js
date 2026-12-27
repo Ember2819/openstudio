@@ -10,7 +10,7 @@ const editable = [
   'set_project', 'add_channel', 'update_channel', 'set_pads', 'set_zones', 'slice_sample', 'manage_channel',
   'add_pattern', 'update_pattern', 'pattern_action', 'set_notes', 'add_notes',
   'set_steps', 'edit_steps', 'remove_notes', 'transform_notes', 'markers', 'add_clips',
-  'update_clips', 'edit_clips', 'edit_time', 'update_playlist_track', 'create_automation',
+  'update_clips', 'edit_clips', 'edit_takes', 'edit_time', 'update_playlist_track', 'create_automation',
   'update_automation', 'edit_automation', 'remove_automation', 'update_mixer_track', 'set_effect',
   'move_effect', 'move_mixer_track', 'route_channels', 'route_mixer_tracks', 'set_send', 'reset_mixer', 'setup_song', 'compose', 'build_song', 'arrange',
 ];
@@ -44,7 +44,7 @@ function resolveRefs(value, results, depth = 0) {
 }
 
 function checkAction(tool, args) {
-  if (['set_pads', 'edit_automation', 'move_mixer_track', 'route_channels', 'route_mixer_tracks'].includes(tool) && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
+  if (['set_pads', 'edit_automation', 'edit_takes', 'move_mixer_track', 'route_channels', 'route_mixer_tracks'].includes(tool) && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
   if ((tool === 'add_channel' && args?.path !== undefined) ||
     (tool === 'set_zones' && Array.isArray(args?.zones) && args.zones.some((z) => z?.path !== undefined))) fail('Import the sample first, then use its sample id.');
   if (tool === 'edit_clips' && args?.action === 'render_to_audio') fail('Render clips in a separate call.');

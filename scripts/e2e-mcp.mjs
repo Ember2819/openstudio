@@ -301,6 +301,19 @@ try {
     explicit.updated[0].fadeOutTension === -0.4 && explicit.updated[1].fadeInTension === 0.4);
   await must('history', { action: 'undo' });
   await must('history', { action: 'undo' });
+  const comp = [
+    { tool: 'add_clips', as: 'takes', arguments: { clips: [{ ...take, start: 1 }, { ...take, track: 125, start: 1 }] } },
+    { tool: 'edit_takes', arguments: { action: 'stack', ids: takeIds } },
+    { tool: 'edit_takes', arguments: { action: 'choose', ids: [takeIds[1]], range: { start: 1.5, end: 2.25 } } },
+  ];
+  const compPreview = await must('apply_edits', { edits: comp, dryRun: true });
+  const compResult = await must('apply_edits', { edits: comp, expectedRevision: compPreview.revision });
+  const phrase = (await must('get_playlist', { track: 125 })).clips.find((c) => c.take && !c.mute);
+  ok('take selection previews exactly and only replaces the requested phrase',
+    JSON.stringify(compPreview.results) === JSON.stringify(compResult.results) &&
+    phrase?.take.pass === 2 && phrase.start === 1.5 && phrase.length === 0.75 && phrase.offset === 0.5);
+  await must('history', { action: 'undo' });
+  ok('undo removes a complete take comp', !(await must('get_playlist', { track: 125 })).clips.some((c) => c.take));
   const processing = { sample: imported.id, start: 100, end: 8100, reverse: true, channels: 'mono',
     normalizeDb: -1, fadeIn: 100, fadeOut: 50, name: 'Cut', destination: 'newSampler' };
   const measured = await must('edit_sample', { ...processing, dryRun: true });

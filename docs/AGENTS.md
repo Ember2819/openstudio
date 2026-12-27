@@ -115,11 +115,11 @@ referred to by id (channels and patterns also by unique name).
 | --- | --- |
 | Producer | `songwriting_guide`, `music_theory`, `setup_song`, `build_song`, `compose`, `arrange`, `analyze_song`, `auto_mix` (see above) |
 | Project | `get_project`, `set_project` (name, tempo, time signature, swing, master pitch, pattern/song mode, loop, metronome), `new_project`, `open_project` (also imports FL Studio `.flp`), `save_project`, `import_midi`, `export_midi`, `history` (undo/redo) |
-| Transport | `transport` (play, pause, stop, seek by step or bar, status) |
+| Transport | `transport` (play, pause, stop, seek by step or bar, status including count-in, wait and punch) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, presets of the five built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `edit_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
 | Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
-| Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
+| Playlist | `get_playlist`, `edit_takes` (stack, choose, unstack), `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
 | Hear & see | `render_audio` (offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
@@ -189,6 +189,25 @@ with the returned `revision` as `expectedRevision`.
 ```
 
 ### Position audio across tempo changes
+
+Loop recordings expose `take.group` and `take.pass` on each clip in `get_playlist`.
+A sliced recording can have several clip IDs in the same pass. Use `edit_takes`
+to audition a pass or replace one phrase. The following `apply_edits` preview
+uses clip 83's pass for the second bar of a 4/4 song.
+
+```json
+{"dryRun":true,"edits":[
+  {"tool":"edit_takes","arguments":{"action":"choose","ids":[83],"range":{"start":16,"end":32}}}
+]}
+```
+
+Omit `range` to use that whole pass. A partial choice requires audio across the
+selected range. It splits only the clips whose mute states change and keeps
+the other passages intact. Original sample files stay unchanged. To compare
+existing recordings, `stack` takes a list of overlapping audio clip IDs in
+pass order and plays the first. Use `unstack` with one member ID to unlink
+all passes without changing the current mix. All positions are absolute steps.
+Use the preview revision in `expectedRevision` when applying the batch.
 
 `edit_clips` move and duplicate keep the same section of a recording, including its
 trim and fades. For natural playback the number of steps can change at the destination.

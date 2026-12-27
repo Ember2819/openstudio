@@ -2,6 +2,7 @@ import { promptDialog, confirmDialog, customDialog, messageDialog, progressDialo
 import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
 import { importPadFiles } from './padedit.js';
+import { linkRecordings } from './takegroups.js';
 import { clipBounds } from './clipedit.js';
 import { renderableClips } from './playlistops.js';
 import { MAX_STEP, playlistSolo } from './timeline.js';
@@ -602,7 +603,7 @@ export function createActions(app) {
       const clips = store.transaction(() => {
         const names = new Set([...store.samples.values()].map((s) => s.name));
         let n = 1;
-        return takes.map(({ buffer, step, mute }, i) => {
+        const made = takes.map(({ buffer, step, mute }, i) => {
           while (names.has(`Take ${n}.wav`)) n++;
           const id = store.addSample(`Take ${n++}.wav`, encodeWav(buffer, { float: true }), buffer);
           const start = Math.max(0, Math.round(step * 1e6) / 1e6);
@@ -626,6 +627,8 @@ export function createActions(app) {
           if (/^Track \d+$/.test(tracks[track].name)) tracks[track].name = 'Audio';
           return store.addClip({ type: 'audio', sampleId: id, track, start, len, mute: mute ?? i < takes.length - 1 });
         });
+        linkRecordings(store, takes, made);
+        return made;
       });
       store.emit('playlist');
       for (const clip of clips) store.emit('sampleReady', clip.sampleId);

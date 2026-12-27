@@ -2,6 +2,8 @@ import { MIXER_TRACKS, PLAYLIST_TRACKS } from '../../limits.js';
 import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, guardRecording, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
+import { editTakes } from '../../takeedit.js';
+import { projectRevision } from '../revision.js';
 import { clipInfo } from '../describe.js';
 import { uniqueSources, markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
 import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
@@ -252,6 +254,30 @@ export const tools = [
         store.emit('playlist');
       });
       return { updated: targets.map(({ clip }) => clipInfo(clip)) };
+    },
+  },
+  {
+    name: 'edit_takes',
+    title: 'Choose or combine audio takes',
+    description: 'Group overlapping audio clips into passes (first id plays), choose a pass for the whole stack or for a range of absolute steps, or unstack without changing current mutes. For choose or unstack pass one clip id from a stack. get_playlist returns take.group and take.pass. A range must be covered by the chosen pass. Use apply_edits for previews.',
+    inputSchema: obj({
+      action: choice(['stack', 'choose', 'unstack'], 'Take operation'),
+      ids: arr(int('Audio clip id'), 'Stack in this order, or one clip id for choose and unstack', { minItems: 1, maxItems: 4096 }),
+      range: obj({ start: step('First included step'), end: step('Exclusive end step') }, ['start', 'end'], 'Select a phrase instead of the entire pass'),
+      expectedRevision: PAGE.expectedRevision,
+    }, ['action', 'ids']),
+    annotations: { ...WRITE, destructiveHint: true, title: 'Choose or combine audio takes' },
+    run(a, app) {
+      guardRecording(app);
+      const { store } = app;
+      if (a.expectedRevision && projectRevision(store) !== a.expectedRevision) fail('Project revision mismatch. Read the Playlist again.');
+      const byId = new Map(store.project.playlist.clips.map((c) => [c.id, c]));
+      const clips = a.ids.map((id) => byId.get(id) ?? fail('No playlist clip with id ' + id));
+      const { changed, added } = editTakes(store, a.action, clips, a.range);
+      const info = (c) => ({ id: c.id, track: c.track, mute: c.mute, start: c.start, length: c.len,
+        ...(c.takeGroup && { group: c.takeGroup, pass: c.takePass }) });
+      return { changed: changed.length, created: added.length, updated: changed.slice(0, 256).map(info),
+        added: added.slice(0, 256).map(info), truncated: changed.length > 256 || added.length > 256 };
     },
   },
   {
