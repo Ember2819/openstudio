@@ -1,8 +1,9 @@
-import { COLOR, arr, bool, choice, int, maybe, num, obj, str } from '../schema.js';
-import { checkParam, edit, fail, guardRecording, mixerTrackOf } from '../helpers.js';
+import { COLOR, arr, bool, choice, int, maybe, num, obj, ref, str } from '../schema.js';
+import { channelOf, checkParam, edit, fail, guardRecording, mixerTrackOf } from '../helpers.js';
 import { mixerTrackInfo } from '../describe.js';
 import { EFFECT_DEFS } from '../../audio/effects.js';
 import { feedbackSources } from '../../audio/routing.js';
+import { routeChannels } from '../../channelbatch.js';
 import { moveInserts } from '../../mixerorder.js';
 import { newSlot, routeInserts } from '../../mixerroutes.js';
 import { dbToFader } from '../../util.js';
@@ -84,6 +85,22 @@ export const tools = [
       const dest = moveInserts(app.store, [a.from], a.to - a.from);
       const moved = dest.flatMap((to, from) => from === to ? [] : [{ from, to }]);
       return { moved, track: a.to, name: app.store.project.mixer[a.to].name };
+    },
+  },
+  {
+    name: 'route_channels',
+    title: 'Route rack channels',
+    description: 'Assign channels in rack order to one mixer track, consecutive inserts, or the first available free inserts. Leaves separate pad outputs and existing mixer settings intact. Preview with apply_edits dryRun.',
+    inputSchema: obj({
+      channels: arr(ref('Channel name or id'), 'Distinct rack channels', { minItems: 1, maxItems: 4096 }),
+      mode: choice(['together', 'consecutive', 'free'], 'One track, starting at a given insert, or one unused insert per channel'),
+      track: TRACK, expectedRevision: REVISION,
+    }, ['channels', 'mode']),
+    annotations: { ...WRITE, title: 'Route rack channels' },
+    run(a, app) {
+      checkRevision(app.store, a);
+      const ids = a.channels.map((ch) => channelOf(app.store, ch).id);
+      return { routes: routeChannels(app.store, ids, a.mode, a.track) };
     },
   },
   {

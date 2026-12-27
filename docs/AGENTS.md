@@ -120,7 +120,7 @@ referred to by id (channels and patterns also by unique name).
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `edit_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
 | Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
-| Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_mixer_tracks`, `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
+| Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
 | Hear & see | `render_audio` (offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
 
@@ -415,6 +415,9 @@ insert 1 drive a compressor on the bus. Each step uses the numbers in effect aft
 
 - `move_mixer_track` shifts the intervening inserts and returns the new positions in `moved`.
   Channel, pad, audio, sidechain, MIDI and automation assignments follow the insert.
+- `route_channels` assigns a list of channel names or IDs in rack order. Choose `together` and a `track`
+  to share one destination, `consecutive` and a starting `track` to split them up, or `free` with no
+  track to skip reserved inserts. If the group does not fit, the entire edit is cancelled.
 - `route_mixer_tracks` accepts one or more inserts as `from`. Use `add` for a parallel send,
   `remove` for a single destination or `only` to disconnect all other outputs. Track 0 is the master.
   The result lists removed sends. Their automation and MIDI links are removed too.

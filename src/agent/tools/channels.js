@@ -7,6 +7,7 @@ import { channelInfo } from '../describe.js';
 import { DRUM_KIT, PARAM_META, ENGINE_PRESETS, ENGINES, DRUM_VOICES, defaultParams } from '../../audio/instruments.js';
 import { ROLES } from '../music/styles.js';
 import { decodeImport, sampleTitle } from '../../samples.js';
+import { routeChannels } from '../../channelbatch.js';
 import { MIXER_TRACKS } from '../../state.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -244,13 +245,8 @@ export const tools = [
             return { channels: store.project.channels.map((c) => c.id) };
           case 'select': store.selectChannel(ch.id); return { selected: ch.id };
           case 'route_to_free_mixer': {
-            const i = store.freeMixerTrack() ?? fail('Every mixer insert is already in use');
-            ch.mixer = i;
-            const m = store.project.mixer[i];
-            if (/^Insert \d+$/.test(m.name)) m.name = ch.name;
-            store.project.selected.mixer = i;
-            for (const evt of ['channels', 'mixer', 'mixerSelection']) store.emit(evt);
-            return { channel: ch.id, mixer: i };
+            const [{ mixer }] = routeChannels(store, [ch.id], 'free', undefined, true);
+            return { channel: ch.id, mixer };
           }
           default: return fail(`Unknown action ${a.action}`);
         }
