@@ -141,7 +141,10 @@ export function summarize(app, detail = 'full') {
     playlist: { ...basic.playlist, tracks: usedTracks },
     mixer,
     automations: p.automations.map((a) => automationInfo(store, a)),
-    samples: [...store.samples].map(([id, s]) => ({ id, name: s.name, bytes: s.data.byteLength })),
+    samples: [...store.samples].map(([id, s]) => ({
+      id, name: s.name, bytes: s.data.byteLength,
+      ...(s.buffer && { frames: s.buffer.length, sampleRate: s.buffer.sampleRate, channels: s.buffer.numberOfChannels }),
+    })),
   };
 }
 

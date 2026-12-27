@@ -38,7 +38,7 @@ async function importSample(app, path) {
   return edit(store, () => {
     const id = store.addSample(name, data, buffer);
     store.emit('sampleReady', id);
-    return { id, name, seconds: round(buffer.duration, 3) };
+    return { id, name, seconds: round(buffer.duration, 3), frames: buffer.length, sampleRate: buffer.sampleRate, channels: buffer.numberOfChannels };
   });
 }
 

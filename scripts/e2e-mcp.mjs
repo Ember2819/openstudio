@@ -225,6 +225,22 @@ try {
         ((data.readUInt16BE(20) >> 4) & 31) === 23 && data.readUInt32BE(22) === quote.frames;
     }));
 
+  const imported = await must('import_sample', { path: cropped });
+  const processing = { sample: imported.id, start: 100, end: 8100, reverse: true, channels: 'mono',
+    normalizeDb: -1, fadeIn: 100, fadeOut: 50, name: 'Cut', destination: 'newSampler' };
+  const measured = await must('edit_sample', { ...processing, dryRun: true });
+  ok('a dry sample edit reports the decoded source, output peak and range without publication',
+    measured.source.frames === imported.frames && measured.frames === 8000 && measured.channels === 1 &&
+    Math.abs(measured.peak - 10 ** (-1 / 20)) < 1e-6 && (await must('get_project')).samples.length === 1);
+  const processed = await must('edit_sample', { ...processing, expectedRevision: measured.revision });
+  const withSampler = await must('get_project');
+  ok('a measured edit publishes a float WAV and connects a new sampler to that copy',
+    withSampler.samples.find((s) => s.id === processed.sample)?.bytes === 44 + 8000 * 4 &&
+    withSampler.channels.find((c) => c.id === processed.channel)?.sampleId === processed.sample);
+  await must('history', { action: 'undo' });
+  ok('one undo removes the processed recording and keeps the source', (await must('get_project')).samples.length === 1);
+  await must('history', { action: 'undo' });
+
   // transport
   await must('transport', { action: 'seek', bar: 1 });
   const playing = await must('transport', { action: 'play' });

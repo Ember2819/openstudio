@@ -21,6 +21,7 @@ const channelsOf = (buffer) => Array.from({ length: buffer.numberOfChannels }, (
  * time. Prefer a sign change on the loudest channel while minimizing the
  * jump across every channel. The outer boundaries are always available. */
 export function nearZero(buffer, at, radius = Math.ceil(buffer.sampleRate * 0.005)) {
+  radius = Math.floor(radius);
   const center = clamp(Math.round(at), 0, buffer.length);
   if (!center || center === buffer.length || radius <= 0) return center;
   const channels = channelsOf(buffer);
@@ -125,7 +126,7 @@ export async function editSample(buffer, options = {}, { createBuffer, signal, o
   return {
     buffer: output,
     info: {
-      start, end, frames: size, sampleRate, seconds: size / sampleRate, channels: count,
+      start, end, reverse: !!options.reverse, frames: size, sampleRate, seconds: size / sampleRate, channels: count,
       peak: peak * Math.abs(scale), rms: Math.sqrt(sum / (count * size)) * Math.abs(scale),
     },
   };

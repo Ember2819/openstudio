@@ -5,11 +5,11 @@ import { DRUM_VOICES } from '../../audio/instruments.js';
 import { MIXER_TRACKS } from '../../state.js';
 import { projectRevision } from '../revision.js';
 
-const slot = {
+export const padSlot = {
   type: ['integer', 'string'], minimum: 1, maximum: PAD_COUNT, pattern: '^[AaBb](?:[1-9]|1[0-6])$',
   description: 'Pad number 1–32 or bank position A1–A16 / B1–B16, counted from the lower left',
 };
-const indexOf = (pad) => typeof pad === 'number' ? pad - 1 : (pad[0].toUpperCase() === 'A' ? 0 : 16) + Number(pad.slice(1)) - 1;
+export const padIndex = (pad) => typeof pad === 'number' ? pad - 1 : (pad[0].toUpperCase() === 'A' ? 0 : 16) + Number(pad.slice(1)) - 1;
 const mix = {
   gain: num('Linear gain, 1 = unity', { minimum: 0, maximum: 2 }),
   pan: num('Stereo position, -1 left, +1 right', { minimum: -1, maximum: 1 }),
@@ -26,7 +26,7 @@ const layer = obj({
   reverse: bool('Reverse this sample before trimming'),
 });
 const settings = obj({
-  pad: slot,
+  pad: padSlot,
   key: { ...PITCH, description: 'MIDI trigger note. If in use, swap keys with that pad.' },
   name: str('Pad label, empty for the first layer name', { maxLength: 128 }),
   color: maybe(COLOR),
@@ -61,12 +61,12 @@ export const tools = [
     name: 'get_pads',
     title: 'Inspect drum pads',
     description: 'Read trigger notes, layers, mixer outputs, mute, solo and choke groups. Read one pad or one bank, or omit both for the whole kit. Returned pad objects can be edited and sent to set_pads.',
-    inputSchema: obj({ channel: ref('Drum pad channel (default selected)'), pad: slot, bank: choice(['A', 'B'], 'Bank to inspect') }),
+    inputSchema: obj({ channel: ref('Drum pad channel (default selected)'), pad: padSlot, bank: choice(['A', 'B'], 'Bank to inspect') }),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Inspect drum pads' },
     run(a, { store }) {
       const ch = kit(store, a.channel);
       if (a.pad != null && a.bank != null) fail('Choose either pad or bank.');
-      const start = a.pad != null ? indexOf(a.pad) : a.bank === 'B' ? 16 : 0;
+      const start = a.pad != null ? padIndex(a.pad) : a.bank === 'B' ? 16 : 0;
       const count = a.pad != null ? 1 : a.bank ? 16 : PAD_COUNT;
       return { channel: ch.id, revision: projectRevision(store), pads: Array.from({ length: count }, (_, i) => describe(ch.pads, start + i)) };
     },
@@ -87,7 +87,7 @@ export const tools = [
       let pads = ch.pads;
       const keys = new Set(), slots = new Set();
       for (const { pad, layers, spread, ...updates } of a.pads) {
-        const i = indexOf(pad);
+        const i = padIndex(pad);
         if (slots.has(i)) fail(`Pad ${padNumber(i)} appears twice. Combine its changes in one entry.`);
         slots.add(i);
         if (updates.key != null) {
