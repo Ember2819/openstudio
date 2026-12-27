@@ -2,7 +2,7 @@
 // Channel Rack. Keep disabled routes here too: they can be unmuted later.
 export function mixerSources(project) {
   const inputs = project.mixer.map(() => ({
-    channels: [], pads: [], lanes: [], receives: [], keys: [], controls: new Set(), slots: new Set(),
+    channels: [], pads: [], lanes: [], receives: [], keys: [], controls: new Set(), sends: new Set(), slots: new Set(),
   }));
   for (const ch of project.channels) {
     inputs[ch.mixer].channels.push(ch);
@@ -24,7 +24,8 @@ export function mixerSources(project) {
   });
   for (const { target } of [...project.automations, ...project.controllerLinks]) {
     if (target.kind === 'mixer') inputs[target.track].controls.add(target.param);
-    if (target.kind === 'fx') inputs[target.track].slots.add(target.slot);
+    if (target.kind === 'send') inputs[target.track].sends.add(target.to);
+    if (target.kind === 'fx' || target.kind === 'slotMix') inputs[target.track].slots.add(target.slot);
   }
   return inputs;
 }

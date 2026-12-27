@@ -90,6 +90,18 @@ export function modParams(ch, mx, my) {
   return out;
 }
 
+// A slot has a linear wet/dry control independent of the effect's preset.
+// Keep the direct branch phase-aligned with processors that buffer audio.
+function slotBlend(ctx, fx, slot, frames) {
+  const input = ctx.createGain(), output = ctx.createGain();
+  const dry = ctx.createGain(), wet = ctx.createGain();
+  input.connect(fx.input);
+  fx.output.connect(wet).connect(output);
+  alignLink(ctx, null, input, dry, frames);
+  dry.connect(output);
+  return { input, output, dry, wet, slot };
+}
+
 export class Engine {
   constructor(store, ctx = new AudioContext({ latencyHint: 'interactive' }), plan = null) {
     this.store = store;
@@ -279,7 +291,9 @@ export class Engine {
     if (this._stripIdle(i)) return;
     if (!this.tracks[i]) { this._buildTrack(i); return; }
     const t = this.tracks[i];
-    const slots = this.store.project.mixer[i].fx;
+    const m = this.store.project.mixer[i];
+    const slots = m.fx;
+    t.bypass = !!m.bypass;
     t.input.disconnect();
     for (const n of t.fxNodes) n.output.disconnect();
     t.fxNodes = [];
@@ -287,7 +301,7 @@ export class Engine {
     slots.forEach((slot, k) => {
       const key = `${i}:${k}`;
       let inst = this.fxInstances.get(key);
-      if (!slot || (this.offline && !slot.on)) {
+      if (!slot || (this.offline && (!slot.on || t.bypass))) {
         this.stepped.delete(key);
         if (inst) { this._dropFx(inst); this.fxInstances.delete(key); }
         return;
@@ -296,7 +310,8 @@ export class Engine {
       if (!inst || inst.type !== slot.type || inst.frames !== frames) {
         if (inst) this._dropFx(inst);
         const fx = createEffect(this.ctx, slot.type, slot.params, key, frames);
-        inst = { type: slot.type, fx, track: i, slot: k, frames, applied: { ...slot.params } };
+        const blend = slotBlend(this.ctx, fx, k, frames);
+        inst = { type: slot.type, fx, blend, track: i, slot: k, frames, applied: { ...slot.params } };
         this.fxInstances.set(key, inst);
       } else {
         // keep the live effect in step with the project (undo/redo, loading)
@@ -305,10 +320,10 @@ export class Engine {
         }
       }
       if (inst.fx.onStep) this.stepped.set(key, inst); else this.stepped.delete(key);
-      if (!slot.on) { this.stepped.delete(key); return; } // bypassed
-      tail.connect(inst.fx.input);
-      tail = inst.fx.output;
-      t.fxNodes.push(inst.fx);
+      if (!slot.on || t.bypass) { this.stepped.delete(key); return; }
+      tail.connect(inst.blend.input);
+      tail = inst.blend.output;
+      t.fxNodes.push(inst.blend);
     });
     tail.connect(t.pan);
   }
@@ -400,6 +415,9 @@ export class Engine {
 
   _dropFx(inst) {
     if (inst.keyLink) this._wireKey(inst, null);
+    inst.blend.input.disconnect();
+    inst.fx.output.disconnect();
+    inst.blend.output.disconnect();
     inst.fx.dispose();
   }
 
@@ -438,6 +456,12 @@ export class Engine {
     const { solo } = this.routing;
     const output = !solo || solo.outputs.has(i);
     const input = !solo || solo.inputs.has(i);
+    if (t.bypass !== !!m.bypass) this._rebuildFxChain(i);
+    for (const blend of t.fxNodes) {
+      const wet = m.fx[blend.slot]?.wet ?? 1;
+      this._level(blend.wet.gain, wet);
+      this._level(blend.dry.gain, 1 - wet);
+    }
     const path = this.timing[i];
     t.feed = alignLink(this.ctx, t.feed, t.source, t.input, path.start);
     if (t.direct) t.main = alignLink(this.ctx, t.main, t.direct, this.tracks[0].input, this.timing[0].start - path.end);
@@ -462,19 +486,23 @@ export class Engine {
         let entry = this.sendNodes.get(key);
         if (!entry) {
           const node = this.ctx.createGain();
-          this.track(i).gate.connect(node);
-          entry = { from: i, node };
+          const gate = this.ctx.createGain();
+          this.track(i).gate.connect(gate).connect(node);
+          entry = { from: i, node, gate };
           this.sendNodes.set(key, entry);
         }
         const to = Number(dest);
         entry.link = alignLink(this.ctx, entry.link, entry.node, this.track(to).input, this.timing[to].start - this.timing[i].end);
         const live = !solo || solo.outputs.has(i) || solo.inputs.has(Number(dest));
-        this._level(entry.node.gain, live ? faderToGain(level) : 0);
+        // Keep solo isolation separate from the automated send amount.
+        this._level(entry.gate.gain, live ? 1 : 0);
+        this._level(entry.node.gain, faderToGain(level));
       }
     });
     for (const [key, entry] of this.sendNodes) {
       if (want.has(key)) continue;
-      this.tracks[entry.from]?.gate.disconnect(entry.node);
+      this.tracks[entry.from]?.gate.disconnect(entry.gate);
+      entry.gate.disconnect();
       alignLink(this.ctx, entry.link, null, null, 0);
       this.sendNodes.delete(key);
     }

@@ -474,7 +474,8 @@ test('catalog lookups', async () => {
   assert.ok(fx.effects.find((e) => e.type === 'reverb').params.some((p) => p.key === 'mix'));
   assert.ok((await call(app, 'list_catalog', { kind: 'channel_params' })).synth.some((p) => p.key === 'cutoff' && p.logarithmic));
   assert.ok((await call(app, 'list_catalog', { kind: 'drum_voices' })).voices.length >= 8);
-  assert.ok((await call(app, 'list_catalog', { kind: 'automation_targets' })).formats.length === 5);
+  const automation = await call(app, 'list_catalog', { kind: 'automation_targets' });
+  assert.deepEqual(new Set(automation.formats.map((f) => f.kind)), new Set(['channel', 'mixer', 'send', 'slotMix', 'fx', 'chparam', 'tempo']));
 });
 
 test('ui tools: selection and windows', async () => {

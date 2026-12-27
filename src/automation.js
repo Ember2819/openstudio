@@ -13,6 +13,8 @@ const TEMPO_MAX = 240;
  * Automation targets are small JSON descriptors so they can be saved with the project:
  *   { kind: 'mixer', track, param: 'vol' | 'pan' }
  *   { kind: 'fx', track, slot, key }
+ *   { kind: 'slotMix', track, slot }
+ *   { kind: 'send', track, to }
  *   { kind: 'channel', id, param: 'vol' | 'pan' }
  *   { kind: 'chparam', id, key }
  *   { kind: 'tempo' }  — read by the scheduler through the tempo map (src/tempo.js), not applied here
@@ -21,6 +23,8 @@ const TEMPO_MAX = 240;
 
 export function targetRange(store, t) {
   switch (t.kind) {
+    case 'send': return store.project.mixer[t.track]?.sends[t.to] != null ? { min: 0, max: 1 } : null;
+    case 'slotMix': return store.project.mixer[t.track]?.fx[t.slot] ? { min: 0, max: 1 } : null;
     case 'mixer':
       return t.param === 'pan' ? { min: -1, max: 1 } : { min: 0, max: 1 };
     case 'channel':
@@ -44,7 +48,7 @@ export function targetRange(store, t) {
 }
 
 export const sameTarget = (a, b) => a.kind === b.kind && a.track === b.track && a.slot === b.slot &&
-  a.id === b.id && a.key === b.key && a.param === b.param;
+  a.to === b.to && a.id === b.id && a.key === b.key && a.param === b.param;
 
 export function automationName(store, auto) {
   return !auto.name || auto.followTarget ? describeTarget(store, auto.target) : auto.name;
@@ -55,6 +59,8 @@ export function targetValid(store, t) {
   switch (t.kind) {
     case 'mixer': return Number.isInteger(t.track) && !!store.project.mixer[t.track] && (t.param === 'vol' || t.param === 'pan');
     case 'channel': return !!store.channel(t.id) && (t.param === 'vol' || t.param === 'pan');
+    case 'send': return Number.isInteger(t.track) && Number.isInteger(t.to) && !!targetRange(store, t);
+    case 'slotMix':
     case 'fx': return Number.isInteger(t.track) && Number.isInteger(t.slot) && !!targetRange(store, t);
     case 'chparam': return !!targetRange(store, t);
     case 'tempo': return true;
@@ -78,6 +84,8 @@ export function valueToNorm(store, t, v) {
 
 export function readTarget(store, t) {
   switch (t.kind) {
+    case 'send': return store.project.mixer[t.track]?.sends[t.to] ?? 0;
+    case 'slotMix': return store.project.mixer[t.track]?.fx[t.slot]?.wet ?? 1;
     case 'mixer': return store.project.mixer[t.track][t.param];
     case 'channel': return store.channel(t.id)?.[t.param] ?? 0;
     case 'fx': return store.project.mixer[t.track].fx[t.slot]?.params[t.key] ?? 0;
@@ -93,6 +101,14 @@ export function readTarget(store, t) {
  */
 export function writeTarget(store, engine, t, v) {
   switch (t.kind) {
+    case 'send':
+      if (!targetValid(store, t)) return null;
+      store.project.mixer[t.track].sends[t.to] = v;
+      return 'mixer';
+    case 'slotMix':
+      if (!targetValid(store, t)) return null;
+      store.project.mixer[t.track].fx[t.slot].wet = v;
+      return 'mixer';
     case 'mixer': { const m = store.project.mixer[t.track]; if (!m) return null; m[t.param] = v; return 'mixer'; }
     case 'channel': { const ch = store.channel(t.id); if (!ch) return null; ch[t.param] = v; return 'channelMix'; }
     case 'fx': {
@@ -110,6 +126,8 @@ export function writeTarget(store, engine, t, v) {
 
 export function describeTarget(store, t) {
   switch (t.kind) {
+    case 'send': return `${store.project.mixer[t.track]?.name} → ${store.project.mixer[t.to]?.name} — Send`;
+    case 'slotMix': return `${store.project.mixer[t.track]?.name} — Slot ${t.slot + 1} mix`;
     case 'mixer': return `${store.project.mixer[t.track]?.name ?? 'Mixer'} — ${t.param === 'pan' ? 'Pan' : 'Volume'}`;
     case 'channel': return `${store.channel(t.id)?.name ?? 'Channel'} — ${t.param === 'pan' ? 'Pan' : 'Volume'}`;
     case 'fx': {
@@ -129,6 +147,8 @@ export function describeTarget(store, t) {
 
 export function formatTarget(store, t, v) {
   switch (t.kind) {
+    case 'slotMix': return Math.round(v * 100) + '% wet';
+    case 'send':
     case 'mixer':
       if (t.param === 'pan') return Math.abs(v) < 0.01 ? 'Centered' : `${Math.round(Math.abs(v) * 100)}% ${v < 0 ? 'L' : 'R'}`;
       return `${Math.round((v / 0.8) * 100)}%`;
@@ -175,7 +195,7 @@ export function resizeAutomation(store, auto, len) {
 /** Apply `value` (real units) to the target. Audio params are ramped to value1 at time1 when given. */
 export function applyTarget(store, engine, t, value, time, value1 = null, time1 = null) {
   if (t.track != null && engine.controlDelay) {
-    const delay = engine.controlDelay(t.track, t.slot);
+    const delay = engine.controlDelay(t.track, t.slot, t.kind === 'slotMix');
     time += delay;
     if (time1 != null) time1 += delay;
   }
@@ -185,6 +205,18 @@ export function applyTarget(store, engine, t, value, time, value1 = null, time1 
     if (v1 != null && time1 != null) param.linearRampToValueAtTime(v1, time1);
   };
   switch (t.kind) {
+    case 'send': {
+      const entry = engine.sendNodes.get(`${t.track}:${t.to}`);
+      if (entry) ramp(entry.node.gain, faderToGain(value), value1 == null ? null : faderToGain(value1));
+      break;
+    }
+    case 'slotMix': {
+      const blend = engine.fxInstances.get(`${t.track}:${t.slot}`)?.blend;
+      if (!blend) break;
+      ramp(blend.wet.gain, value, value1);
+      ramp(blend.dry.gain, 1 - value, value1 == null ? null : 1 - value1);
+      break;
+    }
     case 'mixer': {
       if (!store.project.mixer[t.track] || (engine.plan && !engine.plan.tracks.has(t.track))) return;
       const strip = engine.track(t.track);

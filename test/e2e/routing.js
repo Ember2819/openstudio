@@ -71,5 +71,52 @@
   check('opening a new session replaces live effects with fresh instances', e.fxInstances.get('1:0') !== sidechain);
   e.dispose();
   check('engine disposal releases effects', e.fxInstances.size === 0);
+  {
+    const { renderSteps } = await import('./src/audio/render.js');
+    const store = new Store();
+    const p = store.project;
+    const m = p.mixer;
+    p.bpm = 120;
+    p.mode = 'song';
+    p.playlist.tracks[0].mixer = 1;
+    const sampleRate = 48000;
+    const b = new AudioBuffer({ sampleRate, numberOfChannels: 2, length: sampleRate });
+    b.getChannelData(0).fill(0.2);
+    const sampleId = store.addSample('Left', new ArrayBuffer(1), b);
+    store.addClip({ type: 'audio', sampleId, start: 0, track: 0, len: 8 });
+    const render = () => renderSteps(store, 4, { sampleRate, limiter: false, tail: 0 });
+    m[1].fx[0] = { ...fx('stereo', { width: 0 }), wet: 0.25 };
+    const blend = await render();
+    check('a quarter-wet mono slot blends the input and effect output independently',
+      Math.abs(blend.getChannelData(0)[0] - 0.175) < 1e-6 && Math.abs(blend.getChannelData(1)[0] - 0.025) < 1e-6);
+    m[1].bypass = true;
+    const dry = await render();
+    check('whole-chain bypass preserves the dry signal and individual switches',
+      Math.abs(dry.getChannelData(0)[0] - 0.2) < 1e-6 && dry.getChannelData(1)[0] === 0 && m[1].fx[0].on);
+    delete m[1].bypass;
+    m[1].fx[1] = { ...fx('compressor', { threshold: 0, ratio: 1, gain: 0 }), wet: 0.5 };
+    const curve = (target, first, last) => {
+      const a = store.addAutomation({ name: 'Level', target, value: first, len: 4 });
+      a.points[1].y = last;
+      store.addClip({ type: 'auto', autoId: a.id, track: a.id, start: 0, len: 4 });
+    };
+    curve({ kind: 'slotMix', track: 1, slot: 0 }, 0, 1);
+    m[1].master = false;
+    m[1].sends = { 2: 0, 3: 0 };
+    curve({ kind: 'send', track: 1, to: 2 }, 0, 0.8);
+    curve({ kind: 'send', track: 1, to: 3 }, 0.8, 0);
+    for (const solo of [false, true]) {
+      m[2].solo = solo;
+      const result = await render();
+      const left = result.getChannelData(0), right = result.getChannelData(1);
+      let error = 0;
+      for (let i = 1; i < left.length - 1; i++) {
+        const t = i / left.length;
+        const gain = faderToGain(t * 0.8) + (solo ? 0 : faderToGain((1 - t) * 0.8));
+        error = Math.max(error, Math.abs(left[i] - (0.2 - t * 0.1) * gain), Math.abs(right[i] - 0.1 * t * gain));
+      }
+      check('independent send and slot blend automation stays in time, solo ' + solo, error < 0.00025, error);
+    }
+  }
   return log.join('\n');
 })()

@@ -18,7 +18,7 @@ export function renderPlan(store, from, to, only = null) {
         // Preserve effect setters, including a chased value when starting
         // in the middle of the song. Automation lanes do not obey clip solo.
         const target = controls.get(c.autoId);
-        if (target?.kind === 'fx' && p.mixer[target.track]?.fx[target.slot]?.on) tracks.add(target.track);
+        if (target?.kind === 'fx' && !p.mixer[target.track]?.bypass && p.mixer[target.track]?.fx[target.slot]?.on) tracks.add(target.track);
         continue;
       }
       if (only && !only.has(c.id)) continue;

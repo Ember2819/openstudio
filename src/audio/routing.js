@@ -19,6 +19,7 @@ export function mixerRouting(mixer) {
   mixer.forEach((m, i) => {
     if (i && m.solo) selected.push(i);
     for (const to of Object.keys(m.sends)) edge(sends, i, Number(to));
+    if (m.bypass) return;
     m.fx.forEach((fx, slot) => {
       if (!fx?.on || (fx.type !== 'sidechain' && fx.type !== 'vocoder')) return;
       const source = Math.round(fx.params.source ?? 1);

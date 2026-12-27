@@ -3,7 +3,7 @@ import { mixerSources } from '../mixersources.js';
 import { padName, padNumber } from '../audio/pads.js';
 import { PARAM_META } from '../audio/instruments.js';
 import { automationName } from '../automation.js';
-import { noteName } from '../util.js';
+import { noteName, faderToGain } from '../util.js';
 import { MIXER_TRACKS } from '../state.js';
 import { round } from './helpers.js';
 import { projectRevision } from './revision.js';
@@ -71,13 +71,17 @@ export function automationInfo(store, a, withPoints = false) {
   return { id: a.id, name: automationName(store, a), target: a.target, length: a.len, ...(withPoints ? { points: a.points } : { pointCount: a.points.length }) };
 }
 
+const volumeDb = (v) => v > 0 ? round(20 * Math.log10(faderToGain(v)), 2) : null;
+
 export function mixerTrackInfo(store, i, inputs = mixerSources(store.project)) {
   const m = store.project.mixer[i];
   const out = { track: i, name: m.name, vol: round(m.vol), pan: round(m.pan), mute: m.mute, solo: m.solo, color: m.color };
+  out.volDb = volumeDb(m.vol);
+  out.bypass = !!m.bypass;
   if (i > 0) out.toMaster = m.master !== false;
   if (m.group) out.group = m.group;
-  out.effects = m.fx.map((slot, k) => (slot ? { slot: k, type: slot.type, on: slot.on, params: slot.params } : null)).filter(Boolean);
-  out.sends = Object.entries(m.sends).map(([to, level]) => ({ to: Number(to), level: round(level) }));
+  out.effects = m.fx.map((slot, k) => (slot ? { slot: k, type: slot.type, on: slot.on, wet: slot.wet ?? 1, params: slot.params } : null)).filter(Boolean);
+  out.sends = Object.entries(m.sends).map(([to, level]) => ({ to: Number(to), level: round(level), levelDb: volumeDb(level) }));
   const src = inputs[i];
   out.receives = src.receives.map((from) => ({ from, level: round(store.project.mixer[from].sends[i]) }));
   if (src.keys.length) out.keyInputs = src.keys;

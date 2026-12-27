@@ -14,6 +14,8 @@ export function parameterUnits(meta) {
 
 export function automationUnits(store, target) {
   const { kind, param, track, slot, id, key } = target;
+  if (kind === 'send') return { suffix: 'Send %', factor: 100 / 0.8 };
+  if (kind === 'slotMix') return { suffix: 'Wet %', factor: 100 };
   if (kind === 'tempo') return { suffix: 'BPM', factor: 1 };
   if (kind === 'channel' || kind === 'mixer') {
     if (param === 'pan') return { suffix: 'Pan %', factor: 100 };

@@ -60,6 +60,7 @@ function normalizeMixer(store, defaults, saved) {
     out.pan = number(m.pan, -1, 1, b.pan);
     out.mute = m.mute === true;
     out.solo = i > 0 && m.solo === true;
+    if (m.bypass !== true) delete out.bypass;
     if (!(i && Number.isInteger(m.group) && m.group >= 1 && m.group <= 8)) delete out.group;
     out.fx = b.fx.map((_, k) => {
       const fx = m.fx?.[k];
@@ -67,6 +68,8 @@ function normalizeMixer(store, defaults, saved) {
       if (!record(fx) || typeof fx.type !== 'string' || !Object.hasOwn(EFFECT_DEFS, fx.type)) throw new Error('Unknown effect on ' + out.name + ', slot ' + (k + 1));
       fx.params = parameters(EFFECT_DEFS[fx.type].params, fx.params);
       fx.on = fx.on !== false;
+      if (Number.isFinite(fx.wet)) fx.wet = clamp(fx.wet, 0, 1);
+      else delete fx.wet;
       return fx;
     });
     return out;

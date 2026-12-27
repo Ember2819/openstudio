@@ -80,6 +80,7 @@ export function createMixer(app) {
       const canRoute = from > 0 && from !== i && !store.wouldCycle(from, i);
       const route = (only) => {
         store.checkpoint();
+        if (only) store.removeBindings((t) => t.kind === 'send' && t.track === from && t.to !== i);
         if (only && i === 0) { src.sends = {}; delete src.master; } else if (only) { src.sends = { [i]: 0.8 }; src.master = false; }
         else src.sends[i] = src.sends[i] ?? 0.8;
         store.emit('mixer');
@@ -212,7 +213,7 @@ export function createMixer(app) {
     const el = h('div', { class: `mx-strip${i === 0 ? ' master' : ''}`, dataset: { track: i } },
       name, label, pan, h('div', { class: 'mx-btns' }, muteBtn, soloBtn),
       faderWrap, db);
-    el.addEventListener('pointerdown', () => { if (store.project.selected.mixer !== i) select(i); });
+    el.addEventListener('pointerdown', (e) => { if (e.button === 0 && store.project.selected.mixer !== i) select(i); });
 
     const s = {
       i, el, meter, ctx: null, mh: 0, dpr: 0, active: false, onScreen: !onScreen || i === 0,
@@ -476,7 +477,7 @@ export function createMixer(app) {
       const d = Number(dest);
       const sendUndo = undoGate(store);
       const knob = createKnob({
-        value: level, min: 0, max: 1, def: 0.8, size: 22, label: 'Send level', fmt: (v) => `${fmtDb(faderToGain(v))} dB`,
+        value: level, min: 0, max: 1, def: 0.8, size: 22, target: { kind: 'send', track: i, to: d }, label: 'Send level', fmt: (v) => `${fmtDb(faderToGain(v))} dB`,
         onStart: () => sendUndo.arm(),
         onChange: (v) => {
           if (tr().sends[d] == null) return; // removed meanwhile
@@ -487,7 +488,7 @@ export function createMixer(app) {
       });
       sendKnobs.set(d, knob);
       const remove = h('button', { class: 'mx-send-x', 'data-hint': 'Remove send' }, icon('close'));
-      remove.addEventListener('click', () => { store.checkpoint(); delete tr().sends[d]; store.emit('mixer'); });
+      remove.addEventListener('click', () => { store.checkpoint(); store.setSend(i, d, null); store.emit('mixer'); });
       box.append(h('div', { class: 'mx-send' }, h('span', { class: 'mx-send-name' }, `→ ${mixer()[d]?.name ?? d}`), knob, remove));
     }
     const add = h('button', { class: 'btn mx-send-add' }, icon('plus'), 'Add send');
@@ -628,6 +629,7 @@ export function createMixer(app) {
   });
   store.on('mixer', refreshAll);
   store.on('channels', scheduleRefresh);
+  store.on('pads', scheduleRefresh);
   store.on('playlist', scheduleRefresh);
   store.on('mixerSelection', showSelection);
   win.on('show', open);

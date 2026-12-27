@@ -16,7 +16,7 @@ export function automationLanes(store, generation, preMaster = false) {
     const target = auto?.target;
     if (!target || target.kind === 'tempo' || !targetValid(store, target)) continue;
     if (preMaster && target.track === 0) continue;
-    const key = [target.kind, target.track, target.slot, target.id, target.key, target.param].join(':');
+    const key = [target.kind, target.track, target.to, target.slot, target.id, target.key, target.param].join(':');
     let lane = byTarget.get(key);
     if (!lane) {
       lane = { target, clips: [] };

@@ -27,7 +27,7 @@ function ramp(emit, level, at, start, end, first, last, min, depth = 0) {
  * equal values. Effect controls are setters sampled in audio time. */
 export function controlRamps(points, from, to, target, stepDuration, rate, emit) {
   if (from >= to || !points.length) return;
-  const level = target.param !== 'vol' ? identity : target.kind === 'channel' ? channelGain : faderToGain;
+  const level = target.kind !== 'send' && target.param !== 'vol' ? identity : target.kind === 'channel' ? channelGain : faderToGain;
   const min = 4 / ((rate || 44100) * stepDuration);
   let start = from;
   for (let i = pointIndex(points, from); start < to; i++) {

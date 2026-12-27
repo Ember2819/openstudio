@@ -2,11 +2,14 @@ import { COLOR, bool, choice, int, maybe, num, obj, str } from '../schema.js';
 import { checkParam, edit, fail, mixerTrackOf } from '../helpers.js';
 import { mixerTrackInfo } from '../describe.js';
 import { EFFECT_DEFS, defaultEffectParams } from '../../audio/effects.js';
+import { dbToFader } from '../../util.js';
+import { projectRevision } from '../revision.js';
 import { MIXER_TRACKS } from '../../state.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TRACK = int('Mixer track: 0 = master, 1-125 = inserts', { minimum: 0, maximum: 125 });
 const SLOTS = 10;
+const db = num('Gain in dB, -96 to +6, instead of a 0–1 position', { minimum: -96, maximum: 6 });
 const slotOf = (v) => (Number.isInteger(v) && v >= 0 && v < SLOTS ? v : fail(`Effect slot must be 0-${SLOTS - 1}`));
 
 const EFFECT_PARAMS = obj({}, [], 'Effect parameters as { key: value }; keys and ranges: list_catalog kind "effects"');
@@ -19,7 +22,7 @@ export const tools = [
     description: 'Details of one mixer track: levels, mute/solo, effect chain with parameters, sends, receives, and the channels and playlist tracks routed to it. (get_project lists every track in use.)',
     inputSchema: obj({ track: TRACK }, ['track']),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Get mixer track' },
-    run(a, app) { mixerTrackOf(app.store, a.track); return mixerTrackInfo(app.store, a.track); },
+    run(a, app) { mixerTrackOf(app.store, a.track); return { ...mixerTrackInfo(app.store, a.track), revision: projectRevision(app.store) }; },
   },
   {
     name: 'update_mixer_track',
@@ -29,6 +32,8 @@ export const tools = [
       track: TRACK,
       name: str('Track name'),
       vol: num('Fader 0-1 (0.8 = 0 dB)', { minimum: 0, maximum: 1 }),
+      volDb: db,
+      bypass: bool('Bypass the whole chain without changing individual effect switches'),
       pan: num('Pan -1..1', { minimum: -1, maximum: 1 }),
       mute: bool('Mute'),
       solo: bool('Solo'),
@@ -40,9 +45,13 @@ export const tools = [
     run(a, app) {
       const { store } = app;
       const m = mixerTrackOf(store, a.track);
+      if (a.vol !== undefined && a.volDb !== undefined) fail('Choose vol or volDb, not both.');
+      if (a.track === 0 && a.solo) fail('Choose an insert to solo. The master receives all audible inserts.');
       edit(store, () => {
         if (a.name !== undefined) m.name = a.name.trim() || m.name;
         if (a.vol !== undefined) m.vol = a.vol;
+        if (a.volDb !== undefined) m.vol = dbToFader(a.volDb);
+        if (a.bypass !== undefined) { if (a.bypass) m.bypass = true; else delete m.bypass; }
         if (a.pan !== undefined) m.pan = a.pan;
         if (a.mute !== undefined) m.mute = a.mute;
         if (a.solo !== undefined) m.solo = a.solo;
@@ -65,6 +74,7 @@ export const tools = [
       type: { type: ['string', 'null'], enum: [...Object.keys(EFFECT_DEFS), null], description: 'Effect type, or null to remove the effect in the slot' },
       params: EFFECT_PARAMS,
       on: bool('false bypasses the effect'),
+      wet: num('Slot blend from 0 (unaltered input) to 1 (effect output, default). Separate from params.mix.', { minimum: 0, maximum: 1 }),
     }, ['track']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Set effect' },
     run(a, app) {
@@ -77,6 +87,7 @@ export const tools = [
         if (slot < 0) fail('All 10 effect slots on this track are in use');
       }
       slotOf(slot);
+      if (a.type === null && (a.on !== undefined || a.wet !== undefined || a.params)) fail('Remove an effect or update it in a separate call.');
       edit(store, () => {
         if (a.type === null) {
           store.replaceEffect(a.track, slot, null);
@@ -86,6 +97,7 @@ export const tools = [
           const meta = EFFECT_DEFS[fx.type].params;
           for (const [key, value] of Object.entries(a.params || {})) fx.params[key] = checkParam(meta, key, value, EFFECT_DEFS[fx.type].name);
           if (a.on !== undefined) fx.on = a.on;
+          if (a.wet !== undefined) fx.wet = a.wet;
         }
         engine.syncFx(a.track);
         store.emit('mixer');
@@ -118,20 +130,22 @@ export const tools = [
   {
     name: 'set_send',
     title: 'Set send',
-    description: 'Route part of a mixer track\'s signal to another track (aux / bus send), after its fader. level 0-1 (0.8 = 0 dB); null removes the send. Sends that would create a feedback loop are refused. Each insert feeds the master unless toMaster is false.',
+    description: 'Route part of a mixer track\'s signal to another track (aux / bus send), after its fader. Use level 0-1 (0.8 = 0 dB) or levelDb. A null level removes the send, its automation and controller links. Sends that would create a feedback loop are refused. Each insert feeds the master unless toMaster is false.',
     inputSchema: obj({
       from: int('Source mixer track', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
       to: int('Destination mixer track', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
       level: { type: ['number', 'null'], minimum: 0, maximum: 1, description: 'Send level 0-1, or null to remove' },
-    }, ['from', 'to', 'level']),
-    annotations: { ...WRITE, idempotentHint: true, title: 'Set send' },
+      levelDb: db,
+    }, ['from', 'to']),
+    annotations: { ...WRITE, idempotentHint: true, destructiveHint: true, title: 'Set send' },
     run(a, app) {
       const { store } = app;
-      const m = mixerTrackOf(store, a.from);
+      if ((a.level === undefined) === (a.levelDb === undefined)) fail('Choose one of level and levelDb.');
+      mixerTrackOf(store, a.from);
       mixerTrackOf(store, a.to);
       if (a.level !== null && store.wouldCycle(a.from, a.to)) fail(`A send from ${a.from} to ${a.to} would create a feedback loop`);
       edit(store, () => {
-        if (a.level === null) delete m.sends[a.to]; else m.sends[a.to] = a.level;
+        store.setSend(a.from, a.to, a.levelDb == null ? a.level : dbToFader(a.levelDb));
         store.emit('mixer');
         store.emit('mixerSelection');
       });

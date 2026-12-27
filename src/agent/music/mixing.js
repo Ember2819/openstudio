@@ -37,7 +37,7 @@ function updateEffects(m, input, wanted) {
   for (const [type, prev] of Object.entries(effects)) {
     const k = prev?.slot;
     const fx = m.fx[k];
-    if (!Number.isInteger(k) || !fx?.auto || !fx.on || fx.type !== type ||
+    if (!Number.isInteger(k) || !fx?.auto || !fx.on || (fx.wet ?? 1) !== 1 || fx.type !== type ||
         input.slots.has(k) || JSON.stringify(fx.params) !== JSON.stringify(prev.params)) {
       pending.delete(type);
       continue;
@@ -73,15 +73,15 @@ function ensureBus(store, inputs, kind, name, params) {
     // A return might have become a submix, an instrument strip or a dry
     // route. Don't start sending more audio or put a deleted effect back.
     if (src.channels.length || src.pads.length || src.lanes.length || m.master === false ||
-        m.mute || !m.fx.some((fx) => fx?.type === kind && fx.on)) return null;
+        m.bypass || m.mute || !m.fx.some((fx) => fx?.type === kind && fx.on)) return null;
   }
   const m = mixer[i];
   updateEffects(m, inputs[i], [[kind, params]]);
   return i;
 }
 
-function updateSend(store, i, dest, amount) {
-  if (dest == null) return;
+function updateSend(store, input, i, dest, amount) {
+  if (dest == null || input.sends.has(dest)) return;
   const m = store.project.mixer[i];
   const { sends } = m.autoMix;
   // Only change a route we created, at the level we left it. This catches
@@ -147,8 +147,8 @@ export function applyMixPlan(app, { style, bpm }) {
     if (!inputs[i].controls.has('vol') && m.vol > 0) m.vol = plan.vol;
     if (!inputs[i].controls.has('pan')) m.pan = Math.round((n % 2 === 0 ? 1 : -1) * plan.pan * 100) / 100;
     row.effects = updateEffects(m, inputs[i], roleEffects(role, plan));
-    updateSend(store, i, rev, Math.min(0.6, plan.send[0] * space.rev));
-    updateSend(store, i, del, Math.min(0.5, plan.send[1] * space.del));
+    updateSend(store, inputs[i], i, rev, Math.min(0.6, plan.send[0] * space.rev));
+    updateSend(store, inputs[i], i, del, Math.min(0.5, plan.send[1] * space.del));
     touched.add(i);
     row.fader = m.vol;
     row.pan = m.pan;

@@ -11,6 +11,7 @@ export const STEPS_PER_BEAT = 4;
 export const STEPS_PER_BAR = 16; // in 4/4; a project's bar length is barSteps(project)
 export const MIXER_TRACKS = 126; // 0 = master, 1..125 inserts
 export const PLAYLIST_TRACKS = 125;
+const slotTarget = (t) => t.kind === 'fx' || t.kind === 'slotMix';
 const UNDO_BUDGET = 96 * 1024 * 1024; // characters kept in the undo history (~190 MB of UTF-16)
 
 const makeMixer = () =>
@@ -339,12 +340,13 @@ export class Store extends Emitter {
     }
     for (const t of p.playlist.tracks) used.add(t.mixer);
     for (const { target } of [...p.automations, ...p.controllerLinks]) {
-      if (target.kind === 'mixer' || target.kind === 'fx') used.add(target.track);
+      if (target.kind === 'mixer' || slotTarget(target)) used.add(target.track);
+      if (target.kind === 'send') { used.add(target.track); used.add(target.to); }
     }
     p.mixer.forEach((m, i) => {
       const sends = Object.keys(m.sends);
       if (m.name !== `Insert ${i}` || m.vol !== 0.8 || m.pan !== 0 || m.mute || m.solo || m.color ||
-          m.master === false || m.group || m.bus || m.fx.some(Boolean) || sends.length) used.add(i);
+          m.master === false || m.bypass || m.group || m.bus || m.fx.some(Boolean) || sends.length) used.add(i);
       for (const to of sends) used.add(Number(to));
       for (const fx of m.fx) if (fx?.params?.source != null) used.add(fx.params.source);
     });
@@ -523,11 +525,12 @@ export class Store extends Emitter {
   /** Restore one insert or the whole mixer, keeping names, colors and instrument assignments. */
   resetMixer(track = null) {
     this.checkpoint();
-    this.removeBindings((t) => t.kind === 'fx' && (track == null || t.track === track));
+    this.removeBindings((t) => (slotTarget(t) || t.kind === 'send') && (track == null || t.track === track));
     this.project.mixer.forEach((m, i) => {
       if (track != null && track !== i) return;
       Object.assign(m, { vol: 0.8, pan: 0, mute: false, solo: false, fx: m.fx.map(() => null), sends: {} });
       delete m.master;
+      delete m.bypass;
       delete m.group;
       delete m.bus;
       delete m.autoMix;
@@ -537,7 +540,7 @@ export class Store extends Emitter {
   replaceEffect(track, slot, effect) {
     const fx = this.project.mixer[track].fx;
     if (fx[slot]?.type !== effect?.type) {
-      this.removeBindings((t) => t.kind === 'fx' && t.track === track && t.slot === slot);
+      this.removeBindings((t) => slotTarget(t) && t.track === track && t.slot === slot);
     }
     fx[slot] = effect;
   }
@@ -549,12 +552,27 @@ export class Store extends Emitter {
     // A MIDI link and an automation lane can reference the very same target object.
     const targets = new Set([...this.project.automations, ...this.project.controllerLinks].map((binding) => binding.target));
     for (const t of targets) {
-      if (t.kind !== 'fx' || t.track !== i) continue;
+      if (!slotTarget(t) || t.track !== i) continue;
       if (t.slot === k) t.slot = j; else if (t.slot === j) t.slot = k;
     }
   }
 
   // ---------- mixer routing ----------
+  /** Update an auxiliary level inside the caller's edit. Deleting the
+   * route also retires its controls, just like replacing an effect. */
+  setSend(from, to, level) {
+    const { mixer } = this.project;
+    if (![from, to].every((i) => Number.isInteger(i) && i > 0 && i < mixer.length)) throw new RangeError('Choose two mixer inserts.');
+    if (level === null) {
+      delete mixer[from].sends[to];
+      this.removeBindings((t) => t.kind === 'send' && t.track === from && t.to === to);
+    } else {
+      if (!Number.isFinite(level) || level < 0 || level > 1) throw new RangeError('Send level must be between 0 and 1.');
+      if (this.wouldCycle(from, to)) throw new RangeError('That send would create a feedback loop.');
+      mixer[from].sends[to] = level;
+    }
+  }
+
   /** Would sending `from` -> `to` create a feedback loop? */
   wouldCycle(from, to) {
     if (from === to) return true;

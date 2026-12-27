@@ -108,3 +108,66 @@ test('stale MIDI links never dirty the project or consume controllers', () => {
   assert.equal(s.dirty, false);
   assert.equal(s.channel(1).mystery, undefined);
 });
+
+test('track bypass is independent of the slot switches and decibel values round-trip through MCP', async () => {
+  const app = makeApp();
+  const effects = [{ type: 'delay', on: false }, { type: 'compressor', wet: 0.43 }];
+  for (const fx of effects) await call(app, 'set_effect', { ...fx, track: 8 });
+  await call(app, 'set_send', { from: 8, to: 11, levelDb: -13.45 });
+  await call(app, 'update_mixer_track', { track: 8, volDb: 2.6, bypass: true });
+  app.store.load(app.store.serialize());
+  const info = await call(app, 'get_mixer_track', { track: 8 });
+  assert.equal(info.volDb, 2.6);
+  assert.equal(info.sends[0].levelDb, -13.45);
+  assert.equal(info.bypass, true);
+  const next = await call(app, 'update_mixer_track', { track: 8, bypass: false });
+  assert.deepEqual(next.effects.map(({ on, wet }) => [on, wet]), [[false, 1], [true, 0.43]]);
+  assert.equal(next.bypass, false);
+  assert.match(await callFails(app, 'update_mixer_track', { track: 8, vol: 0.3, volDb: -4 }), /volDb/);
+  assert.match(await callFails(app, 'set_send', { from: 8, to: 9, level: null, levelDb: -12 }), /levelDb/);
+  assert.match(await callFails(app, 'update_mixer_track', { track: 0, solo: true }), /master/);
+});
+
+test('slot blend and send automation follow moves and retire with their own target only', async () => {
+  const app = makeApp();
+  const s = app.store, p = s.project;
+  const send = { kind: 'send', track: 2, to: 7 };
+  const wet = { kind: 'slotMix', track: 2, slot: 0 };
+  for (const target of [send, wet]) assert.match(await callFails(app, 'create_automation', { target }), /does not exist/);
+  await call(app, 'set_effect', { track: 2, type: 'delay', wet: 0.27 });
+  await call(app, 'set_send', { from: 2, to: 7, level: 0.38 });
+  for (const [i, target] of [send, wet].entries()) {
+    const curve = await call(app, 'create_automation', { target });
+    assert.equal(curve.points[0].value, i ? 0.27 : 0.38);
+    link(s, 15 + i, -1, target);
+  }
+  await call(app, 'move_effect', { track: 2, slot: 0, direction: 'down' });
+  assert.equal(p.automations[1].target.slot, 1);
+  assert.equal(p.controllerLinks[1].target.slot, 1);
+  const before = s.snapshot();
+  await call(app, 'set_send', { from: 2, to: 7, level: null });
+  assert.equal(p.playlist.clips.length, 1);
+  assert.deepEqual(p.automations.map((o) => o.target), [{ ...wet, slot: 1 }]);
+  await call(app, 'set_effect', { track: 2, slot: 1, type: null });
+  assert.equal(p.automations.length + p.controllerLinks.length + p.playlist.clips.length, 0);
+  s.undo(); s.undo();
+  assert.equal(s.snapshot(), before);
+  s.resetMixer(2);
+  assert.equal(s.project.automations.length + s.project.controllerLinks.length + s.project.playlist.clips.length, 0);
+});
+
+test('Auto Mix cannot remove send automation or replace a slot with a custom blend', async () => {
+  const app = makeApp();
+  const p = app.store.project;
+  const { plan } = await call(app, 'auto_mix', { calibrate: false });
+  const to = plan.buses.reverb;
+  const target = { kind: 'send', track: 2, to };
+  const level = p.mixer[2].sends[to];
+  await call(app, 'create_automation', { target });
+  await call(app, 'set_effect', { track: 2, slot: 0, wet: 0.2 });
+  p.channels[1].role = 'kick';
+  await call(app, 'auto_mix', { calibrate: false });
+  assert.equal(p.mixer[2].sends[to], level);
+  assert.equal(p.mixer[2].fx[0].type, 'filter');
+  assert.equal(p.mixer[2].fx[0].wet, 0.2);
+});
