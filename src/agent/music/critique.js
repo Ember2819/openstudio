@@ -1,4 +1,4 @@
-// A musical critic that works from the notes alone (an agent cannot listen): key, harmony, register, dynamics,
+// A musical critic that works from the notes alone, checking key, harmony, register, dynamics,
 // repetition and arrangement problems, each with what to do about it. Pure functions over the project data.
 import { channelEvents, clipMuted, playlistSolo } from '../../timeline.js';
 import { TempoMap } from '../../tempo.js';

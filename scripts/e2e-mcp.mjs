@@ -253,8 +253,26 @@ try {
   ok('muting a channel changes the render', muted.rmsDb < mix.rmsDb);
   await must('update_channel', { channel: piano.id, mute: false });
   const wav = join(work, 'mix.wav');
-  const written = await must('render_audio', { scope: 'pattern', path: wav });
+  const previewArgs = { scope: 'pattern', path: wav, audioPreview: { startStep: 0.25, seconds: 0.32 } };
+  const predicted = await run('render_audio', { ...previewArgs, dryRun: true });
+  ok('a dry run estimates preview bytes without attaching audio or writing the file',
+    predicted.value?.audioPreview.frames === 14112 && !predicted.res.content.some((c) => c.type === 'audio') && !existsSync(wav));
+  const { value: written, res: delivered } = await run('render_audio', { ...previewArgs, expectedRevision: predicted.value.revision });
   ok('render can be written to a wav file', written.path === wav && statSync(wav).size > 10000 && readFileSync(wav).subarray(0, 4).toString() === 'RIFF');
+  const attachment = delivered.content.find((c) => c.type === 'audio');
+  const bytes = Buffer.from(attachment?.data ?? '', 'base64');
+  const startByte = 44 + written.audioPreview.startFrame * 4;
+  ok('the official client receives a separate stereo WAV containing exactly the requested PCM from the file',
+    attachment?.mimeType === 'audio/wav' && bytes.length === predicted.value.audioPreview.bytes &&
+    bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.readUInt16LE(22) === 2 && bytes.readUInt32LE(24) === 44100 &&
+    bytes.readUInt16LE(34) === 16 && bytes.readUInt32LE(40) === bytes.length - 44 &&
+    bytes.subarray(44).equals(readFileSync(wav).subarray(startByte, startByte + bytes.length - 44)) &&
+    delivered.structuredContent?.audioPreview.frames === 14112 && !JSON.stringify(written).includes(attachment.data.slice(0, 50)));
+  const heard = await modern('tools/call', { name: 'render_audio',
+    arguments: { scope: 'pattern', range: { start: 0, end: 1 }, tailMode: 'cut', audioPreview: {} } });
+  ok('per-request clients can hear the exact region with no destination or extra tail', heard.resultType === 'complete' &&
+    heard.content.filter((c) => c.type === 'audio').length === 1 && heard.structuredContent?.audioPreview.frames === heard.structuredContent.frames &&
+    !heard.structuredContent.path);
 
   const split = await must('export_stems', { dir: join(work, 'stems'), tail: 0 });
   ok('all mixer stems and the master are published as separate WAVs', split.files.length === split.tracks.length + 1 &&

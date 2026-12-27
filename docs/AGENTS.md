@@ -74,8 +74,9 @@ and server instructions. The server checks this metadata before forwarding any e
 
 ## Making a song: the producer workflow
 
-Agents get the best results by working like a producer, and the tools are built for that. You cannot hear what you
-are making, so the tools write music that is in key and in time, and measure what you cannot judge by ear.
+For an existing project, read its structure and work on the requested part. For a new song,
+the producer tools can draft an arrangement, check its harmony, and measure the mix. Audio-capable
+clients can [request a short WAV](#listen-to-a-render-in-the-client).
 
 ```
  setup_song ──▶ build_song ──▶ analyze_song ──▶ (refine: compose, set_notes, automation) ──▶ auto_mix ──▶ render_audio ──▶ save_project
@@ -122,7 +123,7 @@ referred to by id (channels and patterns also by unique name).
 | Playlist | `get_playlist`, `edit_takes` (stack, choose, unstack), `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
-| Hear & see | `render_audio` (offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
+| Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
 
 ### Instruments
 
@@ -142,6 +143,7 @@ Available channel types
 | --- | --- |
 | `instrument`, `drum_kit` | The bundled General MIDI SoundFont: 128 melodic instruments with variations and 13 real drum kits |
 | `synth` | Subtractive synth: two oscillators from 11 waveforms (including pulse widths, vocal, reed, glass), unison, sub oscillator, noise, 12 / 24 dB filter with key tracking, drive, vibrato and filter LFO; ~50 presets (basses, leads, pads, stabs, arps, plucks, bells) |
+| `wavetable` | Eight frames per table with a continuous position, an envelope, an LFO, detuned voices and a resonant filter |
 | `fm` | Three-operator FM with a decaying modulation index and tremolo: electric pianos, mallets, bells, bass, pads, brass |
 | `organ` | Tonewheel organ: nine drawbars, percussion, key click and a rotary speaker |
 | `pluck` | Karplus-Strong plucked strings (nylon and steel guitar, harp, koto, banjo, mandolin, pizzicato, upright bass) |
@@ -491,6 +493,31 @@ One undo restores the previous mix. A concurrent edit cancels the operation.
   adjustment. Linked controls stay in place. The tool reports levels even if it has no independent fader.
 - The default is 24 active sources. Raise `maxSources` up to 500 if the report shows `skippedSources`.
   Selecting a shorter section also reduces the number of passes. Use `calibrate: false` to skip rendering.
+
+### Listen to a render in the client
+
+Use `render_audio` with `audioPreview` when the user wants to share a short excerpt with an
+[audio-capable MCP client](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#tool-result).
+The following request renders four bars in 4/4 starting at bar 5. The attached WAV starts at bar 6.
+The request has no file destination and leaves live playback alone.
+
+```json
+{
+  "scope": "song",
+  "range": { "start": 64, "end": 128 },
+  "audioPreview": { "startStep": 80, "seconds": 3 }
+}
+```
+
+`audioPreview: {}` starts at the first rendered frame and requests four seconds. You can request
+0.01 to 10 seconds. The start is an absolute step inside the selected range. The preview ends
+at the last available frame if the render is shorter, including any retained decay. Use `range`
+to keep the render itself short. The analysis interval and optional file stay independent.
+
+The attachment is a separate `audio/wav` content block with 16-bit stereo PCM at the render sample
+rate. The JSON results include `audioPreview.startFrame` relative to the render, `frames` and `bytes`.
+Set `dryRun` to check the size without producing audio. Omitting `audioPreview` keeps the response
+text-only, including for clients that predate MCP audio support.
 
 ### Preview a render or export a loop
 

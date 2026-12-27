@@ -136,7 +136,7 @@ fn tool_error(message: &str) -> Value {
     json!({ "isError": true, "content": [{ "type": "text", "text": message }] })
 }
 
-/// What the page answered, `{ ok, value, images? }` or `{ ok: false, error }`, as a CallToolResult.
+/// What the page answered, `{ ok, value, images?, wav? }` or `{ ok: false, error }`, as a CallToolResult.
 fn call_result(res: &Value) -> Value {
     if res["ok"] != json!(true) {
         return tool_error(res["error"].as_str().unwrap_or("The tool failed"));
@@ -147,6 +147,9 @@ fn call_result(res: &Value) -> Value {
     }];
     for img in res["images"].as_array().into_iter().flatten() {
         content.push(json!({ "type": "image", "data": img["data"], "mimeType": img["mimeType"] }));
+    }
+    if let Some(data) = res["wav"].as_str() {
+        content.push(json!({ "type": "audio", "data": data, "mimeType": "audio/wav" }));
     }
     let mut out = json!({ "content": content });
     if let Some(value @ Value::Object(_)) = res.get("value") {
@@ -282,6 +285,17 @@ mod tests {
         assert_eq!(call_result(&json!({ "ok": true }))["content"][0]["text"], "OK");
         assert!(call_result(&json!({ "ok": true, "value": [1] })).get("structuredContent").is_none());
         assert_eq!(call_result(&json!({ "ok": false, "error": "nope" })), tool_error("nope"));
+    }
+
+    #[test]
+    fn preview_bytes_appear_only_in_audio_content() {
+        let metadata = json!({ "audioPreview": { "frames": 8 }, "wav": "ordinary data" });
+        let res = call_result(&json!({ "ok": true, "value": metadata, "wav": "UklGRg==" }));
+        assert_eq!(res["content"][1], json!({ "type": "audio", "data": "UklGRg==", "mimeType": "audio/wav" }));
+        assert_eq!(res["content"][0], text(&metadata));
+        assert_eq!(res["structuredContent"], metadata);
+        assert_eq!(call_result(&json!({ "ok": true, "value": metadata }))["content"].as_array().unwrap().len(), 1);
+        assert_eq!(call_result(&json!({ "ok": false, "error": "cancelled", "wav": "UklGRg==" })), tool_error("cancelled"));
     }
 
     #[tokio::test]

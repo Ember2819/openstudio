@@ -1,4 +1,4 @@
-// Audio analysis for agents, which cannot listen: loudness, clipping, a loudness timeline and spectral balance.
+// Offline mix measurements include loudness, clipping, a loudness timeline and spectral balance.
 // Pure functions over Float32Arrays so they can be unit-tested without an audio context.
 
 const toDb = (x) => (x <= 1e-9 ? -120 : Math.round(20 * Math.log10(x) * 10) / 10);

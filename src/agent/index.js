@@ -2,9 +2,9 @@
 // exposes, runs them against the live project, and reports back. Every tool works through the same Store /
 // Transport / Engine the UI uses, so whatever an agent does shows up in the windows immediately and lands on
 // the undo stack.
-import { Emitter } from '../util.js';
+import { Emitter, arrayBufferToBase64 } from '../util.js';
 import { createEditTool } from './edits.js';
-import { ToolError } from './helpers.js';
+import { AudioResult, ToolError } from './helpers.js';
 import { validate } from './schema.js';
 import { tools as projectTools } from './tools/project.js';
 import { tools as catalogTools } from './tools/catalog.js';
@@ -39,9 +39,13 @@ export async function runTool(app, name, args = {}, tools = TOOLS) {
     app.signal?.throwIfAborted();
     const problem = validate(tool.inputSchema, args);
     if (problem) return { ok: false, error: `Invalid arguments for ${name}: ${problem}` };
-    const value = await tool.run(args, app);
-    // plain JSON only: results cross the bridge to the native side and become MCP text content
-    return { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+    const response = await tool.run(args, app);
+    const value = response instanceof AudioResult ? response.value : response;
+    // Only the tool can attach a WAV. Keep it out of the text result
+    // and structuredContent so clients receive the bytes just once.
+    const result = { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+    if (response instanceof AudioResult) result.wav = arrayBufferToBase64(response.wav);
+    return result;
   } catch (err) {
     if (app.signal?.aborted || err.name === 'AbortError') return { ok: false, error: 'Request cancelled' };
     if (!(err instanceof ToolError || err instanceof RangeError)) console.error(`[agent] ${name} failed`, err);

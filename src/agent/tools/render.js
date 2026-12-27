@@ -1,9 +1,10 @@
 import { bool, choice, int, num, step, obj, ref, str } from '../schema.js';
-import { channelOf, fail, patternOf } from '../helpers.js';
+import { AudioResult, channelOf, fail, patternOf } from '../helpers.js';
 import { analyze, BANDS } from '../analysis.js';
 import { TempoMap } from '../../tempo.js';
 import { exportStore, exportPlan, renderExport, encodeExport } from '../../audio/export.js';
 import { exportStemFiles, stemName } from '../../audio/stem-export.js';
+import { encodeWavAsync } from '../../audio/wav.js';
 import { MP3_BITRATES } from '../../audio/mp3.js';
 import { projectRevision } from '../revision.js';
 import { roleOf } from '../music/roles.js';
@@ -47,6 +48,26 @@ function prepare(store, a, format) {
   const output = { format, bits, dither, bitrate, fileRate, tailMode, tail, insertEffects, masterEffects, limiter };
   const info = { revision, scope, pattern, range: { start: from, end: to }, steps: to - from, bars, sampleRate, frames, renderSeconds: seconds, output };
   return { plan, info };
+}
+
+// Preview the exact rendered interval, including folded tails and effect
+// latency compensation. Never encode or copy the rest of a long session.
+function previewPlan(store, plan, { startStep = plan.from, seconds = 4 }) {
+  if (startStep < plan.from || startStep >= plan.to) fail('Choose an audioPreview.startStep inside the render range.');
+  const tempo = new TempoMap(store, plan.mode);
+  const { sampleRate } = plan;
+  const startFrame = Math.round((tempo.timeAt(startStep) - tempo.timeAt(plan.from)) * sampleRate);
+  const frames = Math.min(Math.round(seconds * sampleRate), plan.frames - startFrame);
+  if (frames < 1) fail('The audio preview starts beyond the last rendered sample.');
+  return { startStep, startFrame, frames, seconds: frames / sampleRate, sampleRate, channels: 2,
+    bits: 16, bytes: 44 + frames * 4, mimeType: 'audio/wav' };
+}
+
+export function encodePreview(rendered, { startFrame, frames }, signal) {
+  return encodeWavAsync({
+    sampleRate: rendered.sampleRate, numberOfChannels: 2, length: frames,
+    getChannelData: (c) => rendered.getChannelData(c).subarray(startFrame, startFrame + frames),
+  }, { bits: 16, signal });
 }
 
 /** Per-channel loudness / brightness over a window, plus what that says about the balance. */
@@ -107,10 +128,14 @@ export const tools = [
   {
     name: 'render_audio',
     title: 'Render and analyse audio',
-    description: 'Render offline and report peak, RMS, crest, clipping, stereo correlation, loudness by bar, spectral energy, centroid and warnings. Optionally write a WAV, FLAC or MP3. range changes the exported audio, fromStep and toStep only narrow analysis. Playback is unaffected.',
+    description: 'Render offline and report peak, RMS, crest, clipping, stereo correlation, loudness by bar, spectral energy, centroid and warnings. Optionally attach a short WAV with audioPreview or write a WAV, FLAC or MP3. range changes the exported audio, fromStep and toStep only narrow analysis. Playback is unaffected.',
     inputSchema: obj({
       ...OUTPUT,
       channel: ref('Render only this channel (others are silenced)'),
+      audioPreview: obj({
+        startStep: step('Absolute step inside the render range (default range start)'),
+        seconds: num('Maximum preview length in seconds (default 4, up to 10)', { minimum: 0.01, maximum: 10 }),
+      }, [], 'Attach a 16-bit stereo WAV as MCP audio content, independent of file and analysis options. Use {} for the first four seconds. A dry run only reports the size.'),
       fromStep: step('Start analysis at this absolute step inside the render (does not trim the file)'),
       toStep: step('Stop analysis at this absolute step (does not trim the file)'),
       path: str('Also write the render to this path ending in .wav, .flac or .mp3', { minLength: 1 }),
@@ -127,6 +152,7 @@ export const tools = [
       if (from < plan.from || to <= from) fail('Choose an analysis interval inside the export range with toStep after fromStep.');
       const explicit = a.range || a.scope === 'loop' || a.fromStep != null || a.toStep != null;
       if (a.stems && explicit && to - from > 64 * app.store.barSteps) fail('Channel analysis covers at most 64 bars. Narrow it with fromStep and toStep.');
+      if (a.audioPreview) info.audioPreview = previewPlan(app.store, plan, a.audioPreview);
       if (a.dryRun) return { ...info, dryRun: true, channel: only?.id ?? null, destination: a.path };
       const store = exportStore(app.store, plan, only?.id);
       const tempo = new TempoMap(store);
@@ -149,12 +175,13 @@ export const tools = [
         }),
       };
       if (a.stems) result.stems = await stemReport({ store, signal }, explicit ? { from, to } : busiestWindow(store), plan);
+      const wav = info.audioPreview && await encodePreview(rendered, info.audioPreview, signal);
       if (a.path) {
         const data = await encodeExport(rendered, plan, { signal });
         signal?.throwIfAborted();
         result.path = await app.files.write(a.path, data);
       }
-      return result;
+      return wav ? new AudioResult(result, wav) : result;
     },
   },
 ];

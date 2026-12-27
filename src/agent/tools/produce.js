@@ -147,7 +147,7 @@ export const tools = [
   {
     name: 'analyze_song',
     title: 'Analyse the song',
-    description: 'A musical review that works from the notes (you cannot listen): the detected and intended key and how much of the music stays in it, the chord of every bar and whether the bass follows it, each channel\'s register and dynamics, the energy curve and sections, and warnings with a fix for each — flat velocities, muddy or out-of-range registers, notes out of key, empty channels, patterns never placed, a song with no build or a single repeated loop, no intro or ending. Run it after writing, fix the warnings, and run it again. Reviews the playlist in song mode, the selected pattern otherwise (scope overrides).',
+    description: 'A musical review that works from the notes: the detected and intended key and how much of the music stays in it, the chord of every bar and whether the bass follows it, each channel\'s register and dynamics, the energy curve and sections, and warnings with a fix for each — flat velocities, muddy or out-of-range registers, notes out of key, empty channels, patterns never placed, a song with no build or a single repeated loop, no intro or ending. Run it after writing, fix the warnings, and run it again. Reviews the playlist in song mode, the selected pattern otherwise (scope overrides).',
     inputSchema: obj({
       key: str('The key the song should be in (default: detect it)'),
       scope: choice(['auto', 'song', 'pattern'], 'What to review (default: follow the project mode)'),

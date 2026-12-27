@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { encodePreview } from '../src/agent/tools/render.js';
+import { AudioResult } from '../src/agent/helpers.js';
+import { runTool } from '../src/agent/index.js';
 import { call, callFails, makeApp } from './agent-fixture.mjs';
 
 test('MCP exports can preview a small region of a long arrangement without starting audio', async () => {
@@ -58,4 +61,49 @@ test('MCP distinguishes the analysis interval, source range, file type and absol
     [{ scope: 'song', pattern: 1 }, /scope/], [{ range: { start: 0 } }, /required/],
   ]) assert.match(await callFails(app, 'render_audio', { ...opts, ...params }), problem);
   assert.match(await callFails(app, 'export_stems', {}), /dir/);
+});
+
+test('audio previews use absolute steps, include the actual tail and stay independent of analysis and file format', async () => {
+  const app = makeApp();
+  app.store.project.bpm = 120;
+  const opts = { dryRun: true, scope: 'pattern', sampleRate: 48000, range: { start: 4, end: 10 },
+    tailMode: 'leave', tail: 0.5, fromStep: 5, toStep: 7, path: '/work/audio.mp3', audioPreview: { startStep: 6.5 } };
+  const { ok, value, wav } = await runTool(app, 'render_audio', opts);
+  assert.equal(ok, true);
+  assert.equal(wav, undefined);
+  assert.equal(app.written.size, 0);
+  assert.equal(value.output.format, 'mp3');
+  assert.deepEqual(value.audioPreview, {
+    startStep: 6.5, startFrame: 15000, frames: 45000, seconds: 0.9375,
+    sampleRate: 48000, bits: 16, channels: 2, mimeType: 'audio/wav', bytes: 180044,
+  });
+  for (const tailMode of ['cut', 'wrap']) {
+    const region = await call(app, 'render_audio', { ...opts, tailMode, audioPreview: {} });
+    assert.equal(region.audioPreview.frames, 36000);
+    assert.equal(region.audioPreview.startStep, 4);
+  }
+  for (const audioPreview of [{ seconds: 0 }, { seconds: 10.1 }, { startStep: 10 }, { startStep: 3.99 }, { path: 'x' }]) {
+    assert.match(await callFails(app, 'render_audio', { ...opts, audioPreview }), /audioPreview/);
+  }
+});
+
+test('the audio attachment is opt-in and a failed call cannot publish a partial WAV', async () => {
+  const app = makeApp();
+  const source = [Float32Array.of(0, 1, -1, 0), Float32Array.of(0, 0.5, -0.25, 0)];
+  const buffer = { sampleRate: 8000, getChannelData: (c) => source[c] };
+  const region = { startFrame: 1, frames: 2 };
+  const tools = [{ name: 'audio', inputSchema: {}, async run(a, context) {
+    const wav = a.attach && await encodePreview(buffer, region, context.signal);
+    if (a.fail) throw new RangeError('Cancelled');
+    return wav ? new AudioResult({ wav: 'text' }, wav) : { wav: 'text' };
+  } }];
+  const call = (args) => runTool(app, 'audio', args, tools);
+  assert.deepEqual(await call({}), { ok: true, value: { wav: 'text' } });
+  const result = await call({ attach: true });
+  const data = Buffer.from(result.wav, 'base64');
+  assert.deepEqual(result.value, { wav: 'text' });
+  assert.equal(data.length, 52);
+  assert.deepEqual([44, 46, 48, 50].map((i) => data.readInt16LE(i)), [32767, 16384, -32768, -8192]);
+  assert.deepEqual(await call({ attach: true, fail: true }), { ok: false, error: 'Cancelled' });
+  await assert.rejects(encodePreview(buffer, region, AbortSignal.abort()), { name: 'AbortError' });
 });

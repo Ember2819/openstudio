@@ -7,6 +7,12 @@ export { MAX_PITCH };
 export class ToolError extends Error {}
 export const fail = (message) => { throw new ToolError(message); };
 
+/** A successful tool can return one WAV alongside its ordinary JSON result.
+ * Keep this explicit so project data cannot be mistaken for an attachment. */
+export class AudioResult {
+  constructor(value, wav) { this.value = value; this.wav = wav; }
+}
+
 /** 60, "60" or "C5" -> 60. OpenStudio's octave naming: MIDI 60 is C5. */
 export function parsePitch(v) {
   let p;

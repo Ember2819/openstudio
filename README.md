@@ -23,6 +23,10 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   FM synth, a tonewheel organ, Karplus-Strong plucked strings and a Sound FX generator (risers, impacts, sweeps,
   textures); 26 synthesized drum voices (808, punchy, acoustic-style); and a sampler for your own audio (root note,
   start / end, loop region, Slicex-style slicing at the hits, and multi-sample key / velocity zones).
+- **Channel settings**. Drag a point to shape the volume envelope, sweep a wavetable, adjust the pick
+  position or pull down the organ drawbars. The keyboard follows the selected instrument. Press near
+  the bottom of a key for more velocity, or use the arrow keys and hold Space to play. When note recording
+  is armed, it records through the same input as a MIDI controller.
 - **Instrument presets**. Use the arrows beside the sound name to audition the next or previous patch.
   Save settings from any of the six built-in generators under **My presets** in the Browser. Drag a sound
   to the rack to add it, or Shift-drop a preset on the same kind of generator to keep the channel's notes
@@ -241,7 +245,8 @@ Set up OpenStudio (an open-source DAW) so you can work on music projects in it t
 4. Reload or restart yourself if your client needs that to pick up new MCP servers, then confirm the `openstudio`
    tools are available (e.g. call `get_project`).
 5. Read https://github.com/Ember2819/openstudio/blob/main/docs/AGENTS.md for the tool list and conventions
-   (time is in steps: 16 = 1 bar; MIDI 60 = C5; use `render_audio` to check the mix since you can't hear it).
+   (there are 16 steps per bar in 4/4 and MIDI 60 is C5). Use `render_audio` for mix measurements.
+   Its optional `audioPreview` sends a short stereo WAV to clients with audio support.
 6. Tell me when it works, then ask what I'd like to make. Don't overwrite my unsaved work.
 ````
 
