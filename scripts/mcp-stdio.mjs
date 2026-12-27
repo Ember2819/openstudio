@@ -24,13 +24,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // OPENSTUDIO_MCP_TIMEOUT_MS overrides it (used by the tests).
 const FORWARD_TIMEOUT_MS = Number(process.env.OPENSTUDIO_MCP_TIMEOUT_MS) || 6 * 60 * 1000;
 
-async function post(body) {
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body,
-    signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
-  });
+const endpoint = new URL(url);
+const local = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname);
+const requests = new Map();
+
+function headersFor(msg) {
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+  const version = msg?.params?._meta?.['io.modelcontextprotocol/protocolVersion'];
+  if (!version) return headers;
+  headers['Mcp-Protocol-Version'] = version;
+  headers['Mcp-Method'] = msg.method;
+  const name = msg.method === 'resources/read' ? msg.params.uri
+    : ['tools/call', 'prompts/get'].includes(msg.method) ? msg.params.name : null;
+  if (typeof name === 'string') {
+    headers['Mcp-Name'] = /[^ -~]/.test(name) || name !== name.trim() || name.startsWith('=?base64?')
+      ? '=?base64?' + Buffer.from(name).toString('base64') + '?=' : name;
+  }
+  return headers;
+}
+
+function post(msg, signal) {
+  return fetch(endpoint, { method: 'POST', headers: headersFor(msg), body: JSON.stringify(msg), signal });
 }
 
 let launching = null;
@@ -40,59 +54,98 @@ async function launchApp() {
       log('OpenStudio is not running — starting it');
       const app = process.env.OPENSTUDIO_APP || builtApp('release') || builtApp('debug');
       if (!app) throw new Error('OpenStudio has not been built here. Run `npm run build:debug`, or point OPENSTUDIO_APP at the app you downloaded');
-      const child = spawn(app, [], { cwd: root, detached: true, stdio: 'ignore' });
+      const child = spawn(app, endpoint.port ? ['--mcp-port=' + endpoint.port] : [], { cwd: root, detached: true, stdio: 'ignore' });
       let failed = null;
       child.on('error', (err) => { failed = err; });
       child.unref();
-      for (let i = 0; i < 120 && !failed; i++) {
-        await sleep(500);
+      const deadline = Date.now() + 60000;
+      while (Date.now() < deadline && !failed) {
+        await sleep(250);
         try {
-          const res = await post(JSON.stringify({ jsonrpc: '2.0', id: 'probe', method: 'ping' }));
-          if (res.ok) return;
+          const res = await post({ jsonrpc: '2.0', id: 'probe', method: 'ping' }, AbortSignal.timeout(1000));
+          if (res.ok && (await res.json()).id === 'probe') return;
         } catch { /* not up yet */ }
       }
       throw failed ?? new Error('OpenStudio did not start within 60 s');
-    })();
-    launching.catch(() => { launching = null; }); // the next request may try again
+    })().finally(() => { launching = null; });
   }
   return launching;
 }
 
+const error = (id, message, code = -32603) => send({ jsonrpc: '2.0', id, error: { code, message } });
+
+function cancel(id) {
+  const job = requests.get(id);
+  if (!job) return;
+  requests.delete(id);
+  job.waiting.delete(id);
+  // Each normal request has its own HTTP response. A legacy batch shares one.
+  if (!job.waiting.size) job.abort.abort();
+}
+
 async function forward(line) {
   let msg;
-  try { msg = JSON.parse(line); } catch { return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-  const ids = (Array.isArray(msg) ? msg : [msg]).filter((m) => m && m.id != null && m.method).map((m) => m.id);
-  const fail = (message) => { for (const id of ids) send({ jsonrpc: '2.0', id, error: { code: -32603, message } }); };
-
-  let res;
+  try { msg = JSON.parse(line); } catch { return error(null, 'Parse error', -32700); }
+  if (msg?.method === 'notifications/cancelled' && msg.id === undefined) {
+    cancel(msg.params?.requestId);
+    return;
+  }
+  const list = Array.isArray(msg) ? msg : [msg];
+  if (!list.length) return error(null, 'Empty batch', -32600);
+  const job = { waiting: new Set(), abort: new AbortController() };
+  for (const m of list) {
+    if (m?.jsonrpc !== '2.0' || typeof m.method !== 'string') return error(null, 'Expected a JSON-RPC request or notification', -32600);
+    if (m.id === undefined) continue;
+    if (!['string', 'number'].includes(typeof m.id)) return error(null, 'Invalid request id', -32600);
+    if (job.waiting.has(m.id) || requests.has(m.id)) return error(m.id, 'A request with this id is already pending', -32600);
+    job.waiting.add(m.id);
+  }
+  for (const id of job.waiting) requests.set(id, job);
+  const signal = () => AbortSignal.any([job.abort.signal, AbortSignal.timeout(FORWARD_TIMEOUT_MS)]);
+  const fail = (message) => { for (const id of job.waiting) error(id, message); };
+  let sent = false;
   try {
+    let res;
     try {
-      res = await post(line);
+      res = await post(msg, signal());
     } catch (err) {
-      if (!flag('launch')) throw err;
+      // Only a refused connection proves the request was never accepted.
+      // Retrying a timed-out or reset write could apply the same edit twice.
+      if (err.cause?.code !== 'ECONNREFUSED' || !flag('launch') || !local) throw err;
       await launchApp();
-      res = await post(line);
+      job.abort.signal.throwIfAborted();
+      res = await post(msg, signal());
     }
+    sent = true;
+    if (res.status === 202) return fail('OpenStudio accepted a request without returning a result.');
+    const text = await res.text();
+    let body;
+    try { body = JSON.parse(text); }
+    catch { return fail('OpenStudio answered ' + res.status + ' with an invalid JSON response.'); }
+    for (const response of Array.isArray(body) ? body : [body]) {
+      const id = response?.id;
+      if (!job.waiting.has(id) || response.jsonrpc !== '2.0' || (!response.error && !('result' in response))) continue;
+      send(response);
+      job.waiting.delete(id);
+      requests.delete(id);
+    }
+    fail(body?.error?.message || 'OpenStudio did not return a matching result. Check the project before retrying the operation.');
   } catch (err) {
-    if (err?.name === 'TimeoutError') return fail(`OpenStudio at ${url} did not answer within ${FORWARD_TIMEOUT_MS / 60000} minutes.`);
-    return fail(`Cannot reach OpenStudio at ${url} (${err.cause?.code || err.message}). Start the app or add --launch to this command.`);
+    if (job.abort.signal.aborted) return;
+    if (err.cause?.code === 'ECONNREFUSED' || err.code === 'ENOENT') {
+      fail('Cannot reach OpenStudio at ' + url + ' (' + (err.cause?.code || err.message) + '). Start the app or add --launch to this command.');
+    } else {
+      const why = err.name === 'TimeoutError' ? 'request timed out' : sent ? 'incomplete response' : err.cause?.code || err.message;
+      fail('OpenStudio at ' + url + ' did not answer (' + why + '). The operation may have run. Check the project before retrying.');
+    }
+  } finally {
+    for (const id of job.waiting) requests.delete(id);
   }
-  if (res.status === 202) return undefined;
-  const text = await res.text();
-  try {
-    const out = JSON.parse(text);
-    for (const m of Array.isArray(out) ? out : [out]) send(m);
-  } catch {
-    fail(`OpenStudio answered ${res.status} with something that is not JSON`);
-  }
-  return undefined;
 }
 
 const rl = createInterface({ input: process.stdin });
-const inflight = new Set();
 rl.on('line', (line) => {
-  if (!line.trim()) return;
-  const p = forward(line).catch((err) => log(err.message)).finally(() => inflight.delete(p));
-  inflight.add(p);
+  if (line.trim()) forward(line).catch((err) => log(err.message));
 });
-rl.on('close', async () => { await Promise.all(inflight); process.exit(0); });
+// Let active requests and stdout drain naturally after EOF. process.exit()
+// truncates large JSON responses when the client reads through a pipe.
