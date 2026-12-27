@@ -654,7 +654,7 @@ export class Engine {
     if (note?.pan) {
       const p = this.ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, note.pan));
-      p.connect(node.gain);
+      p.connect(dest);
       dest = p;
     }
     if (note && (note.mx || note.my)) {
@@ -722,7 +722,10 @@ export class Engine {
       v.t0 = t;
       v.noteEnd = t + dur;
       v.pitchAbs = pitch + semis;
-      if (pad) chokePads(this.voices, v, fadeVoice);
+      if (pad) {
+        v.padKey = pad.key;
+        chokePads(this.voices, v, fadeVoice);
+      }
       this.voices.add(v);
       // The offline queue contains future starts. Never silence an
       // earlier note because many strikes are scheduled in a later step.

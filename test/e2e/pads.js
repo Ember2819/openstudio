@@ -67,7 +67,7 @@
     s.project.mode = 'song';
     const part = s.currentPattern;
     note(36, 0);
-    note(38, 0);
+    const snare = note(38, 0);
     s.addClip({ pat: part.id, track: 0, start: 0, len: 4 });
     const layer = sample(0.12);
     use(0, { layers: [layer] });
@@ -85,6 +85,10 @@
     const solo = await render();
     check('pad solo, gain and pan affect only the intended route', !at(solo.stems.get(5), 0.1) &&
       !at(solo.stems.get(6), 0.1, 1) && at(solo.stems.get(6), 0.1) > 0.01);
+    snare.pan = 1;
+    const panned = await render();
+    check('note pan stays upstream of the pad gain, pan and chosen insert', !at(panned.stems.get(5), 0.1, 1) &&
+      !at(panned.stems.get(6), 0.1, 1) && at(panned.stems.get(6), 0.1) > 0.01);
     ch.mute = true;
     check('channel mute silences alternate routes too', !(await render()).master.getChannelData(0).some(Boolean));
   }
