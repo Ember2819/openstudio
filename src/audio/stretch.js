@@ -11,21 +11,29 @@ for (let i = 0; i < WIN; i++) hann[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) /
 
 /**
  * Stretch `channels` (Float32Arrays of equal length) so they play `speed` times faster (speed > 1 shortens).
- * Returns new Float32Arrays of length round(n / speed).
+ * For a tempo warp, use a series of source positions and rates (seconds, source seconds
+ * per output second). The synthesis hop stays fixed to keep the original pitch.
  */
-export function wsola(channels, speed) {
+export function wsola(channels, speed, warp = null, sampleRate = 44100) {
   const n = channels[0].length;
-  const outLen = Math.max(1, Math.round(n / speed));
-  if (Math.abs(speed - 1) < 1e-4) return channels.map((c) => c.slice(0, outLen));
+  const outLen = Math.max(1, Math.round(warp ? warp.duration * sampleRate : n / speed));
+  if (!warp && Math.abs(speed - 1) < 1e-4) return channels.map((c) => c.slice(0, outLen));
   // the similarity search runs on a mono mix, every 4th sample
   const mono = new Float32Array(n);
   for (const c of channels) for (let i = 0; i < n; i++) mono[i] += c[i];
   const out = channels.map(() => new Float32Array(outLen + WIN));
   const norm = new Float32Array(outLen + WIN);
   const ha = HOP * speed; // analysis hop
+  let anchor = 0;
   let prev = 0; // where the previous frame was taken from
   for (let k = 0; k * HOP < outLen; k++) {
-    const nominal = Math.round(k * ha);
+    let nominal = Math.round(k * ha);
+    if (warp) {
+      const time = k * HOP / sampleRate;
+      while (anchor + 1 < warp.anchors.length && warp.anchors[anchor + 1].time <= time) anchor++;
+      const a = warp.anchors[anchor];
+      nominal = Math.round((a.source + (time - a.time) * a.rate) * sampleRate);
+    }
     let pos = nominal;
     if (k > 0) {
       // the natural continuation of the previous frame starts HOP samples after it

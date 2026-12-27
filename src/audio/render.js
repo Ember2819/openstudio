@@ -35,7 +35,7 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
   let next = from;
   const lengths = new Map(); // the project cannot change mid-render, so pattern lengths are computed once
   const scheduleUpTo = (end) => {
-    for (; next < Math.min(end, steps); next++) scheduleStep(store, engine, next, at(next), tempo.stepDur(next), { first: next === from, lengths, only });
+    for (; next < Math.min(end, steps); next++) scheduleStep(store, engine, next, at(next), tempo.stepDur(next), { first: next === from, tempo, lengths, only });
   };
   scheduleUpTo(from + AHEAD);
   for (let s = 1; s * AHEAD < steps - from; s++) {

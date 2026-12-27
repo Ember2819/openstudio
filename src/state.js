@@ -114,7 +114,10 @@ export class Store extends Emitter {
     copy.project = structuredClone(this.project);
     copy.project.mode = mode;
     copy.project.selected.pattern = pattern;
-    if (solo != null) for (const c of copy.project.channels) c.solo = c.id === solo;
+    if (solo != null) {
+      for (const c of copy.project.channels) c.solo = c.id === solo;
+      for (const clip of copy.project.playlist.clips) if (clip.type === 'audio') clip.mute = true;
+    }
     copy.samples = new Map(this.samples);
     return copy;
   }

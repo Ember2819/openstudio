@@ -439,10 +439,11 @@ export class Engine {
     const ctx = this.ctx;
     const t = Math.max(when, ctx.currentTime);
     const rate = opts.rate || 1; // resampling: speed and pitch together
-    const length = Math.min(dur, (buffer.duration - offset) / rate);
+    const length = opts.rates ? dur : Math.min(dur, (buffer.duration - offset) / rate);
     const src = ctx.createBufferSource();
     src.buffer = opts.reverse ? reversed(ctx, buffer) : buffer;
     src.playbackRate.value = rate;
+    if (opts.rates) for (const change of opts.rates) src.playbackRate.setValueAtTime(change.rate, t + change.time);
     const g = ctx.createGain();
     const into = opts.into || 0;
     const fi = opts.fadeIn || 0;
@@ -461,7 +462,8 @@ export class Engine {
       g.gain.linearRampToValueAtTime(0, t + length);
     }
     src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).source);
-    src.start(t, offset, length * rate);
+    if (opts.rates) { src.start(t, offset); src.stop(t + length); }
+    else src.start(t, offset, length * rate);
     const v = { nodes: [src], out: g, end: t + length + 0.02, audio: true, release() {} };
     this.voices.add(v);
     return v;
@@ -487,17 +489,17 @@ export class Engine {
   }
 
   /**
-   * A sample time-stretched to play `speed` times faster at the same pitch (WSOLA), computed once per speed and kept
-   * with the sample. Speeds are rounded to 0.1 % so small tempo wobbles reuse the same buffer.
+   * Keep a small cache of pitch-preserving stretches on the sample. Use the exact
+   * ratio or warp so long clips and re-used slices stay aligned at their ends.
    */
-  stretchedBuffer(sample, speed) {
-    const key = (Math.round(speed * 1000) / 1000).toFixed(3);
-    if (key === '1.000') return sample.buffer;
+  stretchedBuffer(sample, speed, warp = null) {
+    const key = warp ? JSON.stringify(warp) : speed;
+    if (key === 1) return sample.buffer;
     sample.stretched ??= new Map();
     let buf = sample.stretched.get(key);
     if (!buf) {
-      const src = sample.buffer;
-      const chans = wsola(Array.from({ length: src.numberOfChannels }, (_, c) => src.getChannelData(c)), Number(key));
+      const src = warp?.reverse ? reversed(this.ctx, sample.buffer) : sample.buffer;
+      const chans = wsola(Array.from({ length: src.numberOfChannels }, (_, c) => src.getChannelData(c)), speed, warp, src.sampleRate);
       buf = new AudioBuffer({ numberOfChannels: chans.length, length: chans[0].length, sampleRate: src.sampleRate });
       chans.forEach((d, c) => buf.copyToChannel(d, c));
       sample.stretched.set(key, buf);

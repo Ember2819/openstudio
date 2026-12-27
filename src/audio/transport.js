@@ -2,6 +2,7 @@ import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { applyTarget, curveAt, normToValue, targetValid } from '../automation.js';
 import { TempoMap } from '../tempo.js';
+import { secondsBetween, startAudioClip } from './cliptime.js';
 
 const LOOKAHEAD = 0.12; // seconds scheduled ahead
 const TICK_MS = 25;
@@ -88,6 +89,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
 
   const anySolo = proj.channels.some((c) => c.solo);
   const swing = proj.swing || 0;
+  const tempo = opts.tempo?.varies ? opts.tempo : null;
   const gen = opts.lengths;
   const lengthOf = (pat) => {
     let len = opts.lengths?.get(pat.id);
@@ -137,15 +139,16 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         const into = (n.s >= local - 1e-6 ? n.s : n.s + len) - local;
         const at = when + into * sd + (Math.floor(n.s + 1e-6) % 2 === 1 ? swing * sd * 0.5 : 0);
         // slide notes bend what is sounding, so they go after the notes that start with them
-        if (n.sl) (slides ??= []).push([n, at]);
-        else engine.playNote(ch, n.p, n.v, at, n.l * sd, n.pan || n.fine || n.mx || n.my ? n : null);
+        const duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
+        if (n.sl) (slides ??= []).push([n, at, duration]);
+        else engine.playNote(ch, n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
       }
-      if (slides) for (const [n, at] of slides) engine.playNote(ch, n.p, n.v, at, n.l * sd, n);
+      if (slides) for (const [n, at, duration] of slides) engine.playNote(ch, n.p, n.v, at, duration, n);
     }
   };
 
   // song mode with nothing that can sound: play the edited pattern, so Play is never silent
-  const songFallback = proj.mode === 'song' && !opts.only && !proj.playlist.clips.some((c) => !c.mute && (c.type || 'pattern') !== 'auto' && !proj.playlist.tracks[c.track]?.mute);
+  const songFallback = proj.mode === 'song' && !engine.offline && !opts.only && !proj.playlist.clips.some((c) => !c.mute && (c.type || 'pattern') !== 'auto' && !proj.playlist.tracks[c.track]?.mute);
   if (proj.mode === 'pattern' || songFallback) {
     const pat = store.currentPattern;
     if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, stepEnd);
@@ -172,18 +175,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       if (clip.start < step + over - 1e-6 && !opts.first) continue; // already playing
       const sample = store.samples.get(clip.sampleId);
       if (!sample?.buffer) continue;
-      const into = lo - clip.start; // part-way in after a start or seek
-      // tempo-following clips: `stretch` keeps the pitch, `resample` speeds up / slows down like a record
-      // `pitch` (semitones) shifts without changing the length: time-stretch by 1/r, then play r times faster
-      const st = clip.stretch;
-      const speed = st?.bpm > 0 ? 60 / (sd * 4) / st.bpm : 1;
-      const r = clip.pitch ? 2 ** (clip.pitch / 12) : 1;
-      const timeSpeed = (st?.mode === 'stretch' ? speed : 1) / r;
-      let buffer = sample.buffer;
-      const rate = (st?.mode === 'resample' ? speed : 1) * r;
-      if (Math.abs(timeSpeed - 1) > 1e-4 && engine.stretchedBuffer) buffer = engine.stretchedBuffer(sample, timeSpeed);
-      engine.playAudio(buffer, track?.mixer ?? 0, when, (clip.offset + into) * sd * rate, (clip.len - into) * sd, clip.gain ?? 1,
-        { reverse: clip.reverse, fadeIn: (clip.fadeIn || 0) * sd, fadeOut: (clip.fadeOut || 0) * sd, into: into * sd, rate });
+      startAudioClip(engine, clip, sample, track?.mixer ?? 0, when, lo, sd, tempo);
     } else if (type === 'auto') {
       const auto = store.automation(clip.autoId);
       if (!auto || auto.target?.kind === 'tempo' || !targetValid(store, auto.target)) continue; // tempo: see tempo.js
@@ -459,7 +451,7 @@ export class Transport extends Emitter {
   }
 
   _scheduleStep(step, time, dur, to = null) {
-    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, lengths: this._lengths, from: this.from, to });
+    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, tempo: this.tempo, lengths: this._lengths, from: this.from, to });
   }
 
   // -------------------------------------------------------------- recording
