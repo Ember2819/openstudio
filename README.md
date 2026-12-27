@@ -128,7 +128,12 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   with their value, every dialog is reachable from the keyboard, the system's "reduce motion" setting turns animations
   off, and **Settings → Keys** lets you add, remove or reset the keys of any command (with clash detection).
 - **Export** a song, pattern or range to WAV (16/24-bit PCM or 32-bit float), FLAC (16/24-bit), MP3 (128–320 kbps) or separate mixer stems. Drag across the overview to trim a selection, then leave, cut or wrap its release. MIDI export is available from Quick export.
-- **Projects** use `.osp` files with autosave, recent files and undo/redo.
+- **Projects** use `.osp` files with recent files and undo/redo. OpenStudio checks unsaved work every
+  30 seconds for crash recovery. If you close the recovery prompt, reopen it from **File → Project backups**.
+  Keep a labelled copy there or turn on automatic history every 5, 10 or 15 minutes. History is off by default.
+  Automatic history retains the most recent 12 copies up to 256 MiB across projects. Kept and interrupted
+  copies stay until deleted. All backups are local to this app profile. Opening one creates an unsaved copy,
+  and Save asks for a destination.
 - **Agents** can read your highlighted notes and clips through the [MCP server](docs/AGENTS.md),
   edit a selection, preview a batch of changes, or apply a batch in one undo step. They can also
   arrange patterns, compare measured stems and request a short stereo WAV preview of a render.

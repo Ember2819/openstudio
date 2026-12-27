@@ -281,6 +281,20 @@ export function createActions(app) {
       return true;
     },
 
+    projectBackups: () => app.autosave.browse(),
+    async openBackup(rec) {
+      if (!await mayLeave('opening a backup')) return false;
+      transport.stop();
+      // Opening an older version must never make Ctrl+S overwrite its source.
+      if (rec.project) store.load(rec.project, null, { samples: rec.samples ?? [] });
+      else store.load(rec.text, null);
+      store.dirty = true;
+      store.emit('project');
+      app.autosave?.discard();
+      app.autosave?.flush();
+      return true;
+    },
+
     async openProject(recentPath = null) {
       if (!(await mayLeave())) return;
       const unchanged = watchProject(store);

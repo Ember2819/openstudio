@@ -74,6 +74,7 @@ export function createToolbar(app) {
       { separator: true },
       { label: 'Save', shortcut: keymap.label('save'), action: () => actions.saveProject(false) },
       { label: 'Save as…', shortcut: keymap.label('save-as'), action: () => actions.saveProject(true) },
+      { label: 'Project backups…', shortcut: keymap.label('backups'), action: actions.projectBackups },
       { separator: true },
       { label: 'Open demo project', action: actions.openDemo },
       { label: 'Import sample…', action: actions.addSamplerFromFile },
@@ -509,7 +510,9 @@ export function createToolbar(app) {
     const p = store.project;
     projName.textContent = busyText || p.name;
     hintPanel.classList.toggle('dirty', store.dirty);
-    hintPanel.dataset.hint = busyText || (store.filePath || p.name) + (store.dirty ? ' · Unsaved changes' : '');
+    const error = app.autosave?.error;
+    hintPanel.classList.toggle('save-warning', !!error);
+    hintPanel.dataset.hint = busyText || error || (store.filePath || p.name) + (store.dirty ? ' · Unsaved changes' : '');
     hintPanel.setAttribute('aria-label', hintPanel.dataset.hint);
     const pat = store.currentPattern;
     patName.textContent = pat.name;

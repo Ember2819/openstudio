@@ -1,124 +1,159 @@
-// Periodic autosave of unsaved work to IndexedDB, and an offer to recover it on the next start.
-import { confirmDialog } from './ui/dialog.js';
+import { backupRecord, clearRecovery, listBackups, markOffered, readBackup, removeBackup, writeBackup } from './backupstore.js';
+import { watchProject } from './projectio.js';
+import { backupDialog } from './ui/backups.js';
+import { showToast } from './ui/toast.js';
 
-const DB = 'openstudio';
-const STORE = 'autosave';
-const KEY = 'current';
 const INTERVAL_MS = 30000;
+const SETTING = 'openstudio.historyMinutes';
+export const HISTORY_MINUTES = [0, 5, 10, 15];
 
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function tx(mode, fn) {
-  const db = await openDb();
+function historyMinutes() {
   try {
-    return await new Promise((resolve, reject) => {
-      const t = db.transaction(STORE, mode);
-      const req = fn(t.objectStore(STORE));
-      t.oncomplete = () => resolve(req?.result);
-      t.onerror = () => reject(t.error ?? new Error('IndexedDB transaction failed'));
-      // a full disk aborts without an error event: reject with something that has a message
-      t.onabort = () => reject(t.error ?? new Error('IndexedDB transaction aborted'));
-    });
-  } finally {
-    db.close();
-  }
+    const value = Number(globalThis.localStorage?.getItem(SETTING));
+    if (HISTORY_MINUTES.includes(value)) return value;
+  } catch { /* local storage unavailable */ }
+  return 0;
 }
-
-const read = () => tx('readonly', (s) => s.get(KEY));
-const write = (rec) => tx('readwrite', (s) => s.put(rec, KEY));
-const clear = () => tx('readwrite', (s) => s.delete(KEY));
 
 export function installAutosave(app, opts = {}) {
   const { store } = app;
-  const confirm = opts.confirmDialog ?? confirmDialog;
-  let last = null; // project snapshot (without samples) that was last written
-  let busy = false; // a write is in flight
-  let pending = false; // an edit landed while the write was in flight
+  const now = opts.now ?? Date.now;
+  const choose = opts.choose ?? backupDialog;
+  const notify = opts.notify ?? ((text) => {
+    if (typeof document !== 'undefined') showToast(text, { timeout: 10000, action: 'Backups', onAction: () => browse() });
+  });
+  const recoveryKey = 'openstudio-recovery-' + crypto.randomUUID();
+  // Hide recoveries still being updated by another open window. Independent
+  // keys also isolate writers on platforms without the Web Locks API.
+  const locks = typeof window !== 'undefined' ? window.navigator?.locks : null;
+  locks?.request(recoveryKey, () => new Promise(() => {})).catch(() => {});
+
+  let last = null;
+  let busy = false;
+  let pending = false;
   let clearing = Promise.resolve();
-  let epoch = 0; // bumped by discard: a write started before it must not mark the record as current
+  let epoch = 0;
+  let error = '';
+  let minutes = historyMinutes();
+  let nextBackup = now() + minutes * 60000;
+  let archived = null;
+  let browsing = false;
+  const status = (message = '') => {
+    if (error !== message) {
+      error = message;
+      app.toolbar?.refreshProject();
+      if (error) notify(message);
+    }
+    app.emit?.('autosave');
+  };
+
+  function setMinutes(value) {
+    if (!HISTORY_MINUTES.includes(value)) throw new Error('Unknown backup interval.');
+    globalThis.localStorage?.setItem(SETTING, String(value));
+    minutes = value;
+    nextBackup = now() + minutes * 60000;
+  }
 
   async function save() {
     if (busy) { pending = true; return; }
     if (!store.dirty) return;
     const run = epoch;
-    let snap;
-    try {
-      snap = store.snapshot();
-    } catch (err) {
-      console.warn('Autosave failed', err);
-      return;
-    }
-    if (snap === last) return;
+    const valid = () => epoch === run;
     busy = true;
     try {
-      // samples go in as raw ArrayBuffers (IndexedDB stores them as they are): no base64 of every sample each time
-      const samples = [...store.samples].map(([id, s]) => ({ id, name: s.name, data: s.data }));
-      await write({ time: Date.now(), name: store.project.name, filePath: store.filePath, project: snap, samples });
-      // the record may have been discarded since the write started (project saved or replaced):
-      // then it no longer counts as written
-      if (run === epoch) last = snap;
+      let rec;
+      if (!last?.unchanged() || last.path !== store.filePath) {
+        const unchanged = watchProject(store);
+        rec = backupRecord(store, now());
+        const item = await writeBackup(recoveryKey, rec, 'recovery', '', valid);
+        if (!valid()) return;
+        last = { unchanged, path: rec.filePath, item };
+      }
+      status();
+      if (minutes && now() >= nextBackup && archived !== last.item) {
+        nextBackup = now() + minutes * 60000;
+        try {
+          // If nothing changed since the last tick, reuse its timestamp.
+          rec ??= backupRecord(store, last.item.time);
+          await writeBackup('auto-' + crypto.randomUUID(), rec, 'auto', '', valid);
+          if (valid()) archived = last.item;
+        } catch (err) {
+          if (valid()) notify('Automatic history skipped. ' + err.message);
+        }
+      }
     } catch (err) {
-      console.warn('Autosave failed', err);
+      if (valid()) {
+        console.warn('Autosave failed', err);
+        status('Autosave failed. Save your project to a file now.');
+      }
     } finally {
       busy = false;
-    }
-    // an edit made while the record was being written is saved at once, not a whole interval later
-    if (pending) {
-      pending = false;
-      await save();
+      if (pending) { pending = false; await save(); }
     }
   }
 
-  const discard = () => {
-    epoch++; // the in-flight write, if any, must not mark the discarded record as current
-    last = null;
+  function discard() {
+    const run = ++epoch;
+    last = archived = null;
     pending = false;
-    clearing = clear().catch(() => {});
+    status();
+    nextBackup = now() + minutes * 60000;
+    clearing = clearRecovery(recoveryKey).catch(() => {
+      if (epoch === run) status('Could not clear this recovery copy. It may appear again at startup.');
+    });
     return clearing;
-  };
+  }
 
-  /** Best-effort write of what is unsaved right now (used when the window is going away). */
-  const flush = () => { if (store.dirty) save(); };
-
+  const flush = () => { if (store.dirty) return save(); };
   const timer = setInterval(save, INTERVAL_MS);
-  timer.unref?.(); // a Node test process must not be kept alive by the interval (a browser timer is a number)
-  // a saved project, a fresh project or an opened file has nothing left to recover
+  timer.unref?.();
   store.on('project-saved', discard);
-
   if (typeof window !== 'undefined') {
-    // the window can close without another tick: write what is unsaved while it is still possible
-    // (best effort — a write still in flight when the process dies cannot commit)
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   }
 
-  async function offerRecovery() {
-    let rec;
-    try { rec = await read(); } catch { return; }
-    if (!rec?.text && !rec?.project) return;
-    const when = new Date(rec.time).toLocaleString();
-    const ok = await confirm('Recover unsaved work?',
-      `OpenStudio found unsaved changes to "${rec.name}" from ${when} (the app was closed or crashed before they were saved).\n\nRecover them now?`,
-      'Recover');
-    if (!ok) { discard(); return; }
+  async function list() {
+    const rows = await listBackups();
+    const active = new Set([recoveryKey]);
+    if (locks?.query) {
+      try { for (const lock of (await locks.query()).held) active.add(lock.name); } catch { /* optional */ }
+    }
+    return rows.filter((r) => !active.has(r.key)).sort((a, b) => b.time - a.time);
+  }
+
+  async function browse(startup = false) {
+    if (browsing) return;
+    browsing = true;
     try {
-      app.transport.stop();
-      if (rec.project) store.load(rec.project, rec.filePath ?? null, { samples: rec.samples ?? [] });
-      else store.load(rec.text, rec.filePath ?? null); // written by an older version
-      store.dirty = true; // still unsaved
-      store.emit('project');
+      const session = store.session;
+      const rows = await list();
+      const fresh = rows.filter((r) => r.kind === 'recovery' && !r.offered);
+      if (startup && (!fresh.length || session !== store.session || store.dirty || app.transport.recording)) return;
+      const item = await choose(app, api, startup ? fresh : rows, startup);
+      // Even on a full disk, a failure to quiet the next prompt must not
+      // prevent the user from opening the only copy that could be saved.
+      if (fresh.length) await markOffered(fresh).catch(() => {});
+      if (!item) return;
+      const rec = await readBackup(item);
+      if (store.session !== session) throw new Error('The active project changed. Reopen Project backups to continue.');
+      if (!rec?.project && !rec?.text) throw new Error('The stored project is missing.');
+      await app.actions.openBackup(rec);
     } catch (err) {
-      console.error('Could not recover autosave', err);
-      discard();
+      console.warn('Could not open backup', err);
+      notify('Could not open backup. ' + err.message);
+    } finally {
+      browsing = false;
     }
   }
 
-  return { save, discard, offerRecovery, flush, whenCleared: () => clearing };
+  const api = {
+    save, discard, flush, whenCleared: () => clearing, offerRecovery: () => browse(true),
+    list, browse, remove: removeBackup, setMinutes, intervals: HISTORY_MINUTES,
+    keep(label = '') { return writeBackup('kept-' + crypto.randomUUID(), backupRecord(store, now()), 'manual', label); },
+    get minutes() { return minutes; },
+    get error() { return error; },
+    get lastSaved() { return last?.item.time ?? null; },
+  };
+  return api;
 }
