@@ -23,6 +23,7 @@ export function makeApp() {
     syncFx: (t) => calls.push(['syncFx', t]),
     resetFx: (t) => calls.push(['resetFx', t]),
     preview: (...a) => calls.push(['preview', ...a.slice(1)]),
+    decodeSample: async () => ({ duration: 2 }),
     ensureSample: async () => ({ duration: 2 }),
   };
   const transport = new Transport(store, engine);

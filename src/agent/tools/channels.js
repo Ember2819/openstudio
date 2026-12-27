@@ -5,6 +5,7 @@ import { guessRoot, spreadZones, validZones } from '../../audio/zones.js';
 import { channelInfo } from '../describe.js';
 import { DRUM_KIT, PARAM_META, ENGINE_PRESETS, ENGINES, DRUM_VOICES, defaultParams } from '../../audio/instruments.js';
 import { ROLES } from '../music/styles.js';
+import { decodeImport, sampleTitle } from '../../samples.js';
 import { MIXER_TRACKS } from '../../state.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -15,19 +16,28 @@ function mixerIndex(v) {
   return v;
 }
 
-/** Read an audio file from disk into the sample library; resolves to { id, name, seconds }. */
-export async function importSample(app, path) {
+function checkProject(store, project) {
+  if (store.project !== project) fail('The project changed during the sample operation. Read the project and try again.');
+}
+
+async function readSample(app, path, project) {
   const data = await app.files.read(path);
   const name = path.split(/[\\/]/).pop();
-  const id = app.store.addSample(name, data);
-  const buffer = await app.engine.ensureSample(id);
-  if (!buffer) {
-    app.store.samples.delete(id);
-    fail(`Could not decode ${name} — supported formats: wav, mp3, ogg, flac, aac, m4a`);
-  }
-  app.store.dirty = true;
-  app.store.emit('sampleReady', id);
-  return { id, name, seconds: round(buffer.duration, 3) };
+  let sample;
+  try { sample = await decodeImport(app.engine, { name, data }); }
+  catch (err) { fail(err.message); }
+  checkProject(app.store, project);
+  return sample;
+}
+
+async function importSample(app, path) {
+  const { store } = app;
+  const { name, data, buffer } = await readSample(app, path, store.project);
+  return edit(store, () => {
+    const id = store.addSample(name, data, buffer);
+    store.emit('sampleReady', id);
+    return { id, name, seconds: round(buffer.duration, 3) };
+  });
 }
 
 /** Resolve a melodic General MIDI sound from a name or bank/program. */
@@ -91,7 +101,7 @@ export const tools = [
     annotations: { ...WRITE, title: 'Add channel' },
     async run(a, app) {
       const { store } = app;
-      let spec;
+      let spec, imported;
       switch (a.type) {
         case 'instrument': {
           const p = resolveInstrument(app, a);
@@ -118,10 +128,10 @@ export const tools = [
           break;
         }
         case 'sampler': {
-          let sampleId = a.sample;
-          if (a.path) sampleId = (await importSample(app, a.path)).id;
-          if (sampleId === undefined || !store.samples.has(sampleId)) fail('sampler needs sample (an id from import_sample) or path (an audio file)');
-          spec = { name: store.samples.get(sampleId).name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId };
+          if (a.path) imported = await readSample(app, a.path, store.project);
+          const sample = imported ?? store.samples.get(a.sample);
+          if (!sample) fail('sampler needs sample (an id from import_sample) or path (an audio file)');
+          spec = { name: sampleTitle(sample.name), type: 'sampler', sampleId: a.sample };
           break;
         }
         default:
@@ -131,6 +141,7 @@ export const tools = [
       if (a.mixer !== undefined) spec.mixer = mixerIndex(a.mixer);
       if (a.color) spec.color = a.color;
       return edit(store, () => {
+        if (imported) spec.sampleId = store.addSample(imported.name, imported.data, imported.buffer);
         const ch = store.addChannel(spec);
         if (a.role) ch.role = a.role;
         if (a.vol !== undefined) ch.vol = a.vol;
@@ -270,6 +281,8 @@ export const tools = [
       const { store } = app;
       const ch = channelOf(store, a.channel);
       if (ch.type !== 'sampler' || ch.sampleId == null) fail('Only sampler channels with a sample can be sliced');
+      const { project } = store;
+      if (ch.zones?.length && a.mode !== 'clear') fail('This channel has sample zones. Clear them with set_zones before slicing.');
       let slices = null;
       if (a.mode === 'auto') {
         const buf = await app.engine.ensureSample(ch.sampleId);
@@ -283,14 +296,15 @@ export const tools = [
         if (list.some((x, i) => x >= 1 || (i && x <= list[i - 1]))) fail('slices must be distinct fractions below 1');
         slices = list;
       }
+      if (a.toPattern && slices && !store.samples.get(ch.sampleId)?.buffer) await app.engine.ensureSample(ch.sampleId);
+      checkProject(store, project);
+      if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
       edit(store, () => {
         if (slices) ch.slices = slices; else delete ch.slices;
+        if (a.toPattern && slices && !app.actions.slicesToPattern(ch.id)) fail('Could not write the slices into the pattern (is the sample decoded?)');
         store.emit('channelParams', ch.id);
         store.emit('channels');
       });
-      if (a.toPattern && slices) {
-        if (!app.actions.slicesToPattern(ch.id)) fail('Could not write the slices into the pattern (is the sample decoded?)');
-      }
       return { channel: ch.id, slices: (ch.slices ?? []).map((x) => round(x, 4)), keys: ch.slices ? `${noteName(ch.rootPitch ?? 60)} and up` : null };
     },
   },
@@ -316,19 +330,23 @@ export const tools = [
       const { store } = app;
       const ch = channelOf(store, a.channel);
       if (ch.type !== 'sampler') fail('Zones are for sampler channels');
+      const { project } = store;
+      const imports = new Map();
       let zones = null;
       if (!a.clear) {
         if (!a.zones?.length) fail('Give zones, or clear');
         zones = [];
         for (const [i, z] of a.zones.entries()) {
-          const id = z.path ? (await importSample(app, z.path)).id : z.sample;
-          if (id === undefined || !store.samples.has(id)) fail(`zones[${i}] needs sample (an id from import_sample) or path`);
+          if (z.path && !imports.has(z.path)) imports.set(z.path, await readSample(app, z.path, project));
+          const sample = z.path ? imports.get(z.path) : store.samples.get(z.sample);
+          if (!sample) fail(`zones[${i}] needs sample (an id from import_sample) or path`);
           let root = z.root === undefined ? null : parsePitch(z.root);
           if (root == null) {
-            const buf = await app.engine.ensureSample(id);
-            root = guessRoot(store.samples.get(id).name, buf?.getChannelData ? buf.getChannelData(0) : null, buf?.sampleRate ?? 44100, 60);
+            const buf = sample.buffer ?? await app.engine.ensureSample(z.sample);
+            checkProject(store, project);
+            root = guessRoot(sample.name, buf?.getChannelData ? buf.getChannelData(0) : null, buf?.sampleRate ?? 44100, 60);
           }
-          const zone = { sampleId: id, root };
+          const zone = { sampleId: z.path ? 0 : z.sample, root };
           if (z.lo !== undefined) zone.lo = parsePitch(z.lo);
           if (z.hi !== undefined) zone.hi = parsePitch(z.hi);
           if (z.velocityMin !== undefined) zone.vlo = z.velocityMin;
@@ -336,12 +354,25 @@ export const tools = [
           zones.push(zone);
         }
         // ranges that weren't given meet halfway between roots
-        const spread = new Map(spreadZones(zones).map((z) => [z.sampleId + ':' + z.root, z]));
-        zones = zones.map((z) => { const s = spread.get(z.sampleId + ':' + z.root); return { ...z, lo: z.lo ?? s.lo, hi: z.hi ?? s.hi }; });
+        const spread = new Map(spreadZones(zones).map((z) => [z.root, z]));
+        for (const zone of zones) {
+          const defaults = spread.get(zone.root);
+          zone.lo ??= defaults.lo;
+          zone.hi ??= defaults.hi;
+        }
         if (!validZones(zones)) fail('Each zone needs lo <= hi, keys 0-127 and velocities 0-1');
       }
+      checkProject(store, project);
+      if (store.channel(ch.id) !== ch) fail('The sampler was removed during decoding.');
       edit(store, () => {
-        if (zones) { ch.zones = zones; ch.sampleId = zones[0].sampleId; delete ch.slices; } else delete ch.zones;
+        if (zones) {
+          const ids = new Map();
+          for (const [path, file] of imports) ids.set(path, store.addSample(file.name, file.data, file.buffer));
+          zones.forEach((z, i) => { if (a.zones[i].path) z.sampleId = ids.get(a.zones[i].path); });
+          ch.zones = zones;
+          ch.sampleId = zones[0].sampleId;
+          delete ch.slices;
+        } else delete ch.zones;
         store.emit('channelParams', ch.id);
         store.emit('channels');
       });

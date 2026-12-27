@@ -65,26 +65,8 @@ export const clamp01 = (v) => Math.min(1, Math.max(0, v));
 export const round = (v, digits = 3) => Math.round(v * 10 ** digits) / 10 ** digits;
 export const pickColor = (i) => COLORS[i % COLORS.length];
 
-/**
- * Run a mutation as one undo step. If it throws, the project is put back as it was; if it ended up
- * changing nothing, the undo step is dropped so a no-op call does not leave an empty entry behind.
- */
-export function edit(store, fn) {
-  const before = store.snapshot();
-  const saved = { undo: store.undoStack.slice(), redo: store.redoStack, dirty: store.dirty };
-  store.checkpoint();
-  const rollback = () => { store.undoStack = saved.undo; store.redoStack = saved.redo; store.dirty = saved.dirty; };
-  let result;
-  try {
-    result = fn();
-  } catch (err) {
-    if (store.snapshot() !== before) { store.project = JSON.parse(before); store.emit('project'); }
-    rollback();
-    throw err;
-  }
-  if (store.snapshot() === before) rollback();
-  return result;
-}
+/** One undo step, with rollback on error, shared with the UI. */
+export const edit = (store, fn) => store.transaction(fn);
 
 /** Notes as the agent sees them. */
 export const noteOut = (n) => ({ pitch: n.p, name: noteName(n.p), start: n.s, length: n.l, velocity: round(n.v), ...(n.m ? { muted: true } : {}), ...(n.pan ? { pan: n.pan } : {}), ...(n.fine ? { fine: n.fine } : {}), ...(n.mx ? { modX: n.mx } : {}), ...(n.my ? { modY: n.my } : {}), ...(n.sl ? { slide: true } : {}) });

@@ -51,6 +51,12 @@ export function blankProject() {
   return p;
 }
 
+function sameFrame(a, b) {
+  if (a.text !== b.text || a.samples.size !== b.samples.size) return false;
+  for (const [id, sample] of a.samples) if (sample !== b.samples.get(id)) return false;
+  return true;
+}
+
 export class Store extends Emitter {
   constructor() {
     super();
@@ -112,33 +118,64 @@ export class Store extends Emitter {
     return copy;
   }
 
-  checkpoint() {
-    const snap = this.snapshot();
-    // clicks that end up changing nothing (or double-clicks) would otherwise leave no-op undo steps
-    if (this.undoStack[this.undoStack.length - 1] !== snap) this.undoStack.push(snap);
-    // at most 200 steps, and at most UNDO_BUDGET characters: a big project's snapshot is several MB
+  // Each snapshot owns only the membership of the sample bank. Audio bytes and
+  // decoded buffers are immutable and shared with the live session and renders.
+  _frame() { return { text: this.snapshot(), samples: new Map(this.samples) }; }
+
+  _restore(frame) {
+    this.project = JSON.parse(frame.text);
+    this.samples = frame.samples;
+    this.emit('project', { history: true });
+  }
+
+  _remember(frame) {
+    const top = this.undoStack.at(-1);
+    if (!top || !sameFrame(top, frame)) this.undoStack.push(frame);
     let total = 0;
-    for (const x of this.undoStack) total += x.length;
-    while (this.undoStack.length > 200 || (total > UNDO_BUDGET && this.undoStack.length > 10)) total -= this.undoStack.shift().length;
+    for (const x of this.undoStack) total += x.text.length;
+    while (this.undoStack.length > 200 || (total > UNDO_BUDGET && this.undoStack.length > 10)) total -= this.undoStack.shift().text.length;
     this.redoStack = [];
     this.dirty = true;
   }
 
+  checkpoint() {
+    if (!this.editing) this._remember(this._frame());
+  }
+
+  /** One synchronous edit, including any nested model actions. Stage asynchronous work first. */
+  transaction(fn) {
+    if (this.editing) return fn();
+    const before = this._frame();
+    const dirty = this.dirty;
+    this.editing = true;
+    this.dirty = true;
+    try {
+      const result = fn();
+      if (sameFrame(before, this._frame())) this.dirty = dirty;
+      else this._remember(before);
+      return result;
+    } catch (err) {
+      this.dirty = dirty;
+      if (!sameFrame(before, this._frame())) this._restore(before);
+      throw err;
+    } finally {
+      this.editing = false;
+    }
+  }
+
   undo() {
-    if (!this.undoStack.length) return false;
-    this.redoStack.push(this.snapshot());
-    this.project = JSON.parse(this.undoStack.pop());
-    this.dirty = true; // no longer what was last saved
-    this.emit('project', { history: true });
+    if (!this.undoStack.length || this.editing) return false;
+    this.redoStack.push(this._frame());
+    this.dirty = true;
+    this._restore(this.undoStack.pop());
     return true;
   }
 
   redo() {
-    if (!this.redoStack.length) return false;
-    this.undoStack.push(this.snapshot());
-    this.project = JSON.parse(this.redoStack.pop());
+    if (!this.redoStack.length || this.editing) return false;
+    this.undoStack.push(this._frame());
     this.dirty = true;
-    this.emit('project', { history: true });
+    this._restore(this.redoStack.pop());
     return true;
   }
 
@@ -315,9 +352,9 @@ export class Store extends Emitter {
   }
 
   removeChannel(id) {
-    this.checkpoint();
     const i = this.project.channels.findIndex((c) => c.id === id);
     if (i < 0) return;
+    this.checkpoint();
     this.project.channels.splice(i, 1);
     for (const p of this.project.patterns) delete p.notes[id];
     if (this.project.selected.channel === id) this.project.selected.channel = this.project.channels[Math.max(0, i - 1)]?.id ?? null;
@@ -406,9 +443,9 @@ export class Store extends Emitter {
 
   removePattern(id) {
     if (this.project.patterns.length <= 1) return false;
-    this.checkpoint();
     const i = this.project.patterns.findIndex((p) => p.id === id);
     if (i < 0) return false;
+    this.checkpoint();
     this.project.patterns.splice(i, 1);
     this.project.playlist.clips = this.project.playlist.clips.filter((c) => c.type !== 'pattern' || c.pat !== id);
     if (this.project.selected.pattern === id) this.project.selected.pattern = this.project.patterns[Math.max(0, i - 1)].id;
@@ -511,9 +548,9 @@ export class Store extends Emitter {
   }
 
   // ---------- samples ----------
-  addSample(name, data) {
+  addSample(name, data, buffer = null) {
     const id = this.uid();
-    this.samples.set(id, { name, data, buffer: null });
+    this.samples.set(id, { name, data, buffer });
     return id;
   }
 }

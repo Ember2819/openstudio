@@ -376,16 +376,21 @@ export class Engine {
     for (const z of ch.zones ?? []) this.ensureSample(z.sampleId);
   }
 
+  /** Decode before committing a sample import. decodeAudioData detaches its argument. */
+  decodeSample(data) {
+    return this.ctx.decodeAudioData(data.slice(0));
+  }
+
   /** Decode a stored sample (once). Resolves to its AudioBuffer. */
   async ensureSample(id) {
     const s = this.store.samples.get(id);
     if (!s) return null;
     if (s.buffer) return s.buffer;
     if (s.decoding) return s.decoding;
-    s.decoding = this.ctx.decodeAudioData(s.data.slice(0)).then((buf) => {
+    s.decoding = this.decodeSample(s.data).then((buf) => {
       s.buffer = buf;
       s.decoding = null;
-      this.store.emit('sampleReady', id);
+      if (this.store.samples.get(id) === s) this.store.emit('sampleReady', id);
       return buf;
     }).catch((err) => {
       console.error('Could not decode sample', s.name, err);

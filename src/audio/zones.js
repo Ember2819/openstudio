@@ -120,4 +120,5 @@ export function pickZones(zones, key, vel = 0.8) {
 export const validZones = (zones) => Array.isArray(zones) && zones.length > 0 && zones.every((z) => z
   && Number.isFinite(z.sampleId) && [z.root, z.lo, z.hi].every((x) => Number.isInteger(x) && x >= 0 && x <= 127) && z.lo <= z.hi
   && (z.vlo === undefined || (Number.isFinite(z.vlo) && z.vlo >= 0 && z.vlo <= 1))
+  && (z.vlo ?? 0) <= (z.vhi ?? 1)
   && (z.vhi === undefined || (Number.isFinite(z.vhi) && z.vhi >= 0 && z.vhi <= 1)));
