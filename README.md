@@ -97,8 +97,15 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Curve editor** with exact bar and step times, control units or 0–1 values, eight segment shapes and adjustable
   bend or repetition count. Use **Slide** to move following points together. In the length menu choose **Stretch**
   to scale their timing. **Trim or extend** keeps the remaining points at their original positions.
-- **Recording** of notes from the typing keyboard, on-screen piano or MIDI, and of **audio** into the playlist,
-  with loop takes and input monitoring.
+- **Recording** from MIDI, the typing keyboard, the on-screen piano or an audio input. Open the arrow beside
+  Record to choose note timing, check input levels, select left, right or stereo, set monitoring and route
+  the recording to a mixer insert. **Ctrl+P** toggles the count-in. **Ctrl+I** waits for the first note instead.
+  To punch in, Shift-drag a range on the Playlist ruler and choose **Punch in / out** from Record. Enable
+  Loop for multiple passes. Material before the range stays out of the recording.
+- **Compare takes** with **Shift+T** on a loop recording. Use ↑ and ↓ to change passes, Space to listen, or
+  **Hear current edit** to compare at the same position. Drag across a waveform, type bar and step positions
+  or use **Playlist range**. **Use phrase** switches just that section. **Whole** selects a complete pass.
+  Escape cancels. To compare existing recordings, select overlapping audio clips and right-click one to stack them.
 - **Browser** with All, Project and Starred views. Use **Ctrl+F** to search sounds, effects, project items and
   loaded sample folders. Press **↓** to focus a result, **Space** to preview a sound, **Enter** to add it or
   <kbd>*</kbd> to star it. Favorites persist across sessions.

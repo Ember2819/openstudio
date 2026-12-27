@@ -12,6 +12,7 @@ import { installPlaylistCursor } from './playlistcursor.js';
 import { createPlaylistTime } from './playlisttime.js';
 import { uniqueSources, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { applyTiming } from '../audio/cliprange.js';
+import { compareTakes, takeCommands } from './takeeditor.js';
 import { audioClipEditor } from './audioclip.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
@@ -431,7 +432,9 @@ export function createPlaylist(app) {
     }
     if (type === 'audio') {
       const s = store.samples.get(c.sampleId);
-      return { color: '#4f8a9c', name: s?.name ?? 'Audio', muted, sample: s };
+      const sample = s?.name ?? 'Audio';
+      const name = c.takeGroup ? 'Pass ' + c.takePass + ' · ' + sample : sample;
+      return { color: '#4f8a9c', name, muted, sample: s };
     }
     const auto = store.automation(c.autoId);
     return auto ? { color: auto.color, name: automationName(store, auto), muted, auto } : null;
@@ -987,6 +990,7 @@ export function createPlaylist(app) {
       );
     } else if (type === 'audio') {
       items.push(
+        ...takeCommands(app, c, sel(), selectClip),
         { label: 'Audio clip properties…', shortcut: 'Enter', action: () => audioClipEditor(app, c) },
         { label: 'Edit sample…', action: () => app.actions.editSample(c.sampleId, { kind: 'clip', clip: c.id }) },
         ...handles.items(c),
@@ -1142,6 +1146,15 @@ export function createPlaylist(app) {
       const lane = head ? Number(head.dataset.track) : cursor.track() ?? selected?.track ?? trackAt(scroller.scrollTop);
       trackHeaders.selectRelative(lane, e.key === 'ArrowUp' ? -1 : 1, e.altKey);
       return;
+    }
+    if (!ctrl && !e.altKey && e.shiftKey && e.code === 'KeyT') {
+      const focused = cursor.focused();
+      const clip = focused?.takeGroup ? focused : clips().find((c) => c.takeGroup && S.selection.has(c.id));
+      if (clip) {
+        handled();
+        if (!e.repeat) compareTakes(app, clip, (picked) => { selectClip(picked); cursor.follow(picked); });
+        return;
+      }
     }
     if (!ctrl && !e.altKey && e.shiftKey && e.code === 'KeyF') {
       handled();

@@ -147,6 +147,7 @@ export function installPlaylistCursor({ store, root, grid, state, height, snap, 
     const length = +len.toFixed(6);
     const details = [type + ' ' + name, line, 'bar ' + bar, 'step ' + step, 'length ' + length + ' steps'];
     if (offset) details.push('offset ' + +offset.toFixed(6) + ' steps');
+    if (clip.takeGroup) details.push('Shift T compares takes');
     if (clip.group) details.push('grouped');
     if (muted) details.push('muted');
     option.id = 'pl-clip-' + id;
@@ -162,5 +163,5 @@ export function installPlaylistCursor({ store, root, grid, state, height, snap, 
     grid.setAttribute('aria-activedescendant', option.id);
     return name + ' · ' + lane + ' · ' + bar + ':' + step + ' · ' + length + ' steps' + (muted ? ' · Muted' : '');
   }
-  return { draw, follow, active, track: () => active() ? current()?.track : null };
+  return { draw, follow, active, focused: () => active() ? current() : null, track: () => active() ? current()?.track : null };
 }

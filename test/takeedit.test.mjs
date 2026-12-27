@@ -63,6 +63,19 @@ test('a comp keeps all sources and preserves the other pass outside the selected
   assert.equal(store.snapshot(), after);
 });
 
+test('a punch between samples can use the exact ruler range without accepting longer gaps', () => {
+  const { store, actions } = makeApp();
+  store.project.bpm = 133.3;
+  const sampleRate = 44100, length = Math.floor(4.5 * 15 / store.project.bpm * sampleRate);
+  const data = new Float32Array(length);
+  const buffer = { length, sampleRate, duration: length / sampleRate, numberOfChannels: 1, getChannelData: () => data };
+  const [pass] = actions.addAudioTakes([true, false].map((mute) => ({ mute, buffer, group: 1, step: 6.25 })));
+  assert.ok(pass.len < 4.5);
+  assert.throws(() => editTakes(store, 'choose', [pass], { start: 6.25, end: 10.751 }), /cover/);
+  editTakes(store, 'choose', [pass], { start: 6.25, end: 10.75 });
+  assert.equal(pass.mute, false);
+});
+
 test('a later choice can span several previous cuts, and a whole pass activates all its pieces', () => {
   const { store, a, b, heard } = setup();
   editTakes(store, 'choose', [a], { start: 9, end: 11 });

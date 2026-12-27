@@ -6,11 +6,21 @@ import { checkStep } from './timeline.js';
 
 const EPS = 1e-6;
 
-function covers(clips, range, end) {
+// Consecutive recording boundaries are rounded to whole frames independently.
+// A complete pass can fall one frame short of the exact musical selection.
+export function takeEnd(store, tempo, clip, end) {
+  const rate = store.samples.get(clip.sampleId)?.buffer?.sampleRate;
+  if (!rate || end <= clip.start) return end;
+  const frame = clip.stretch?.bpm > 0 ? clip.stretch.bpm / (15 * rate) : tempo.stepsForDuration(end, 1 / rate);
+  return end + frame;
+}
+
+function covers(store, tempo, clips, range) {
+  const end = audioEnd(store, tempo);
   let through = range.start;
   for (const c of clips.slice().sort((a, b) => a.start - b.start)) {
     if (c.start > through + EPS) break;
-    through = Math.max(through, end(c));
+    through = Math.max(through, takeEnd(store, tempo, c, end(c)));
     if (through >= range.end - EPS) return true;
   }
   return false;
@@ -36,7 +46,7 @@ function choose(store, passes, selected, range) {
     checkStep(range.end);
     if (range.end <= range.start + EPS) throw new RangeError('Choose a nonempty Playlist range.');
     const pass = passes.find((p) => p.number === selected);
-    if (!covers(pass.clips, range, audioEnd(store, tempo))) {
+    if (!covers(store, tempo, pass.clips, range)) {
       throw new RangeError('This take does not cover the whole selection. Shorten the range or choose another pass.');
     }
   }
