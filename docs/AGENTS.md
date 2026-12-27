@@ -118,7 +118,7 @@ referred to by id (channels and patterns also by unique name).
 | Transport | `transport` (play, pause, stop, seek by step or bar, status) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, presets of the five built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler), `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
-| Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (transpose, shift, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
+| Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track` (incl. `toMaster`), `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `update_automation`, `remove_automation` |
@@ -152,6 +152,26 @@ For the next page, send the same filters with `offset` set to `page.nextOffset` 
 set to the returned `revision`. A null next offset means you have reached the end. If the revision changes,
 start again. To change only a range, use a filtered `transform_notes` or `remove_notes` followed by
 `add_notes` in a batch. **`set_notes` replaces the entire part**, including notes outside the page.
+
+### Change one voice in a chord
+
+Use `transform_notes` with `op` set to `properties` to change only the fields in `set`. Take `at` and
+`pitch` from the note’s `start` and `pitch` in `get_pattern`. Positions are zero-based steps.
+This example adjusts pan and fine pitch on a single unmuted note in the selected pattern.
+
+```json
+{
+  "channel": "Piano",
+  "op": "properties",
+  "filter": { "at": 4, "pitch": 64, "muted": false },
+  "expectedCount": 1,
+  "set": { "pan": -0.2, "fine": 2.5 }
+}
+```
+
+Both `transform_notes` and `remove_notes` accept `expectedCount`. If the filter matches a different
+number of notes, the operation fails before writing. Use `slide` and `muted` to distinguish overlapping notes.
+To remove the entire part, explicitly send `"all": true` without a filter. Empty deletion filters are rejected.
 
 ### Preview and commit a group of edits
 

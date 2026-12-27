@@ -1,5 +1,5 @@
 import { COLOR, PITCH, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
-import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, round, MAX_PITCH } from '../helpers.js';
+import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, MAX_PITCH } from '../helpers.js';
 import { editSteps } from './steps.js';
 import { PAGE, readPage } from '../read.js';
 import { patternInfo } from '../describe.js';
@@ -8,9 +8,8 @@ import { rng, SCALES } from '../music/theory.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
-const NOTE = obj({
+const NOTE_FIELDS = {
   pitch: PITCH,
-  name: str('Optional display name from get_pattern. Pitch determines the sound.'),
   start: step('Start in steps from the pattern start (4 steps = 1 quarter note)'),
   length: step('Positive length in steps (1 = a 16th note)'),
   velocity: num('0-1 (default 0.78)', { minimum: 0, maximum: 1 }),
@@ -20,21 +19,56 @@ const NOTE = obj({
   modX: num('Per-note Mod X -1..1 (moves the filter cutoff up to 4 octaves), default 0', { minimum: -1, maximum: 1 }),
   modY: num('Per-note Mod Y -1..1 (filter resonance), default 0', { minimum: -1, maximum: 1 }),
   slide: bool('Slide note: instead of playing, it glides the notes already sounding on the channel to its pitch over its length'),
+};
+const NOTE = obj({
+  ...NOTE_FIELDS, name: str('Optional display name from get_pattern. Pitch determines the sound.'),
 }, ['pitch', 'start', 'length']);
+const EXPECTED = int('Optional exact number of notes to match before editing. Mismatches leave the project unchanged.', { minimum: 0 });
 
 const FILTER = obj({
-  from: num('Only notes starting at or after this step'),
-  to: num('Only notes starting before this step'),
+  from: step('Only notes starting at or after this step'),
+  to: step('Only notes starting before this step'),
+  at: step('Match a single start time, within a millionth of a step. Cannot be combined with from or to.'),
+  pitch: PITCH,
+  muted: bool('Match only muted or only unmuted notes'),
+  slide: bool('Match only slide or only normal notes'),
   pitchMin: PITCH,
   pitchMax: PITCH,
 }, [], 'Which notes to touch (default: all notes of the channel in that pattern)');
 
-const matcher = (f) => {
+function matcher(f) {
   if (!f) return () => true;
+  if (f.at !== undefined && (f.from !== undefined || f.to !== undefined)) fail('Use either at or a from/to range.');
+  if (f.pitch !== undefined && (f.pitchMin !== undefined || f.pitchMax !== undefined)) fail('Use either pitch or a pitch range.');
+  if (f.to <= f.from) fail('to must be after from.');
   const lo = f.pitchMin === undefined ? 0 : parsePitch(f.pitchMin);
   const hi = f.pitchMax === undefined ? MAX_PITCH : parsePitch(f.pitchMax);
-  return (n) => n.p >= lo && n.p <= hi && (f.from === undefined || n.s >= f.from - 1e-6) && (f.to === undefined || n.s < f.to - 1e-6);
-};
+  const pitch = f.pitch === undefined ? null : parsePitch(f.pitch);
+  if (hi < lo) fail('pitchMax must be at least pitchMin.');
+  return (n) => n.p >= lo && n.p <= hi && (pitch === null || n.p === pitch) &&
+    (f.at === undefined || Math.abs(n.s - f.at) < 1e-6) &&
+    (f.from === undefined || n.s >= f.from - 1e-6) && (f.to === undefined || n.s < f.to - 1e-6) &&
+    (f.muted === undefined || f.muted === !!n.m) && (f.slide === undefined || f.slide === !!n.sl);
+}
+
+function checkCount(expected, actual) {
+  if (expected !== undefined && actual !== expected) fail(`Expected ${expected} notes but matched ${actual}. Review the filter or read get_pattern again.`);
+}
+
+/** Parse the requested fields once. Leave every other property alone,
+ * including unknown per-note fields in imported projects. */
+function propertyPatch(set) {
+  if (!set || !Object.keys(set).length) fail('properties needs at least one field in set.');
+  const parsed = noteIn({ pitch: 60, start: 0, length: 1, ...set });
+  const keys = { pitch: 'p', start: 's', length: 'l', velocity: 'v', muted: 'm', slide: 'sl', pan: 'pan', fine: 'fine', modX: 'mx', modY: 'my' };
+  const fields = Object.keys(set).map((k) => keys[k]);
+  return (n) => {
+    for (const key of fields) {
+      if (key in parsed) n[key] = parsed[key];
+      else delete n[key];
+    }
+  };
+}
 
 /** Resolve the (channel, notes) pairs of a set_notes / add_notes call. */
 function parts(store, a, what) {
@@ -223,30 +257,35 @@ export const tools = [
     name: 'remove_notes',
     title: 'Remove notes',
     description: 'Delete notes of a channel in a pattern: those matching `filter` (start range / pitch range), or every note when all is true.',
-    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), filter: FILTER, all: bool('Delete every note of the channel (required when no filter is given)') }, ['channel']),
+    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), filter: FILTER, expectedCount: EXPECTED, all: bool('Delete every note of the channel (required when no filter is given)') }, ['channel']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Remove notes' },
     run(a, app) {
       const { store } = app;
       const pat = patternOf(store, a.pattern);
       const ch = channelOf(store, a.channel);
-      if (!a.filter && !a.all) fail('Pass a filter, or all: true to delete every note of the channel');
+      if (a.all && a.filter) fail('Use either a filter or all, never both.');
+      if (!a.all && (!a.filter || !Object.keys(a.filter).length)) fail('Pass a non-empty filter, or all: true to delete every note of the channel');
       const hit = matcher(a.filter);
       const list = pat.notes[ch.id] || [];
-      const removed = list.filter(hit).length;
-      edit(store, () => { pat.notes[ch.id] = list.filter((n) => !hit(n)); emitNotes(store, pat); });
-      return { removed, remaining: list.length - removed };
+      const kept = list.filter((n) => !hit(n));
+      const removed = list.length - kept.length;
+      checkCount(a.expectedCount, removed);
+      if (removed) edit(store, () => { pat.notes[ch.id] = kept; emitNotes(store, pat); });
+      return { removed, remaining: kept.length };
     },
   },
   {
     name: 'transform_notes',
     title: 'Transform notes',
-    description: 'Piano-roll style bulk edit of a channel\'s notes (optionally only those matching `filter`). op: "transpose" (semitones), "shift" (steps, may be negative), "quantize" (snap starts and lengths to `grid` steps; startsOnly keeps lengths), "legato" (each note lasts until the next start), "glue" (join touching or overlapping notes of one pitch), "flip_vertical" (mirror pitches), "velocity" (set / scale / add), "humanize" (random timing and velocity jitter), "duplicate" (copy the notes right after themselves, or `steps` later), "reverse" (mirror in time), "mute" / "unmute"; and the piano-roll tools: "arpeggiate" (chords → runs; arp options), "strum" (spread chord notes; strum options), "chop" (cut into `grid`-step pieces), "flam" (grace note before each note), "snap_to_scale" (move off-scale pitches to the nearest note of `scale`), "articulate" (length = `ratio` of the gap to the next note), "limit" (fold into pitchMin..pitchMax of `range` by octaves), "velocity_ramp" (fade velocities from `velocity.from` to `velocity.to`).',
+    description: 'Piano-roll style bulk edit of a channel\'s notes (optionally only those matching `filter`). op: "properties" (edit only fields in set, including individual chord voices using filter.at and filter.pitch), "transpose" (semitones), "shift" (steps, may be negative), "quantize" (snap starts and lengths to `grid` steps; startsOnly keeps lengths), "legato" (each note lasts until the next start), "glue" (join touching or overlapping notes of one pitch), "flip_vertical" (mirror pitches), "velocity" (set / scale / add), "humanize" (random timing and velocity jitter), "duplicate" (copy the notes right after themselves, or `steps` later), "reverse" (mirror in time), "mute" / "unmute"; and the piano-roll tools: "arpeggiate" (chords → runs; arp options), "strum" (spread chord notes; strum options), "chop" (cut into `grid`-step pieces), "flam" (grace note before each note), "snap_to_scale" (move off-scale pitches to the nearest note of `scale`), "articulate" (length = `ratio` of the gap to the next note), "limit" (fold into pitchMin..pitchMax of `range` by octaves), "velocity_ramp" (fade velocities from `velocity.from` to `velocity.to`).',
     inputSchema: obj({
       pattern: ref('Pattern'),
       channel: ref('Channel'),
-      op: choice(['transpose', 'shift', 'quantize', 'legato', 'glue', 'flip_vertical', 'velocity', 'humanize', 'duplicate', 'reverse', 'mute', 'unmute',
+      op: choice(['properties', 'transpose', 'shift', 'quantize', 'legato', 'glue', 'flip_vertical', 'velocity', 'humanize', 'duplicate', 'reverse', 'mute', 'unmute',
         'arpeggiate', 'strum', 'chop', 'flam', 'snap_to_scale', 'articulate', 'limit', 'velocity_ramp'], 'The operation'),
       filter: FILTER,
+      expectedCount: EXPECTED,
+      set: obj(NOTE_FIELDS, [], 'properties: change only these fields. Set optional controls to zero or flags to false to reset them.'),
       semitones: int('transpose: amount (12 = an octave)'),
       steps: num('shift: amount; duplicate: offset (default: the notes\' own span, rounded up to a whole step)'),
       grid: step('quantize: grid size in steps (1 = 16th, 2 = 8th, 4 = quarter; default 1)', { minimum: 0.0625 }),
@@ -276,10 +315,15 @@ export const tools = [
       const ch = channelOf(store, a.channel);
       let list = pat.notes[ch.id] || [];
       const hit = matcher(a.filter);
+      const patch = a.op === 'properties' ? propertyPatch(a.set) : null;
       let sel = list.filter(hit);
+      checkCount(a.expectedCount, sel.length);
       if (!sel.length) return { changed: 0, note: 'No notes matched' };
       edit(store, () => {
         switch (a.op) {
+          case 'properties':
+            for (const n of sel) patch(n);
+            break;
           case 'transpose': {
             if (a.semitones === undefined) fail('transpose needs semitones');
             const { low, high } = noteBounds(sel);
@@ -348,7 +392,7 @@ export const tools = [
         pat.notes[ch.id] = list;
         emitNotes(store, pat);
       });
-      return { changed: sel.length, bars: pat.bars, notes: sel.slice(0, 20).map((n) => ({ ...noteOut(n), start: round(n.s) })) };
+      return { changed: sel.length, bars: pat.bars, notes: sel.slice(0, 20).map(noteOut) };
     },
   },
 ];

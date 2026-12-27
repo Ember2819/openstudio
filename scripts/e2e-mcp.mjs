@@ -129,6 +129,13 @@ try {
     first.page.total === 6 && first.page.nextOffset === 3 && last.page.nextOffset === null &&
     first.channels[0].notes.every((n) => n.start === 0) && last.channels[0].notes.every((n) => n.start === 8));
 
+  const voice = first.channels[0].notes[1];
+  const edited = await must('transform_notes', { op: 'properties', channel: piano.id, pattern,
+    filter: { pitch: voice.pitch, at: voice.start }, expectedCount: 1, set: { fine: 1.25, pan: -0.2 } });
+  ok('a paged chord voice can be addressed without rewriting the part', edited.changed === 1 &&
+    edited.notes[0].fine === 1.25 && edited.notes[0].pan === -0.2 && edited.notes[0].length === voice.length);
+  await must('history', { action: 'undo' });
+
   // render and listen (analytically)
   const mix = await must('render_audio', { scope: 'song' });
   ok('rendered mix has signal', !mix.silent && mix.peakDb > -30 && mix.peakDb <= 0.5, JSON.stringify({ peak: mix.peakDb, warnings: mix.warnings }));

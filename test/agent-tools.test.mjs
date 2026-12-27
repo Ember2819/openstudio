@@ -604,3 +604,41 @@ test('playlist solo and mute survive save, reload, undo and the compact project 
   app.store.load(raw);
   assert.equal(app.store.project.playlist.tracks[track].solo, true);
 });
+
+test('an empty filter cannot wipe the piano roll and a missed delete is a no-op', async () => {
+  const app = makeApp(), channel = 'Kick';
+  await call(app, 'set_steps', { channel, grid: 'x.x.' });
+  const before = app.store.snapshot();
+  const count = app.store.undoStack.length;
+  assert.match(await callFails(app, 'remove_notes', { channel, filter: {} }), /filter/);
+  assert.match(await callFails(app, 'remove_notes', { channel, filter: { from: 0 }, expectedCount: 1 }), /matched 2/i);
+  assert.match(await callFails(app, 'remove_notes', { channel, all: true, filter: { from: 1 } }), /either/i);
+  assert.equal((await call(app, 'remove_notes', { channel: 'Hat', filter: { from: 1 } })).removed, 0);
+  assert.equal(app.store.snapshot(), before);
+  assert.equal(app.store.undoStack.length, count);
+});
+
+test('MCP can edit one chord voice at an exact onset without replacing a phrase or rounding values', async () => {
+  const app = makeApp(), channel = 'Kick';
+  const note = { pitch: 60, start: 1 / 24, length: 1 / 24, fine: 2.5, modX: -0.2, pan: -0.25, velocity: 1 / 127 };
+  const notes = [note, { ...note, pitch: 64 }, { ...note, pitch: 64, muted: true }, { ...note, start: 0.1 }];
+  await call(app, 'set_notes', { channel, notes });
+  const before = app.store.snapshot();
+  const list = () => app.store.currentPattern.notes[app.store.selectedChannel.id];
+  const patch = { channel, op: 'properties', set: { slide: true, modY: 0.25, pan: 0, pitch: 'D5' }, expectedCount: 1 };
+  assert.match(await callFails(app, 'transform_notes', { ...patch, filter: { at: note.start, pitch: 64 } }), /matched 2/i);
+  assert.equal(app.store.snapshot(), before);
+  const result = await call(app, 'transform_notes', { ...patch, filter: { at: note.start, pitch: 64, muted: false } });
+  assert.equal(result.changed, 1);
+  assert.equal(result.notes[0].start, 1 / 24);
+  assert.deepEqual(list()[1], { p: 62, s: 1 / 24, l: 1 / 24, v: 1 / 127, mx: -0.2, fine: 2.5, my: 0.25, sl: true });
+  assert.equal(list()[2].m, true);
+  assert.equal(list()[2].pan, -0.25);
+  app.store.undo();
+  assert.equal(app.store.snapshot(), before);
+  for (const args of [{ set: {} }, { set: { length: 0 } }, { set: { v: 0.7 } },
+    { filter: { pitch: 64, pitchMax: 72 } }, { filter: { from: 3, to: 2 } }]) {
+    await callFails(app, 'transform_notes', { channel, op: 'properties', set: { pitch: 'E5' }, ...args });
+    assert.equal(app.store.snapshot(), before);
+  }
+});
