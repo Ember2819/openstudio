@@ -131,5 +131,79 @@
   ok('two rapid Deletes act on successive notes before another paint', list().length === 1 && list()[0].p === 126);
   key(grid, 'Escape');
   ok('Escape leaves the note list and restores playback keys', document.activeElement === root);
+  // Transform dialogs work on a preview until the user accepts it.
+  store.resetToDefault();
+  a.ui.snap = 'step';
+  store.currentPattern.notes[store.selectedChannel.id] = [
+    { s: 0.25, p: 60, l: 4, v: 0.9 }, { s: 0.25, p: 64, l: 4, v: 0.6 },
+  ];
+  store.emit('notes');
+  const original = store.snapshot();
+  const preview = () => q('.pr-preview canvas');
+  const set = (name, v) => {
+    const field = q(`.modal [name="${name}"]`);
+    field.value = String(v);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const apply = () => q('.modal .btn.primary');
+  const go = (name) => [...document.querySelectorAll('.menu .m-label')].find((el) => el.textContent === name).click();
+  key(root, 'q', { altKey: true });
+  ok('Alt+Q previews the current phrase without a history entry', preview()?.width > 0 &&
+    !preview().hidden && store.undoStack.length === 0 && store.snapshot() === original);
+  if (!preview()) return log.join('\n');
+  const full = preview().toDataURL();
+  set('strength', 50);
+  ok('strength changes the drawn result without changing the project', full !== preview().toDataURL() && store.snapshot() === original);
+  apply().click();
+  await settle();
+  ok('Apply writes only the previewed start times', list().every((n) => n.s === 0.125 && n.l === 4) && store.undoStack.length === 1);
+  store.undo();
+  key(root, 'k', { altKey: true });
+  set('lo', 77);
+  ok('a narrow pitch range disables Apply with a visible reason', apply().disabled && preview().hidden &&
+    q('.pr-preview [role="status"]').textContent.includes('12 keys'));
+  set('hi', 88);
+  ok('fixing the range brings the preview back', !apply().disabled && !preview().hidden);
+  key(document.activeElement, 'Escape');
+  await settle();
+  ok('cancelling leaves the original intact', store.snapshot() === original && !preview());
+  key(root, 'a', { altKey: true });
+  set('pattern', 'random');
+  set('seed', 42);
+  set('rate', 0.5);
+  ok('the arpeggio count reflects the new rate', q('.pr-preview [role="status"]').textContent === '2 → 8 notes');
+  apply().click();
+  await settle();
+  const take = store.snapshot();
+  store.undo();
+  key(root, 'a', { altKey: true });
+  set('seed', 42);
+  apply().click();
+  await settle();
+  ok('the same arpeggio seed and settings give exactly the same take', take === store.snapshot() && list().length === 8);
+  store.undo();
+  q('.pr-toolbar [data-hint^="Piano roll tools"]').click();
+  go('Timing');
+  go('Humanize…');
+  set('pan', 10);
+  set('seed', 42);
+  apply().click();
+  await settle();
+  ok('the timing menu exposes seeded humanization with panning', list().every((n) => Math.abs(n.pan) <= 0.1) && store.undoStack.length === 1);
+  store.undo();
+  key(root, 'u', { altKey: true });
+  store.selectChannel(store.project.channels[1].id);
+  const switched = store.snapshot();
+  apply().click();
+  await settle();
+  ok('changing channels invalidates a pending chop', store.snapshot() === switched && store.undoStack.length === 0 && !preview());
+  store.selectChannel(store.project.channels[0].id);
+  key(root, 'q', { shiftKey: true });
+  key(root, 'ArrowLeft', { ctrlKey: true, shiftKey: true });
+  key(root, 'D', { shiftKey: true });
+  ok('quick timing shortcuts move the start across the bar and shorten each gate', list().every((n) => n.s === 15 && n.l === 1) && store.undoStack.length === 3);
+  key(root, 'ArrowUp', { shiftKey: true });
+  key(root, 'ArrowDown', { ctrlKey: true });
+  ok('Shift transposes by semitone and Ctrl by octave', list()[0].p === 49 && list()[1].p === 53);
   return log.join('\n');
 })()

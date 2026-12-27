@@ -16,11 +16,13 @@ import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
 import { barSteps, beatSteps } from '../state.js';
 import { kitKeyNames, isKitChannel } from '../audio/catalog.js';
-import { formDialog, messageDialog } from './dialog.js';
+import { messageDialog } from './dialog.js';
 import { STEP_LANES, stepValue } from '../stepproperties.js';
 import { installEventLane } from './pianoeventlane.js';
 import { parseMidi, pianoMidiNotes } from '../midiimport.js';
-import { noteBounds, MAX_EDIT_NOTES, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical, clampVelocity } from '../notetools.js';
+import { noteBounds, MAX_EDIT_NOTES, clampVelocity } from '../notetools.js';
+import { checkNoteTime } from '../pianoedit.js';
+import { installPianoTools } from './pianotools.js';
 
 const KEYS_W = 84;
 const RULER_H = 22;
@@ -107,49 +109,6 @@ export function createPianoRoll(app) {
     ]);
   });
   const toolsBtn = h('button', { class: 'dd', 'data-hint': 'Piano roll tools — act on the selection, or on every note when nothing is selected' }, h('span', {}, 'Tools'), h('span', { class: 'caret' }, '▼'));
-  toolsBtn.addEventListener('click', () => {
-    showMenuBelow(toolsBtn, [
-      { label: 'Note properties…', shortcut: 'Enter', disabled: S.selection.size !== 1, action: () => properties(S.selection.values().next().value) },
-      { label: 'Add note…', shortcut: 'Insert', disabled: !chan(), action: () => properties() },
-      { separator: true },
-      { label: 'Resize from left edge', checked: S.resizeLeft, shortcut: 'Ctrl+Alt+Home', action: () => { S.resizeLeft = !S.resizeLeft; } },
-      { label: 'Editable ghost notes', checked: S.editGhosts, shortcut: 'Ctrl+Alt+V', action: () => setGhosts(true, !S.editGhosts) },
-      { separator: true },
-      { label: 'Quick quantize', shortcut: 'Ctrl+Q', action: () => quantize() },
-      { label: 'Quantize start times only', action: () => quantize(true) },
-      { label: 'Quick legato', shortcut: 'Ctrl+L', action: () => legato() },
-      { label: 'Glue same-pitch notes', shortcut: 'Ctrl+G', action: () => transform((list) => glue(list)) },
-      { separator: true },
-      { label: 'Duplicate', shortcut: 'Ctrl+B', action: () => duplicate() },
-      { label: 'Transpose octave up', shortcut: 'Ctrl+↑', action: () => transpose(12) },
-      { label: 'Transpose octave down', shortcut: 'Ctrl+↓', action: () => transpose(-12) },
-      { label: 'Flip horizontally', action: () => transform((list) => flipHorizontal(list)) },
-      { label: 'Flip vertically', action: () => transform((list) => flipVertical(list)) },
-      { separator: true },
-      { label: 'Arpeggiate…', shortcut: 'Alt+A', action: () => arpDialog() },
-      { label: 'Strum…', shortcut: 'Alt+S', action: () => strumDialog() },
-      { label: 'Chop…', shortcut: 'Alt+U', action: () => chopDialog() },
-      { label: 'Flam', action: () => transform((list) => flam(list, { offset: Math.min(0.5, (snap() || 1) / 4) })) },
-      { label: 'Articulate', submenu: [
-        { label: 'Staccato (50%)', action: () => transform((list) => articulate(list, 0.5)) },
-        { label: 'Short (25%)', action: () => transform((list) => articulate(list, 0.25)) },
-        { label: 'Tenuto (90%)', action: () => transform((list) => articulate(list, 0.9)) },
-      ] },
-      { label: 'Snap pitches to scale', disabled: !S.scale, action: () => transform((list) => snapToScale(list, S.scale.root, SCALES[S.scale.name])) },
-      { label: 'Limit to range…', action: () => limitDialog() },
-      { separator: true },
-      { label: 'Randomize velocity', shortcut: 'Alt+R', action: () => randomize() },
-      { label: 'Humanize timing', action: () => humanize() },
-      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = noteBounds(list).peak; if (!(max > 0)) return; for (const n of list) n.v = clampVelocity(n.v / max); }) },
-      { label: 'Fade in (velocity)', action: () => transform((list) => velocityRamp(list, 0.15, noteBounds(list).peak)) },
-      { label: 'Fade out (velocity)', action: () => transform((list) => velocityRamp(list, noteBounds(list).peak, 0.15)) },
-      { label: 'Toggle slide', action: () => edit((list) => { const on = !list.every((n) => n.sl); for (const n of list) { if (on) n.sl = true; else delete n.sl; } }) },
-      { label: 'Reset pan, fine pitch and mod X / Y', action: () => edit((list) => { for (const n of list) { delete n.pan; delete n.fine; delete n.mx; delete n.my; } }) },
-      { separator: true },
-      { label: 'Select all', shortcut: 'Ctrl+A', action: () => { S.selection = new Set(notes()); invalidate(); } },
-      { label: 'Deselect', shortcut: 'Ctrl+D', action: () => { S.selection.clear(); invalidate(); } },
-    ]);
-  });
   // slide mode: new notes are slide notes (they bend the notes under them instead of playing)
   const slideBtn = h('button', { class: 'tbtn', 'data-hint': 'Slide — new notes glide the notes already playing to their pitch (FL slide notes)', onClick: () => { S.slide = !S.slide; slideBtn.classList.toggle('on', S.slide); } }, icon('slide'));
   function setGhosts(show, edit = false) {
@@ -699,8 +658,19 @@ export function createPianoRoll(app) {
   }
 
   // ------------------------------------------------------------ note tools
-  // Preserve the quietest MIDI velocities when repairing malformed values.
-  const fixVelocities = (list) => { for (const n of list) n.v = clampVelocity(n.v); };
+  // Validate the proposed result before touching history. Moving or copying
+  // a note must also preserve its original velocity, including zero.
+  const velocity = (v) => Number.isFinite(v) && v >= 0 && v <= 1 ? v : clampVelocity(v);
+  function validEdit(list, replaced = 0) {
+    if (list.length > replaced && notes().length + list.length - replaced > MAX_EDIT_NOTES) {
+      showToast('This edit would create over a million notes. Select a shorter phrase.');
+      return false;
+    }
+    try {
+      for (const n of list) { checkNoteTime(n, BAR()); n.v = velocity(n.v); }
+      return true;
+    } catch (err) { showToast(err.message); return false; }
+  }
   // Note records are flat. Compare values directly, stopping at the first difference.
   const sameNotes = (a, b) => a.length === b.length && a.every((note, i) => {
     const other = b[i];
@@ -755,8 +725,7 @@ export function createPianoRoll(app) {
     if (!target.length || !chan()) return;
     const probe = target.map((n) => ({ ...n }));
     fn(probe);
-    fixVelocities(probe);
-    if (sameNotes(probe, target)) return;
+    if (!validEdit(probe, target.length) || sameNotes(probe, target)) return;
     store.checkpoint();
     // Apply the exact result we compared (including random edits), preserving selection references.
     target.forEach((n, i) => overwriteNote(n, probe[i]));
@@ -778,8 +747,7 @@ export function createPianoRoll(app) {
     try { made = fn(target); }
     catch (err) { messageDialog('Could not edit notes', err.message); return; }
     if (!made || !made.length) return;
-    fixVelocities(made);
-    if (sameNotes(made, target)) return;
+    if (!validEdit(made, target.length) || sameNotes(made, target)) return;
     store.checkpoint();
     removeNotes(target);
     const list = store.notesOf(pat(), chan().id);
@@ -788,71 +756,25 @@ export function createPianoRoll(app) {
     store.normalizePattern(pat());
     updateSpacer(); emitNotes(); invalidate();
   }
-  const RATES = [[0.5, '1/32'], [1, '1/16 (step)'], [2, '1/8'], [4 / 3, '1/8 triplet'], [4, '1/4 (beat)'], [8, '1/2']];
-  const hasNotes = () => (S.selection.size || notes().length) && chan();
-  const arpState = { rate: 1, pattern: 'up', gate: 0.9, octaves: 1 };
-  async function arpDialog() {
-    if (!hasNotes()) return;
-    const v = await formDialog('Arpeggiate', [
-      { key: 'pattern', label: 'Direction', value: arpState.pattern, options: [['up', 'Up'], ['down', 'Down'], ['updown', 'Up and down'], ['downup', 'Down and up'], ['random', 'Random']] },
-      { key: 'rate', label: 'Rate', value: arpState.rate, options: RATES },
-      { key: 'gate', label: 'Gate (note length)', value: arpState.gate, options: [[0.25, '25%'], [0.5, '50%'], [0.75, '75%'], [0.9, '90%'], [1, '100%']] },
-      { key: 'octaves', label: 'Octaves', value: arpState.octaves, options: [[1, '1'], [2, '2'], [3, '3']] },
-    ], 'Arpeggiate', 'Each chord (notes that start together) becomes a run of its notes until the chord ends.');
-    if (!v) return;
-    Object.assign(arpState, v);
-    transform((list) => arpeggiate(list, { ...v, seed: Math.floor(Math.random() * 1e9) }));
-  }
-  const strumState = { spread: 0.5, direction: 'up', taper: 0.15 };
-  async function strumDialog() {
-    if (!hasNotes()) return;
-    const v = await formDialog('Strum', [
-      { key: 'direction', label: 'Direction', value: strumState.direction, options: [['up', 'Up (low note first)'], ['down', 'Down (high note first)']] },
-      { key: 'spread', label: 'Spread (steps)', value: strumState.spread, min: 0, max: 16, step: 0.05 },
-      { key: 'taper', label: 'Velocity taper', value: strumState.taper, options: [[0, 'None'], [0.15, 'Slight'], [0.35, 'Strong']] },
-    ], 'Strum');
-    if (!v) return;
-    Object.assign(strumState, v);
-    transform((list) => strum(list, v));
-  }
-  async function chopDialog() {
-    if (!hasNotes()) return;
-    const v = await formDialog('Chop', [{ key: 'size', label: 'Piece length', value: snap() && snap() <= 8 ? snap() : 1, options: RATES }], 'Chop');
-    if (v) transform((list) => chop(list, v.size));
-  }
-  async function limitDialog() {
-    if (!hasNotes()) return;
-    const keys = Array.from({ length: 97 }, (_, i) => [i + 12, noteName(i + 12)]);
-    const v = await formDialog('Limit to range', [
-      { key: 'lo', label: 'Lowest key', value: 48, options: keys },
-      { key: 'hi', label: 'Highest key', value: 84, options: keys },
-    ], 'Limit', 'Notes outside the range move by octaves until they fit.');
-    if (!v) return;
-    if (v.hi - v.lo < 11) { messageDialog('Limit to range', 'The range must span at least an octave.'); return; }
-    transform((list) => limitRange(list, v.lo, v.hi));
-  }
-  const quantize = (startsOnly = false) => edit((list) => {
-    const q = snap() || 1;
-    for (const n of list) { n.s = Math.max(0, snapRound(n.s, q)); if (!startsOnly) n.l = Math.max(q, snapRound(n.l, q)); }
+  const tools = installPianoTools({
+    button: toolsBtn, store, S, notes, snap, scales: SCALES, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate,
   });
-  // each note lasts until the next note start (chords share the same next start)
-  const legato = () => edit(quickLegato);
-  const transpose = (semis) => edit((list) => {
-    const { low: lo, high: hi } = noteBounds(list);
-    const d = clamp(semis, -lo, PITCHES - 1 - hi);
-    for (const n of list) n.p += d;
-  });
-  const randomize = () => edit((list) => { for (const n of list) n.v = clamp(n.v + (Math.random() * 2 - 1) * 0.15, 0.05, 1); });
-  const humanize = () => edit((list) => { for (const n of list) n.s = Math.max(0, n.s + (Math.random() * 2 - 1) * 0.06); });
   function duplicate() {
     const sel = S.selection.size ? [...S.selection] : [...notes()];
     if (!sel.length || !chan()) return;
-    store.checkpoint();
     const { start: min, end: max } = noteBounds(sel);
     const q = snap() || 1;
     const span = Math.max(q, Math.ceil((max - min) / q - 1e-6) * q);
-    S.selection.clear();
-    for (const n of sel) S.selection.add(store.addNote(pat(), chan().id, { ...n, s: n.s + span, v: clampVelocity(n.v) }));
+    insertCopies(sel, span);
+  }
+  function insertCopies(source, offset) {
+    const copies = source.map((n) => ({ ...n, s: n.s + offset }));
+    if (!validEdit(copies)) return;
+    store.checkpoint();
+    const list = store.notesOf(pat(), chan().id);
+    for (const n of copies) list.push(n);
+    S.selection = new Set(copies);
+    store.normalizePattern(pat());
     updateSpacer(); emitNotes(); invalidate();
   }
 
@@ -940,51 +862,24 @@ export function createPianoRoll(app) {
     } else if (ctrl && key === 'v') {
       if (!S.clipboard.length || !chan()) return;
       handled();
-      store.checkpoint();
       const at = transport.playing ? transport.patternPlayhead().pos : scroller.scrollLeft / S.px;
-      const start = snapFloor(at, snap() || 1);
-      S.selection.clear();
-      for (const c of S.clipboard) S.selection.add(store.addNote(pat(), chan().id, { ...c, s: c.s + start, v: clampVelocity(c.v) }));
-      updateSpacer(); emitNotes(); invalidate();
+      insertCopies(S.clipboard, snapFloor(at, snap() || 1));
     } else if (ctrl && key === 'b') {
       handled();
       duplicate();
-    } else if (ctrl && key === 'q') {
+    } else if (tools.shortcut(e)) {
       handled();
-      quantize();
-    } else if (ctrl && key === 'l') {
-      handled();
-      legato();
-    } else if (ctrl && key === 'g') {
-      handled();
-      transform((list) => glue(list));
-    } else if (e.altKey && key === 'r') {
-      handled();
-      randomize();
-    } else if (e.altKey && !ctrl && key === 'a') {
-      handled();
-      arpDialog();
-    } else if (e.altKey && !ctrl && key === 's') {
-      handled();
-      strumDialog();
-    } else if (e.altKey && !ctrl && key === 'u') {
-      handled();
-      chopDialog();
     } else if (e.key === 'Escape') {
       S.selection.clear(); invalidate();
-    } else if (e.key.startsWith('Arrow') && sel.length) {
+    } else if (e.key.startsWith('Arrow') && (sel.length || e.shiftKey || ctrl) && !e.altKey) {
       handled();
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
-      if (vertical) { transpose((e.key === 'ArrowUp' ? 1 : -1) * (ctrl || e.shiftKey ? 12 : 1)); return; }
-      const sz = snap() || 0.25;
-      const minS = noteBounds(sel).start;
-      const d = e.key === 'ArrowLeft' ? -Math.min(sz, minS) : sz;
-      if (d) { // at the pattern start, ArrowLeft has nothing to do — no undo step for it
-        store.checkpoint();
-        for (const n of sel) n.s += d;
-        store.normalizePattern(pat());
-        updateSpacer(); emitNotes(); invalidate();
-      }
+      if (vertical) { tools.transpose((e.key === 'ArrowUp' ? 1 : -1) * (ctrl ? 12 : 1)); return; }
+      const size = snap() || 0.25;
+      edit((list) => {
+        const d = e.key === 'ArrowLeft' ? -Math.min(size, noteBounds(list).start) : size;
+        for (const n of list) n.s += d;
+      });
     }
   });
 

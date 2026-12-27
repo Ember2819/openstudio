@@ -67,7 +67,7 @@ export function promptDialog(title, value = '', label = '') {
  * A small form. fields: [{ key, label, value, options?: [[value, label], …], min?, max?, step? }] — a select when
  * `options` is given, else a number input. Resolves to { key: value } (numbers stay numbers), or null on cancel.
  */
-export function formDialog(title, fields, okLabel = 'Apply', note = '') {
+export function formDialog(title, fields, okLabel = 'Apply', note = '', preview = null) {
   const inputs = new Map();
   const rows = fields.map((f) => {
     const el = f.options
@@ -77,6 +77,7 @@ export function formDialog(title, fields, okLabel = 'Apply', note = '') {
       if (e.key === 'Enter' && !f.options) { e.preventDefault(); el.closest('.modal').querySelector('.btn.primary').click(); }
       e.stopPropagation();
     });
+    el.name = f.key;
     inputs.set(f.key, el);
     return h('label', { class: 'form-row' }, h('span', {}, f.label), f.options ? h('span', { class: 'select-field' }, el) : el);
   });
@@ -84,15 +85,24 @@ export function formDialog(title, fields, okLabel = 'Apply', note = '') {
     const raw = inputs.get(f.key).value;
     if (f.options) return [f.key, typeof f.value === 'number' ? Number(raw) : raw];
     let v = Number(raw);
-    if (!Number.isFinite(v)) v = f.value;
+    if (!raw.trim() || !Number.isFinite(v)) v = f.value;
     if (f.min != null) v = Math.max(f.min, v);
     if (f.max != null) v = Math.min(f.max, v);
     return [f.key, v];
   }));
-  return modal(title, [note ? h('div', { class: 'form-note' }, note) : null, h('div', { class: 'form-grid' }, rows)], [
+  const grid = h('div', { class: 'form-grid' }, rows);
+  const done = modal(title, [note ? h('div', { class: 'form-note' }, note) : null, grid, preview?.element], [
     { label: 'Cancel', value: () => null },
     { label: okLabel, primary: true, value: read },
   ]);
+  if (preview) {
+    const apply = grid.closest('.modal').querySelector('.btn.primary');
+    const update = () => { apply.disabled = !preview.update(read()); };
+    grid.addEventListener('input', update);
+    grid.addEventListener('change', update);
+    update();
+  }
+  return done;
 }
 
 export function confirmDialog(title, message, okLabel = 'OK') {

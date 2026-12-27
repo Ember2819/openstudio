@@ -93,6 +93,11 @@ export const ACTIONS = [
 /** Shortcuts inside the editors (fixed), so the binding editor can flag clashes; the app-wide ones come from the keymap. */
 const WINDOW_SHORTCUTS = {
   'Alt+R': 'Piano roll: randomize velocity', 'Alt+A': 'Piano roll: arpeggiate', 'Alt+S': 'Piano roll: strum', 'Alt+U': 'Piano roll: chop',
+  'Alt+Q': 'Piano roll: quantize settings', 'Alt+K': 'Piano roll: limit to range', 'Alt+V': 'Piano roll: ghost notes',
+  'Ctrl+Alt+V': 'Piano roll: edit ghosts', 'Ctrl+Alt+Home': 'Piano roll: left resize', 'Shift+D': 'Shorten to grid',
+  'Ctrl+Shift+Left': 'Rotate left', 'Ctrl+Shift+Right': 'Rotate right', 'Shift+Q': 'Quantize start times',
+  'Shift+Up': 'Transpose semitone', 'Shift+Down': 'Transpose semitone', 'Ctrl+G': 'Glue notes / group clips',
+  'Ctrl+L': 'Quick legato / assign mixer track', 'Ctrl+Shift+G': 'Ungroup clips',
   'Alt+Up': 'Channel rack: move channel up', 'Alt+Down': 'Channel rack: move channel down',
   'Ctrl+B': 'Duplicate', 'Ctrl+D': 'Deselect', 'Ctrl+A': 'Select all', 'Ctrl+C': 'Copy', 'Ctrl+X': 'Cut', 'Ctrl+V': 'Paste',
   'Ctrl+Q': 'Quantize', 'Ctrl+Up': 'Transpose octave', 'Ctrl+Down': 'Transpose octave',

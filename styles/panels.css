@@ -143,6 +143,16 @@
 .pr-lane-divider::before { content: ""; width: 100%; height: 1px; background: var(--grid-edge); }
 .pr-lane-divider::after { content: ""; position: absolute; width: 34px; height: 3px; border-radius: 2px; background: var(--text-dim); }
 .pr-lane-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+.pr-preview { min-width: 392px; }
+.pr-preview canvas { display: block; border-radius: var(--radius); }
+.pr-preview > div, .pr-preview-key { display: flex; align-items: center; gap: 6px; }
+.pr-preview > div { margin-top: 6px; justify-content: space-between; font-size: 11px; color: var(--text-2); }
+.pr-preview-key i { width: 13px; height: 7px; border: 1px solid var(--text-2); border-radius: 1px; }
+.pr-preview-key i + i { background-color: var(--accent); border-color: transparent; margin-left: 6px; }
+.pr-preview [hidden] { display: none; }
+.form-grid + .pr-preview { margin-top: 3px; }
+.modal-buttons .btn:disabled { opacity: .55; cursor: default; }
+
 .note-properties { width: 434px; }
 .note-properties .modal-body { padding-top: 3px; padding-bottom: 0; }
 .note-properties > .modal-buttons { display: none; }
