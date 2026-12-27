@@ -5,6 +5,7 @@ import { PARAM_META } from './audio/instruments.js';
 import { EFFECT_DEFS } from './audio/effects.js';
 import { checkPads, defaultPadKey } from './audio/pads.js';
 import { assignSlices } from './audio/slicing.js';
+import { clearFade, FADE_KEYS, FADE_CURVES } from './audio/clipfades.js';
 import { validZones } from './audio/zones.js';
 import { targetValid } from './automation.js';
 import { checkTimeline } from './timeline.js';
@@ -155,7 +156,16 @@ function normalizeClip(c, tracks) {
   if (c.type !== 'audio') return;
   if ('gain' in c) c.gain = number(c.gain, 0, 4, 1);
   if ('pitch' in c) c.pitch = number(c.pitch, -24, 24, 0);
-  for (const key of ['fadeIn', 'fadeOut']) if (key in c) c[key] = number(c[key], 0, c.len, 0);
+  for (const key of FADE_KEYS) {
+    const length = number(c[key], 0, c.len, 0);
+    if (!length) { clearFade(c, key); continue; }
+    c[key] = length;
+    if (!FADE_CURVES.includes(c[key + 'Curve'])) delete c[key + 'Curve'];
+    if (key + 'Tension' in c) c[key + 'Tension'] = number(c[key + 'Tension'], -1, 1, 0);
+    const phase = c[key + 'Range'];
+    if (!Array.isArray(phase) || phase.length !== 2 || !phase.every(Number.isFinite) ||
+        phase[0] < 0 || phase[1] > 1 || phase[0] > phase[1]) delete c[key + 'Range'];
+  }
   if (c.stretch && (!['stretch', 'resample'].includes(c.stretch.mode) || !Number.isFinite(c.stretch.bpm) || c.stretch.bpm < 1 || c.stretch.bpm > 1000)) delete c.stretch;
 }
 

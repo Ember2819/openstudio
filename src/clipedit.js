@@ -4,6 +4,7 @@ import { clamp } from './util.js';
 import { checkClipTime, MAX_STEP } from './timeline.js';
 import { sweepTest } from './sweep.js';
 import { applyTiming, retimeAudio, sourceRange } from './audio/cliprange.js';
+import { splitFades } from './audio/clipfades.js';
 import { TempoMap } from './tempo.js';
 import { remapGroups } from './playlistops.js';
 
@@ -75,13 +76,7 @@ export function sliceClip(store, clip, at) {
   const right = store.addClip({ ...structuredClone(clip), start: at, len: clip.len - into,
     offset: sourceOffset(store, clip, into) });
   clip.len = into;
-  if (clip.type === 'audio') {
-    // Do not copy outer fades onto the new cut.
-    delete clip.fadeOut;
-    delete right.fadeIn;
-    if (clip.fadeIn > clip.len) clip.fadeIn = clip.len;
-    if (right.fadeOut > right.len) right.fadeOut = right.len;
-  }
+  if (clip.type === 'audio') splitFades(clip, right, new TempoMap(store, 'song'));
   return right;
 }
 

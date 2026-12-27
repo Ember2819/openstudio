@@ -170,7 +170,9 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
 
   const solo = playlistSolo(proj);
-  for (const clip of proj.playlist.clips) {
+  for (const original of proj.playlist.clips) {
+    const clip = opts.joins?.has(original) ? opts.joins.get(original) : original;
+    if (!clip) continue;
     // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
     const lo = Math.max(step + over, clip.start);
     const hi = Math.min(stepEnd, clip.start + clip.len);
@@ -490,7 +492,7 @@ export class Transport extends Emitter {
   }
 
   _scheduleStep(step, time, dur, to = null) {
-    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, tempo: this.tempo, lengths: this._lengths, from: this.from, to });
+    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, tempo: this.tempo, lengths: this._lengths, joins: this.playlist?.joins, from: this.from, to });
   }
 
   // -------------------------------------------------------------- recording

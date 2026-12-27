@@ -1,5 +1,6 @@
 // Exercise tempo changes, exact crop boundaries, channel isolation and automation in WebKit.
 (async () => {
+  const { sliceClip } = await import('./src/clipedit.js');
   const { Store } = await import('./src/state.js');
   const { renderSteps } = await import('./src/audio/render.js');
   const { valueToNorm } = await import('./src/automation.js');
@@ -53,6 +54,31 @@
     check('seeking into overlapping fades picks up at the same level', Math.abs(resumed - middle) < 0.01, resumed);
     delete clip.fadeIn;
     delete clip.fadeOut;
+  }
+  {
+    const offset = 0.15;
+    const signal = new AudioBuffer({ length: SR * 2, sampleRate: SR });
+    const pcm = signal.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) pcm[i] = 0.33 + 0.1 * Math.sin(i * 0.43);
+    for (const mode of ['natural', 'resample', 'stretch']) {
+      const graph = new Store();
+      graph.project.bpm = mode === 'natural' ? 120 : 123.5;
+      graph.project.mode = 'song';
+      const sampleId = graph.addSample('Test', new ArrayBuffer(1), signal);
+      const c = graph.addClip({ type: 'audio', sampleId, track: 0, start: 0, len: 11, offset,
+        ...(mode === 'natural' ? {} : { stretch: { mode, bpm: 110 }, reverse: true,
+          fadeIn: 8, fadeOut: 9, fadeInCurve: 'smooth', fadeOutCurve: 'equalPower', fadeInTension: 0.5 }) });
+      const whole = await render(graph, 11);
+      const right = sliceClip(graph, c, 3.125);
+      sliceClip(graph, right, 7.75);
+      graph.emit('playlist');
+      const parts = await render(graph, 11);
+      check(mode + ' fractional cuts are sample-identical to uncut playback',
+        volume(parts, 0.3, 0.8) > 0.01 && parts.length === whole.length && parts.every((v, i) => v === whole[i]));
+      const isolated = await render(graph, 11, { only: new Set([right.id]) });
+      check(mode + ' can still render a single cut independently',
+        volume(isolated, 0.01, 0.3) < 0.00001 && volume(isolated, 0.47, 0.6) > 0.01 && volume(isolated, 1.05, 1.25) < 0.00001);
+    }
   }
   const target = { kind: 'tempo' };
   const auto = s.addAutomation({ name: 'Half tempo', target, value: valueToNorm(s, target, 60), len: 4 });

@@ -1,5 +1,6 @@
 import { clipMuted, playlistSolo } from '../timeline.js';
 import { tempoClips } from '../tempo.js';
+import { audioJoins } from './clipfades.js';
 import { startAudioClip } from './cliptime.js';
 
 // The audio engine schedules a whole recording at its first audible step.
@@ -10,19 +11,23 @@ export function playlistSources(store) {
   const solo = playlistSolo(p);
   const audio = new Map(), notes = new Set();
   if (!p.playlist.clips.length) notes.add(0); // empty-song pattern preview
-  for (const clip of p.playlist.clips) {
+  const joins = audioJoins(p.playlist.clips);
+  for (const original of p.playlist.clips) {
+    const clip = joins.has(original) ? joins.get(original) : original;
+    if (!clip) continue;
     if (clip.type === 'auto' || clipMuted(p, clip, solo)) continue;
     if (clip.type !== 'audio') { notes.add(clip.id); continue; }
     const sample = store.samples.get(clip.sampleId);
     if (!sample?.buffer) continue;
     const mixer = p.playlist.tracks[clip.track]?.mixer ?? 0;
     const key = [mixer, clip.start, clip.offset, clip.len, clip.gain, clip.pitch, clip.reverse,
-      clip.fadeIn, clip.fadeOut, clip.stretch?.mode, clip.stretch?.bpm].join('|');
+      clip.fadeIn, clip.fadeInCurve, clip.fadeInRange, clip.fadeInTension,
+      clip.fadeOut, clip.fadeOutCurve, clip.fadeOutRange, clip.fadeOutTension, clip.stretch?.mode, clip.stretch?.bpm].join('|');
     audio.set(clip.id, { clip, mixer, key, sample });
   }
   const tempo = audio.size ? JSON.stringify([p.bpm, ...tempoClips(store).map(({ clip, auto }) =>
     [clip.start, clip.len, clip.offset, auto.points])]) : null;
-  return { audio, notes, tempo };
+  return { audio, notes, tempo, joins };
 }
 
 /** Replace changed playlist sources without seeking, resetting effects or interrupting a take. */

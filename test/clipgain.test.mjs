@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scheduleClipGain } from '../src/audio/clipgain.js';
+import { clipEnvelope, fadeValue, scheduleClipGain } from '../src/audio/clipgain.js';
 
 function capture(length, opts = {}, gain = 1) {
   const points = [];
@@ -52,4 +52,29 @@ test('shorter sources cannot schedule a gain change beyond the end of the audibl
   const events = capture(0.5, { fadeIn: 6, fadeOut: 2 });
   assert.ok(events.every(([, value]) => value < 0.1));
   assert.equal(events[0][1], 0);
+});
+
+test('curved and tensioned fades follow their absolute phase on playback and seek', () => {
+  for (const curve of ['linear', 'smooth', 'equalPower']) for (const tension of [-1, -0.35, 0, 0.35, 1]) {
+    const opts = { fadeIn: 2.75, fadeInCurve: curve, fadeInTension: tension, fadeOut: 1.75, fadeOutCurve: 'smooth' };
+    for (const into of [0, 0.11, 1.28, 2.7]) {
+      const points = capture(3 - into, { ...opts, into });
+      assert.ok(points.length < 300);
+      for (let i = 0; i < 1000; i++) {
+        const t = (3 - into) * i / 1000;
+        const expected = clipEnvelope(t + into, 3, opts);
+        assert.ok(Math.abs(at(points, t) - expected) < 0.0003, `${curve}, ${tension}, ${t}`);
+      }
+    }
+  }
+});
+
+test('equal-power fades conserve power and a partial fade keeps its shape', () => {
+  for (let i = 0; i <= 100; i++) {
+    const f = (x) => fadeValue(x, 'equalPower');
+    assert.ok(Math.abs(f(i / 100) ** 2 + f(1 - i / 100) ** 2 - 1) < 1e-12);
+  }
+  const points = capture(2, { fadeIn: 2, fadeInRange: [0.3, 0.8], fadeInCurve: 'smooth' });
+  assert.equal(points[0][1], fadeValue(0.3, 'smooth'));
+  assert.ok(Math.abs(at(points, 1) - fadeValue(0.55, 'smooth')) < 0.0003);
 });

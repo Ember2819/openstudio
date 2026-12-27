@@ -31,6 +31,8 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
     ...(until == null ? {} : { until }),
     fadeIn: elapsed(start, Math.min(end, start + (clip.fadeIn || 0))),
     fadeOut: elapsed(Math.max(start, end - (clip.fadeOut || 0)), end),
+    fadeInRange: clip.fadeInRange, fadeInCurve: clip.fadeInCurve, fadeInTension: clip.fadeInTension,
+    fadeOutRange: clip.fadeOutRange, fadeOutCurve: clip.fadeOutCurve, fadeOutTension: clip.fadeOutTension,
     into,
     rate: pitch,
   };

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { sliceClip } from '../src/clipedit.js';
 import { Store } from '../src/state.js';
 import { Transport } from '../src/audio/transport.js';
 import { Engine } from '../src/audio/engine.js';
@@ -126,4 +127,32 @@ test('solo isolates note events but leaves separate unmuted tempo lanes running'
   assert.equal([...channelEvents(store, channel, true, new Map())].length, 2);
   track[0].mute = true;
   assert.equal([...channelEvents(store, channel, true, new Map())].length, 0);
+});
+
+test('an in-place audio cut does not restart a voice, but muting or editing either piece takes effect', (ctx) => {
+  const { store, engine, t, audio, scheduled, stopped } = fixture();
+  ctx.after(() => t.stop());
+  t.play();
+  engine.ctx.currentTime = 0.05;
+  const pieces = () => scheduled.filter((v) => v.audio);
+  const initial = pieces()[0];
+  const right = sliceClip(store, audio, 11.25);
+  store.emit('playlist');
+  assert.deepEqual(pieces(), [initial]);
+  assert.equal(stopped.length, 0);
+  right.mute = true;
+  store.emit('playlist');
+  assert.equal(stopped.length, 1);
+  assert.equal(pieces().length, 2);
+  assert.ok(pieces()[1].end < initial.t0 + 1.5);
+  right.mute = false;
+  store.emit('playlist');
+  assert.equal(pieces().length, 3);
+  assert.ok(pieces().at(-1).end > initial.t0 + 3.9);
+  audio.fadeIn = 6;
+  store.emit('playlist');
+  const count = pieces().length;
+  audio.fadeInCurve = 'smooth';
+  store.emit('playlist');
+  assert.equal(pieces().length, count + 1);
 });
