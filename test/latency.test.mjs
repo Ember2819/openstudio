@@ -4,7 +4,7 @@ import { mixerLatency, alignLink } from '../src/audio/latency.js';
 import { mixerRouting } from '../src/audio/routing.js';
 import { blankProject } from '../src/state.js';
 
-const profile = { compressor: 288, oversample: 192 };
+const profile = { compressor: 288, oversample: 192, crossover: 400 };
 const fx = (type, source) => ({ type, params: { source }, on: true });
 
 test('parallel paths through nested returns and the master wait only for the slowest input', () => {
@@ -23,12 +23,12 @@ test('parallel paths through nested returns and the master wait only for the slo
   assert.equal(t[3].start, t[2].end);
   assert.equal(t[3].end, 960);
   assert.equal(t[0].start, 960);
-  assert.equal(t[0].end, 1248);
+  assert.equal(t[0].end, 1648);
   assert.equal(t[6].end, 0);
   const pass = mixerLatency(m, new Map(), profile, new Set([0, 3]), 8192);
   assert.equal(pass[3].end, 192);
   assert.equal(pass[0].start, 8192);
-  assert.equal(pass[0].end, 8480);
+  assert.equal(pass[0].end, 8880);
 });
 
 test('a sidechain arrives at the appropriate slot, including effects before the key input', () => {

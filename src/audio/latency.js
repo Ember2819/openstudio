@@ -1,11 +1,13 @@
+import { crossoverFrames } from './crossover.js';
+
 // Processing delay is measured in whole frames. Deliberate taps (a room's
 // pre-delay, chorus, echoes, the moving heads of a shifter) stay in the sound.
-export const defaultLatency = (rate) => ({ compressor: Math.floor(rate * 0.006), oversample: 0, feedback: 0 });
+export const defaultLatency = (rate) => ({ compressor: Math.floor(rate * 0.006), oversample: 0, feedback: 0, crossover: crossoverFrames(rate) });
 
 export function effectLatency(type, profile) {
   switch (type) {
-    case 'compressor':
-    case 'multiband': return profile.compressor;
+    case 'compressor': return profile.compressor;
+    case 'multiband': return profile.compressor + (profile.crossover ?? 0);
     case 'distortion': return profile.oversample;
     case 'limiter': return profile.compressor + profile.oversample;
     default: return 0;
@@ -52,7 +54,7 @@ async function measure(rate) {
   const expected = 256 + 2 * tap;
   const second = repeats.findIndex((v, i) => i >= expected - 1 && v > 0.06);
   const extra = Math.max(0, second - expected);
-  return { compressor: offset(0, defaultLatency(rate).compressor), oversample: offset(1, 0), feedback: extra };
+  return { compressor: offset(0, defaultLatency(rate).compressor), oversample: offset(1, 0), feedback: extra, crossover: crossoverFrames(rate) };
 }
 
 export function latencyProfile(rate) {

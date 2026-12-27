@@ -1,4 +1,5 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { crossover, crossoverFrames } from './crossover.js';
 import { createDelay, ECHO_STEPS } from './delay.js';
 import { EQ_TYPES, PEQ_BANDS, EQ_SLOPES, createPeq } from './equalizer.js';
 import { MIXER_TRACKS } from '../limits.js';
@@ -817,24 +818,31 @@ function createShaper(ctx, p) {
   };
 }
 
-/** Three bands split by Linkwitz-Riley crossovers, each through its own compressor, then summed. */
+// Split by subtraction: L + (H − L) + (delayed input − H). Uncompressed
+// bands add back to the exact delayed waveform, even with close crossovers,
+// automation, an internal blend and a parallel dry path in the mixer.
 function createMultiband(ctx, p, delay) {
-  const m = mixer(ctx, delay);
-  const lr = (type) => { const a = ctx.createBiquadFilter(); const b = ctx.createBiquadFilter(); a.type = b.type = type; a.Q.value = b.Q.value = Math.SQRT1_2; a.connect(b); return [a, b]; };
-  const [lowA, lowB] = lr('lowpass');
-  const [midHpA, midHpB] = lr('highpass');
-  const [midLpA, midLpB] = lr('lowpass');
-  const [highA, highB] = lr('highpass');
+  const frames = crossoverFrames(ctx.sampleRate);
+  const m = mixer(ctx, delay || frames + Math.floor(ctx.sampleRate * 0.006));
+  const low = crossover(ctx, m.input, p.lowX);
+  const high = crossover(ctx, m.input, p.highX);
   const comps = [0, 1, 2].map(() => { const c = ctx.createDynamicsCompressor(); c.knee.value = 6; return c; });
   const gains = [0, 1, 2].map(() => ctx.createGain());
-  m.input.connect(lowA); lowB.connect(comps[0]);
-  m.input.connect(midHpA); midHpB.connect(midLpA); midLpB.connect(comps[1]);
-  m.input.connect(highA); highB.connect(comps[2]);
+  const subtract = (from, to) => {
+    const inverse = ctx.createGain();
+    inverse.gain.value = -1;
+    from.connect(inverse).connect(to);
+  };
+  low.output.connect(comps[0]);
+  high.output.connect(comps[1]);
+  subtract(low.output, comps[1]);
+  alignLink(ctx, null, m.input, comps[2], frames);
+  subtract(high.output, comps[2]);
   comps.forEach((c, i) => c.connect(gains[i]).connect(m.wet));
   m.wet.connect(m.output);
   const apply = () => {
-    lowA.frequency.value = lowB.frequency.value = midHpA.frequency.value = midHpB.frequency.value = p.lowX;
-    midLpA.frequency.value = midLpB.frequency.value = highA.frequency.value = highB.frequency.value = Math.max(p.highX, p.lowX * 1.5);
+    low.tune(p.lowX);
+    high.tune(p.highX);
     for (const c of comps) {
       c.threshold.value = p.threshold;
       c.ratio.value = p.ratio;
@@ -844,10 +852,15 @@ function createMultiband(ctx, p, delay) {
     // no automatic makeup: below the threshold the bands sum back to the input; the band gains are the makeup
     const auto = compressorMakeupDb(p.threshold, 6, p.ratio);
     [p.low, p.mid, p.high].forEach((db, i) => { gains[i].gain.value = Math.pow(10, (db - auto) / 20); });
-    m.setMix(p.mix);
+    m.dry.gain.value = 1 - p.mix;
+    m.wet.gain.value = p.mix;
   };
   apply();
-  return { input: m.input, output: m.output, dynamics: comps, set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return {
+    input: m.input, output: m.output, dynamics: comps,
+    set(k, v) { p[k] = v; apply(); },
+    dispose() { low.dispose(); high.dispose(); },
+  };
 }
 
 export function createEffect(ctx, type, params, instance = '', delay = 0) {
