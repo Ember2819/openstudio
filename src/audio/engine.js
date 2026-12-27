@@ -580,11 +580,14 @@ export class Engine {
     if (opts.rates) for (const change of opts.rates) src.playbackRate.setValueAtTime(change.rate, t + change.time);
     const g = ctx.createGain();
     scheduleClipGain(g.gain, t, length, gain, opts);
-    src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).source);
+    // Audition through the monitor input so an unrelated solo or a song
+    // loop cannot silence the clip editor. The master fader still applies.
+    const preview = mixer === 'preview';
+    src.connect(g).connect(preview ? this.track(0).input : this.track(mixer in this.store.project.mixer ? mixer : 0).source);
     const end = Math.min(t + length, opts.until ?? Infinity);
     if (opts.rates || end < t + length) { src.start(t, offset); src.stop(end); }
     else src.start(t, offset, length * rate);
-    const v = { nodes: [src], out: g, t0: t, end: end + 0.02, audio: true, release() {} };
+    const v = { nodes: [src], out: g, t0: t, end: end + 0.02, audio: true, preview, release() {} };
     this.voices.add(v);
     return v;
   }
@@ -595,7 +598,7 @@ export class Engine {
    * one. Notes are left to ring out as before.
    */
   cutAudio(when, fade = 0.005) {
-    for (const v of this.voices) if (v.audio && v.end > when) fadeVoice(v, when, fade);
+    for (const v of this.voices) if (v.audio && !v.preview && v.end > when) fadeVoice(v, when, fade);
   }
 
   cutPlaylist(ids, when, fade = 0.005) {

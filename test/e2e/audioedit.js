@@ -116,5 +116,71 @@
     near(first().gain * 0.25, 10 ** (-1 / 20)) && near(second().gain / first().gain, oldBalance));
   s.undo();
   ok('group normalization has one undo', first().gain == null && second().gain === oldBalance);
+  key('d', 'KeyD', { ctrlKey: true });
+  const editor = (selector = '') => document.querySelector('.ac-body ' + selector);
+  const control = (key) => editor('[name=' + key + ']');
+  const change = (name, value) => {
+    const el = control(name);
+    if (el.type === 'checkbox') el.checked = value; else el.value = value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const open = async () => { pointer('dblclick', 12 * px, 34); await settle(); };
+  const exit = async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    await settle();
+  };
+  const original = s.snapshot();
+  await open();
+  ok('double-click opens audio clip properties with exact trims', control('start').value === '1:1' && control('len').valueAsNumber === 36);
+  change('offset', 49);
+  ok('an offset past the recording cannot be applied or previewed', editor('.primary').disabled && editor('.ac-play').disabled);
+  change('offset', 0.5);
+  change('gain', -3);
+  change('pitch', -2.5);
+  change('fadeIn', 3);
+  change('fadeInCurve', 'smooth');
+  change('fadeInTension', -33);
+  change('reverse', true);
+  change('mode', 'stretch');
+  change('bpm', 90);
+  ok('changing the playback mode recalculates the visible trim and both fade units',
+    control('len').valueAsNumber === 27 && control('fadeIn').valueAsNumber === 2.25 && editor('.ac-fade-time').textContent === '281.25 ms');
+  const dialog = document.querySelector('.ac-dialog .modal-body');
+  ok('the editor and both sets of controls fit without sideways scrolling', dialog.scrollWidth <= dialog.clientWidth + 1 &&
+    editor('.ac-fields').scrollWidth <= editor('.ac-fields').clientWidth + 1);
+  editor('.ac-play').click();
+  await settle();
+  const voice = Array.from(a.engine.voices).at(-1);
+  ok('preview plays the draft while the project and transport stay untouched',
+    voice && !voice.clipId && !editor('.ac-needle').hidden && !a.transport.playing && original === s.snapshot());
+  a.engine.cutAudio(a.engine.ctx.currentTime);
+  ok('a song loop does not cut the clip editor audition', voice.preview && voice.cutAt == null);
+  await exit();
+  ok('Escape cuts only the preview and leaves no edit', !editor() && voice?.cutAt != null && original === s.snapshot());
+  drag(8 * px, 34, 0, 0);
+  key('Enter', 'Enter');
+  await settle();
+  change('start', '0:0');
+  ok('invalid musical positions are flagged before commit', editor('.primary').disabled && control('start').getAttribute('aria-invalid') === 'true');
+  change('start', '2:1.25');
+  change('len', 11.125);
+  change('pitch', 2.123);
+  change('gain', -96);
+  change('reverse', true);
+  editor('.primary').click();
+  await settle();
+  ok('Enter opens the selected clip for exact musical placement', !editor() && first().start === 16.25 &&
+    first().len === 11.125 && first().pitch === 2.123 && first().gain === 0 && first().reverse);
+  s.undo();
+  ok('the whole clip properties edit has one undo', s.snapshot() === original);
+  await open();
+  change('gain', 3);
+  second().gain = 0.9;
+  s.emit('playlist');
+  editor('.primary').click();
+  await settle();
+  ok('a concurrent project edit cannot be overwritten by the draft', first().gain == null && second().gain === 0.9 &&
+    editor('.ac-status').textContent.includes('Project changed'));
+  await exit();
   return log.join('\n');
 })()

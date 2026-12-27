@@ -94,6 +94,6 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
   const buffer = (warp || Math.abs(speed - 1) > 1e-4) && engine.stretchedBuffer
     ? engine.stretchedBuffer(sample, speed, warp) : sample.buffer;
   const voice = engine.playAudio(buffer, mixer, when, sourceOffset, time, clip.gain ?? 1, options);
-  if (voice && typeof voice === 'object') voice.clipId = clip.id;
+  if (voice && !voice.preview && typeof voice === 'object') voice.clipId = clip.id;
   return voice;
 }

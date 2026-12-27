@@ -4,11 +4,10 @@ import { icon } from './icons.js';
 import { clipColors } from './clipcolors.js';
 import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
-import { promptDialog, formDialog, messageDialog } from './dialog.js';
+import { promptDialog, messageDialog } from './dialog.js';
 import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
-import { applyTiming, retimeAudio } from '../audio/cliprange.js';
-import { watchProject } from '../projectio.js';
-import { guessLoopBpm } from '../audio/stretch.js';
+import { applyTiming } from '../audio/cliprange.js';
+import { audioClipEditor } from './audioclip.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
 import { sizeCanvas, roundRect } from './draw.js';
@@ -998,6 +997,7 @@ export function createPlaylist(app) {
     const type = typeOf(hit);
     if (type === 'pattern') { store.selectPattern(hit.pat); wm.get('rack').show(); }
     else if (type === 'auto') app.actions.openAutomation(hit.autoId);
+    else if (type === 'audio') { handles.clear(); audioClipEditor(app, hit); }
   });
 
   function showClipMenu(c, x, y) {
@@ -1029,22 +1029,10 @@ export function createPlaylist(app) {
       items.push({ label: 'Edit automation…', action: () => app.actions.openAutomation(c.autoId) }, { separator: true });
     } else if (type === 'audio') {
       items.push(
+        { label: 'Audio clip properties…', shortcut: 'Enter', action: () => audioClipEditor(app, c) },
         { label: 'Edit sample…', action: () => app.actions.editSample(c.sampleId, { kind: 'clip', clip: c.id }) },
         ...handles.items(c),
         { label: 'Reverse', checked: !!c.reverse, action: () => { store.checkpoint(); if (c.reverse) delete c.reverse; else c.reverse = true; store.emit('playlist'); } },
-        { label: c.pitch ? `Pitch (${c.pitch > 0 ? '+' : ''}${c.pitch} st)…` : 'Pitch…', action: async () => {
-          const v = await formDialog('Clip pitch', [{ key: 'st', label: 'Semitones (length stays the same)', value: c.pitch ?? 0, min: -24, max: 24, step: 0.1 }], 'Set');
-          if (!v) return;
-          store.checkpoint();
-          const st = Math.round(v.st * 10) / 10;
-          if (st) c.pitch = st; else delete c.pitch;
-          store.emit('playlist');
-        } },
-        { label: 'Follow the project tempo', submenu: [
-          { label: 'Off (play as recorded)', checked: !c.stretch, action: () => tempoFollow(c, null) },
-          { label: 'Stretch (keep the pitch)…', checked: c.stretch?.mode === 'stretch', action: () => tempoFollow(c, 'stretch') },
-          { label: 'Resample (pitch follows)…', checked: c.stretch?.mode === 'resample', action: () => tempoFollow(c, 'resample') },
-        ] },
         { separator: true },
       );
     }
@@ -1068,30 +1056,6 @@ export function createPlaylist(app) {
       { label: 'Delete', shortcut: 'Del', action: () => { store.checkpoint(); store.project.playlist.clips = clips().filter((k) => !S.selection.has(k.id)); S.selection.clear(); store.emit('playlist'); } },
     );
     showMenu(items, x, y);
-  }
-
-  async function tempoFollow(c, mode) {
-    if (!mode && !c.stretch) return;
-    const unchanged = watchProject(store);
-    let stretch = null, fit;
-    if (mode) {
-      const buf = store.samples.get(c.sampleId)?.buffer ?? await app.engine.ensureSample(c.sampleId);
-      if (!buf) { showToast('Could not decode this recording.'); return; }
-      const guess = c.stretch?.bpm ?? guessLoopBpm(buf.duration, BAR() / 4, store.project.bpm);
-      const v = await formDialog(mode === 'stretch' ? 'Stretch to the project tempo' : 'Resample to the project tempo', [
-        { key: 'bpm', label: 'Source tempo (BPM)', value: guess, min: 20, max: 400, step: 0.01 },
-        { key: 'range', label: 'Source range', value: 'trim', options: [['trim', 'Keep current trim'], ['full', 'Whole recording']] },
-      ], 'Apply', mode === 'stretch' ? 'The recording follows the song tempo and keeps its pitch.' : 'The pitch changes as the song speeds up or slows down.');
-      if (!v) return;
-      stretch = { mode, bpm: v.bpm };
-      if (v.range === 'full') fit = buf.duration;
-    }
-    if (!clips().includes(c) || !unchanged()) { showToast('Project changed. Check the clip and try again.'); return; }
-    try {
-      const next = retimeAudio(c, transport.songTempo, { stretch, fit });
-      store.transaction(() => applyTiming(c, next));
-      store.emit('playlist');
-    } catch (err) { showToast(err.message); }
   }
 
   /** Clone the clip's pattern and point the clip at the clone so it can be edited independently. */
@@ -1262,7 +1226,11 @@ export function createPlaylist(app) {
     }
     const sel = clips().filter((c) => S.selection.has(c.id));
     const removeSelection = () => { store.project.playlist.clips = clips().filter((c) => !S.selection.has(c.id)); S.selection.clear(); store.emit('playlist'); };
-    if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (e.key === 'Enter' && !ctrl && !e.altKey && !e.shiftKey && !e.repeat &&
+      (e.target === root || e.target === scroller) && sel.length === 1 && typeOf(sel[0]) === 'audio') {
+      handled();
+      audioClipEditor(app, sel[0]);
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (!sel.length) return;
       handled();
       store.checkpoint();

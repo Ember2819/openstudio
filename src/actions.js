@@ -74,6 +74,7 @@ const SHORTCUTS = [
     ['Click / Double-click', 'Jump to / rename a marker'],
     ['Double-click', 'Clear the loop region (on the ruler)'],
     ['Right-click', 'Clip menu (on a clip title)'],
+    ['Enter / Double-click', 'Audio clip properties and audition'],
     ['Shift+F', 'Show or hide audio clip fades and gain'],
     ['Alt+Click', 'Reset a fade, curve or gain handle'],
     ['Ctrl+Drag', 'Bend one side of a crossfade'],
