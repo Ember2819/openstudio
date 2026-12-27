@@ -101,7 +101,7 @@ export function createMixer(app) {
           { label: 'None', checked: !m().group, action: () => setGroup(null) },
           ...Array.from({ length: GROUPS }, (_, g) => ({ label: `Group ${g + 1}`, swatch: GROUP_COLORS[g], checked: m().group === g + 1, action: () => setGroup(g + 1) })),
         ] }] : []),
-        { label: 'Reset', action: () => { store.checkpoint(); delete m().master; Object.assign(m(), { vol: 0.8, pan: 0, mute: false, solo: false, fx: m().fx.map(() => null), sends: {} }); engine.syncFx(i); store.emit('mixer'); } },
+        { label: 'Reset', action: () => { store.resetMixer(i); engine.syncFx(i); store.emit('mixer'); } },
       ], e.clientX, e.clientY);
     });
 

@@ -551,6 +551,19 @@ export class Store extends Emitter {
     }
   }
 
+  /** Restore one insert or the whole mixer, keeping names, colors and instrument assignments. */
+  resetMixer(track = null) {
+    this.checkpoint();
+    this.removeBindings((t) => t.kind === 'fx' && (track == null || t.track === track));
+    this.project.mixer.forEach((m, i) => {
+      if (track != null && track !== i) return;
+      Object.assign(m, { vol: 0.8, pan: 0, mute: false, solo: false, fx: m.fx.map(() => null), sends: {} });
+      delete m.master;
+      delete m.group;
+      delete m.bus;
+    });
+  }
+
   replaceEffect(track, slot, effect) {
     const fx = this.project.mixer[track].fx;
     if (fx[slot]?.type !== effect?.type) {

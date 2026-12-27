@@ -19,7 +19,7 @@ export function installAudioRecording(app) {
   rec.setMonitor = async (track) => {
     monitorTrack = track;
     rec.monitorTrack = track;
-    rec.monitor(track == null ? null : engine.track(track).input);
+    rec.monitor(track == null ? null : engine.track(track).source);
     await sync();
   };
 

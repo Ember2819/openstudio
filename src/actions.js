@@ -355,14 +355,7 @@ export function createActions(app) {
     },
 
     resetMixer() {
-      store.checkpoint();
-      store.removeBindings((t) => t.kind === 'fx');
-      for (const m of store.project.mixer) {
-        Object.assign(m, { vol: 0.8, pan: 0, mute: false, solo: false, fx: m.fx.map(() => null), sends: {} });
-        delete m.master;
-        delete m.group;
-        delete m.bus;
-      }
+      store.resetMixer();
       app.engine.syncAll();
       store.emit('mixer');
       store.emit('mixerSelection');

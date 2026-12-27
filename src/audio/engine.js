@@ -5,6 +5,7 @@ import { pickZones } from './zones.js';
 import { playSoundfont } from './soundfont.js';
 import { createEffect, loadEffectWorklets, compressorMakeupDb } from './effects.js';
 import { faderToGain, channelGain, ROOT_NOTE } from '../util.js';
+import { mixerRouting } from './routing.js';
 import { MIXER_TRACKS } from '../state.js';
 
 let sharedSoundfont = null;
@@ -65,6 +66,9 @@ export class Engine {
     this.ctx = ctx;
     this.offline = typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
     this.tracks = [];
+    this.routing = { keys: new Map(), solo: null };
+    this.levels = new WeakMap();
+    this.session = store.session;
     this.channelNodes = new Map();
     this.voices = new Set();
     this.exclusive = new Map();
@@ -82,7 +86,15 @@ export class Engine {
     this.syncAll();
 
     this.unsubscribe = [
-      store.on('project', () => this.syncAll()),
+      store.on('project', () => {
+        if (store.session !== this.session) {
+          this.session = store.session;
+          this.killAll();
+          this._releaseEffects();
+          this.levels = new WeakMap();
+        }
+        this.syncAll();
+      }),
       store.on('channels', () => this.syncChannels()),
       store.on('channelMix', () => this.syncChannels()),
       store.on('mixer', () => this.syncMixer()),
@@ -92,6 +104,13 @@ export class Engine {
 
   dispose() {
     this.unsubscribe.forEach((off) => off());
+    this._releaseEffects();
+  }
+
+  _releaseEffects() {
+    for (const inst of this.fxInstances.values()) this._dropFx(inst);
+    this.fxInstances.clear();
+    this.stepped.clear();
   }
 
   ensure() {
@@ -103,6 +122,7 @@ export class Engine {
     const c = this.ctx;
     const t = {
       index: i,
+      source: c.createGain(), // direct channel and playlist signals, separate from incoming sends
       input: c.createGain(),
       pan: c.createStereoPanner(),
       fader: c.createGain(),
@@ -122,7 +142,7 @@ export class Engine {
       t.split.connect(t.aL, 0);
       t.split.connect(t.aR, 1);
     }
-    t.input.connect(t.pan);
+    t.source.connect(t.input).connect(t.pan);
     return t;
   }
 
@@ -166,8 +186,8 @@ export class Engine {
 
   _buildTrack(i) {
     const t = this._newStrip(i);
-    t.toMaster = this.store.project.mixer[i]?.master !== false;
-    if (t.toMaster) t.gate.connect(this.tracks[0].input);
+    t.direct = this.ctx.createGain();
+    t.gate.connect(t.direct).connect(this.tracks[0].input);
     this.tracks[i] = t;
     this._rebuildFxChain(i);
     this._applyStrip(i);
@@ -182,7 +202,8 @@ export class Engine {
 
   _rebuildFxChain(i) {
     if (this._stripIdle(i)) return;
-    const t = this.track(i);
+    if (!this.tracks[i]) { this._buildTrack(i); return; }
+    const t = this.tracks[i];
     const slots = this.store.project.mixer[i].fx;
     t.input.disconnect();
     for (const n of t.fxNodes) n.output.disconnect();
@@ -192,6 +213,7 @@ export class Engine {
       const key = `${i}:${k}`;
       let inst = this.fxInstances.get(key);
       if (!slot) {
+        this.stepped.delete(key);
         if (inst) { this._dropFx(inst); this.fxInstances.delete(key); }
         return;
       }
@@ -205,7 +227,6 @@ export class Engine {
           if (inst.applied[name] !== value) { inst.fx.set(name, value); inst.applied[name] = value; }
         }
       }
-      if (inst.fx.key) this._wireKey(i, inst);
       if (inst.fx.onStep) this.stepped.set(key, inst); else this.stepped.delete(key);
       if (!slot.on) { this.stepped.delete(key); return; } // bypassed
       tail.connect(inst.fx.input);
@@ -220,17 +241,14 @@ export class Engine {
     if (!inst) return;
     inst.fx.set(key, value);
     inst.applied[key] = value;
-    if (key === 'source' && inst.fx.key) this._wireKey(track, inst);
+    if (key === 'source' && inst.fx.key) this.syncMixer();
   }
 
   /**
    * Feed a sidechain effect's key input from the mixer track named by its `source` parameter (that track's output,
    * after its fader). Skipped when it would make a loop (the keyed track feeding its own key source).
    */
-  _wireKey(track, inst) {
-    const src = Math.round(inst.applied.source ?? 0);
-    const ok = src > 0 && src < MIXER_TRACKS && src !== track && !this.store.wouldCycle(src, track);
-    const want = ok ? src : null;
+  _wireKey(inst, want) {
     if (inst.keyFrom === want) return;
     if (inst.keyFrom != null) { try { this.tracks[inst.keyFrom]?.gate.disconnect(inst.fx.key); } catch { /* already gone */ } }
     inst.keyFrom = want;
@@ -251,43 +269,50 @@ export class Engine {
   }
 
   syncAll() {
+    this.routing = mixerRouting(this.store.project.mixer);
     for (let i = 0; i < MIXER_TRACKS; i++) this._rebuildFxChain(i);
     for (const c of this.store.project.playlist.clips) if (c.type === 'audio') this.ensureSample(c.sampleId);
-    this.syncMixer();
+    this.syncMixer(this.routing);
     this.syncChannels();
   }
 
-  syncMixer() {
+  syncMixer(routing = mixerRouting(this.store.project.mixer)) {
     const mixer = this.store.project.mixer;
-    const anySolo = mixer.some((m, i) => i > 0 && m.solo);
-    this._anySolo = anySolo;
+    this.routing = routing;
     mixer.forEach((m, i) => { if (!this._stripIdle(i)) this._applyStrip(i); });
     this._applyChannelMuting();
     this._syncRouting();
   }
 
+  // A newly connected node must start at its actual level. Fading from unity
+  // leaks muted audio into the opening frames and corrupts offline measurements.
+  _level(param, value, smooth = 0.01) {
+    if (this.levels.get(param) === value) return;
+    if (this.offline || !this.levels.has(param)) param.setValueAtTime(value, this.ctx.currentTime);
+    else param.setTargetAtTime(value, this.ctx.currentTime, smooth);
+    this.levels.set(param, value);
+  }
+
   _applyStrip(i) {
     const t = this.track(i);
     const m = this.store.project.mixer[i];
-    const anySolo = this._anySolo ?? this.store.project.mixer.some((x, k) => k > 0 && x.solo);
-    const now = this.ctx.currentTime;
-    t.pan.pan.setTargetAtTime(m.pan, now, 0.01);
-    t.fader.gain.setTargetAtTime(faderToGain(m.vol), now, 0.01);
-    const audible = i === 0 || (!m.mute && (!anySolo || m.solo));
-    t.gate.gain.setTargetAtTime(audible ? 1 : 0, now, 0.01);
+    const { solo } = this.routing;
+    const output = !solo || solo.outputs.has(i);
+    const input = !solo || solo.inputs.has(i);
+    this._level(t.pan.pan, m.pan);
+    this._level(t.fader.gain, faderToGain(m.vol));
+    this._level(t.source.gain, input ? 1 : 0);
+    this._level(t.gate.gain, !m.mute && (i === 0 || input || output) ? 1 : 0);
+    if (t.direct) this._level(t.direct.gain, output && m.master !== false ? 1 : 0);
   }
 
   _syncRouting() {
-    const now = this.ctx.currentTime;
+    const { keys, solo } = this.routing;
+    for (const [key, inst] of this.fxInstances) {
+      if (inst.fx.key && inst.keyFrom !== keys.get(key)) this._wireKey(inst, null);
+    }
     const want = new Set();
     this.store.project.mixer.forEach((m, i) => {
-      // "route to master" (FL's default) can be switched off, e.g. for an insert that only feeds a bus
-      const t = i > 0 ? this.tracks[i] : null;
-      if (t && t.toMaster !== (m.master !== false)) {
-        if (t.toMaster) t.gate.disconnect(this.tracks[0].input);
-        else t.gate.connect(this.tracks[0].input);
-        t.toMaster = m.master !== false;
-      }
       for (const [dest, level] of Object.entries(m.sends || {})) {
         const key = `${i}:${dest}`;
         want.add(key);
@@ -299,7 +324,8 @@ export class Engine {
           entry = { from: i, node };
           this.sendNodes.set(key, entry);
         }
-        entry.node.gain.setTargetAtTime(faderToGain(level), now, 0.01);
+        const live = !solo || solo.outputs.has(i) || solo.inputs.has(Number(dest));
+        this._level(entry.node.gain, live ? faderToGain(level) : 0);
       }
     });
     for (const [key, entry] of this.sendNodes) {
@@ -307,6 +333,10 @@ export class Engine {
       this.tracks[entry.from]?.gate.disconnect(entry.node);
       entry.node.disconnect();
       this.sendNodes.delete(key);
+    }
+    for (const [key, source] of keys) {
+      const inst = this.fxInstances.get(key);
+      if (inst?.fx.key) this._wireKey(inst, source);
     }
   }
 
@@ -317,13 +347,15 @@ export class Engine {
       const inst = this.fxInstances.get(key);
       if (inst) this._dropFx(inst);
       this.fxInstances.delete(key);
+      this.stepped.delete(key);
     }
-    this._rebuildFxChain(track);
+    this.syncFx(track);
   }
 
   /** Rebuild effect chain for one track (after slot add/remove/bypass). */
   syncFx(track) {
     this._rebuildFxChain(track);
+    this.syncMixer();
   }
 
   _channelNode(ch) {
@@ -337,16 +369,15 @@ export class Engine {
   }
 
   syncChannels() {
-    const now = this.ctx.currentTime;
     const ids = new Set();
     for (const ch of this.store.project.channels) {
       ids.add(ch.id);
       const n = this._channelNode(ch);
-      n.gain.gain.setTargetAtTime(channelGain(ch.vol), now, 0.01);
-      n.pan.pan.setTargetAtTime(ch.pan, now, 0.01);
+      this._level(n.gain.gain, channelGain(ch.vol));
+      this._level(n.pan.pan, ch.pan);
       if (n.mixer !== ch.mixer) {
         n.mute.disconnect();
-        n.mute.connect(this.track(ch.mixer).input);
+        n.mute.connect(this.track(ch.mixer).source);
         n.mixer = ch.mixer;
       }
       this._decodeSampleFor(ch);
@@ -360,12 +391,11 @@ export class Engine {
   _applyChannelMuting() {
     const chs = this.store.project.channels;
     const anySolo = chs.some((c) => c.solo);
-    const now = this.ctx.currentTime;
     for (const ch of chs) {
       const n = this.channelNodes.get(ch.id);
       if (!n) continue;
       const audible = !ch.mute && (!anySolo || ch.solo);
-      n.mute.gain.setTargetAtTime(audible ? 1 : 0, now, 0.005);
+      this._level(n.mute.gain, audible ? 1 : 0, 0.005);
     }
   }
 
@@ -430,7 +460,7 @@ export class Engine {
       g.gain.setValueAtTime(gain, t + Math.max(0, length - 0.006));
       g.gain.linearRampToValueAtTime(0, t + length);
     }
-    src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).input);
+    src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).source);
     src.start(t, offset, length * rate);
     const v = { nodes: [src], out: g, end: t + length + 0.02, audio: true, release() {} };
     this.voices.add(v);
