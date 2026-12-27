@@ -23,9 +23,9 @@ function note({ pos, len, key, ch, vel = 100, pan = 64, fine = 120, flags = 0x40
 }
 
 /** A 60-byte (FL 21) playlist item. */
-function item({ pos, len, track, pattern = null, channel = null, start = -1, end = -1, muted = false }) {
+function item({ pos, len, track, pattern = null, channel = null, start = -1, end = -1, muted = false, group = 0 }) {
   const index = pattern != null ? 20480 + pattern : channel;
-  const head = [...u32(pos), ...u16(20480), ...u16(index), ...u32(len), ...u16(499 - track), ...u16(0), ...u16(0x78), ...u16(muted ? 0x2000 : 0x40), ...u32(0), ...i32(start), ...i32(end)];
+  const head = [...u32(pos), ...u16(20480), ...u16(index), ...u32(len), ...u16(499 - track), ...u16(group), ...u16(0x78), ...u16(muted ? 0x2000 : 0x40), ...u32(0), ...i32(start), ...i32(end)];
   return [...head, ...new Array(28).fill(0)];
 }
 
@@ -240,4 +240,93 @@ test('FLP arrangement lanes beyond 125 stay separate through import and save', (
     store.load(store.serialize());
     assert.equal(store.project.playlist.clips[1].track, index);
   }
+});
+
+// Append events without passing a large record as a function argument list.
+function withEvents(flp, ...events) {
+  const b = Buffer.concat([flp, ...events.map((e) => Buffer.from(e))]);
+  b.writeUInt32LE(b.length - 22, 18);
+  return b;
+}
+
+test('choosing an arrangement retains cue positions, clip groups and its initial meter through save', () => {
+  const data = withEvents(buildFlp(),
+    ev(65, 1), ev(148, 0), ev(205, utf16('Pattern marker')),
+    ev(99, 1), ev(241, utf16('Short edit')),
+    ev(148, 0x08000000), ev(33, 3), ev(34, 4), ev(205, utf16('Start')),
+    ev(148, 120), ev(205, utf16('Break')),
+    ev(148, 0x08000000 + 288), ev(33, 6), ev(34, 8),
+    ev(233, [0, 1, 2].flatMap((track) => item({ track, pos: track * 72, len: 96, pattern: 1, group: track < 2 ? 97 : 95 }))));
+  const f = parseFlp(data);
+  const s = new Store();
+  assert.equal(importFlp(s, f).arrangement, 0);
+  assert.deepEqual(s.project.markers, []);
+  const report = importFlp(s, f, { arrangement: 1 });
+  assert.equal(report.arrangementName, 'Short edit');
+  assert.equal(report.meterChanges, 1);
+  assert.equal(report.markers, 3);
+  assert.deepEqual(s.project.timeSig, [3, 4]);
+  const fresh = new Store();
+  fresh.load(s.serialize());
+  assert.deepEqual(fresh.project.markers.map((m) => [m.step, m.name]), [[0, 'Start · 3/4'], [5, 'Break'], [12, '6/8']]);
+  const [a, b, c] = fresh.project.playlist.clips;
+  assert.ok(a.group && a.group === b.group);
+  assert.equal(c.group, undefined, 'a singleton group is dropped');
+  const before = s.snapshot();
+  assert.throws(() => importFlp(s, f, { arrangement: 2 }), /arrangement/);
+  assert.equal(s.snapshot(), before);
+});
+
+test('mixer stand-ins keep their original slot and enabled state', () => {
+  const f = parseFlp(withEvents(buildFlp(), ev(225, [...mixerRecord(1, 0, 0, 0), ...mixerRecord(1, 0, 1, 2)])));
+  const fx = f.inserts[1].fx;
+  fx[2].plugin = 'Fruity Reeverb 2';
+  const store = new Store();
+  importFlp(store, f);
+  const rack = store.project.mixer[1].fx;
+  assert.equal(rack[0].on, false);
+  assert.equal(rack[1], null);
+  assert.equal(rack[2].on, true);
+});
+
+test('corrupt FLP chunks and incomplete events do not become partial projects', () => {
+  const source = buildFlp();
+  assert.throws(() => parseFlp(source.subarray(0, -1)), /truncated/);
+  for (const fragment of [[64], [1], [130, 0, 0], [193, 0x80], [193, 3, 55], [196, 128, 128, 128, 128, 128, 0]]) {
+    assert.throws(() => parseFlp(withEvents(source, fragment)), /Incomplete|Invalid/);
+  }
+});
+
+test('a large pattern parses without spilling a note block onto the call stack', () => {
+  const count = 200000;
+  const block = Buffer.alloc(24 * count);
+  const f = parseFlp(withEvents(buildFlp(), ev(65, 9), [224, ...varint(block.length)], block));
+  assert.equal(f.patterns.at(-1).notes.length, count);
+});
+
+test('nested and cyclic layers only trigger each child once and stay in the supported note range', () => {
+  const f = parseFlp(buildFlp());
+  f.channels[2].layer.push(2, 0);
+  const n = f.patterns[0].notes.at(-1);
+  Object.assign(n, { key: 130, pan: 180, fine: 255 });
+  const store = new Store();
+  importFlp(store, f);
+  const notes = store.currentPattern.notes[store.project.channels[0].id];
+  assert.deepEqual(notes.map((n) => n.p), [72, 127]);
+  assert.equal(notes[1].pan, 1);
+  assert.equal(notes[1].fine, 120);
+  const before = store.snapshot();
+  f.ppq = 1;
+  n.pos = 0xffffffff;
+  assert.throws(() => importFlp(store, f), /timeline/);
+  assert.equal(store.snapshot(), before);
+});
+
+test('disabled audio channels keep their clips muted after removal from the rack', () => {
+  const flp = parseFlp(buildFlp());
+  const channel = flp.channels.find((c) => c.kind === 'audio');
+  channel.enabled = false;
+  const store = new Store();
+  importFlp(store, flp, { samples: new Map([[channel.sample, { name: 'Clap.wav', data: new ArrayBuffer(8) }]]) });
+  assert.equal(store.project.playlist.clips.find((c) => c.type === 'audio').mute, true);
 });
