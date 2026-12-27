@@ -27,6 +27,19 @@
   for (let i = 0; i < tone.length; i++) tone.getChannelData(0)[i] = Math.sin(2 * Math.PI * 220 * i / SR) / 4;
   const id = s.addSample('220 Hz', new ArrayBuffer(1), tone);
   const clip = s.addClip({ type: 'audio', sampleId: id, track: 0, start: 0, len: 6 });
+  {
+    const original = await render(s, 6);
+    clip.fadeIn = clip.fadeOut = 6;
+    const faded = await render(s, 6);
+    const seek = await render(s, 6, { from: 3 });
+    const reference = volume(original, 0.37, 0.39);
+    const middle = volume(faded, 0.37, 0.39) / reference;
+    const resumed = volume(seek, 0.005, 0.02) / reference;
+    check('overlapping full-length fades meet at a quarter of the original gain', Math.abs(middle - 0.25) < 0.01, middle);
+    check('seeking into overlapping fades picks up at the same level', Math.abs(resumed - middle) < 0.01, resumed);
+    delete clip.fadeIn;
+    delete clip.fadeOut;
+  }
   const target = { kind: 'tempo' };
   const auto = s.addAutomation({ name: 'Half tempo', target, value: valueToNorm(s, target, 60), len: 4 });
   s.addClip({ type: 'auto', autoId: auto.id, track: 2, start: 2, len: 4 });

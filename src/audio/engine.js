@@ -1,5 +1,6 @@
 import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample, playWavetable, reversed, PARAM_META } from './instruments.js';
 import { SoundFont } from './sf2.js';
+import { scheduleClipGain } from './clipgain.js';
 import { wsola } from './stretch.js';
 import { pickZones } from './zones.js';
 import { playSoundfont } from './soundfont.js';
@@ -505,22 +506,7 @@ export class Engine {
     src.playbackRate.value = rate;
     if (opts.rates) for (const change of opts.rates) src.playbackRate.setValueAtTime(change.rate, t + change.time);
     const g = ctx.createGain();
-    const into = opts.into || 0;
-    const fi = opts.fadeIn || 0;
-    const fo = opts.fadeOut || 0;
-    const total = into + length; // where this segment ends inside the clip
-    // gain at a time inside the clip: fade-in ramp × fade-out ramp
-    const at = (x) => gain * (fi > 0 ? Math.min(1, x / fi) : 1) * (fo > 0 ? Math.min(1, Math.max(0, (total - x) / fo)) : 1);
-    g.gain.setValueAtTime(fi > 0 && into < fi ? at(into) : gain, t);
-    if (fi > 0 && into < fi) g.gain.linearRampToValueAtTime(gain * (fo > 0 ? Math.min(1, (total - fi) / fo) : 1), t + (fi - into));
-    const foStart = Math.max(into, total - fo);
-    if (fo > 0 && foStart < total) {
-      g.gain.setValueAtTime(at(foStart), t + (foStart - into));
-      g.gain.linearRampToValueAtTime(0, t + length);
-    } else {
-      g.gain.setValueAtTime(gain, t + Math.max(0, length - 0.006));
-      g.gain.linearRampToValueAtTime(0, t + length);
-    }
+    scheduleClipGain(g.gain, t, length, gain, opts);
     src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).source);
     if (opts.rates) { src.start(t, offset); src.stop(t + length); }
     else src.start(t, offset, length * rate);
