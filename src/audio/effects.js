@@ -1,4 +1,6 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { hashSeed, rng } from '../random.js';
+
 const pct = (v) => `${Math.round(v * 100)}%`;
 
 export const EFFECT_DEFS = {
@@ -10,7 +12,7 @@ export const EFFECT_DEFS = {
       { key: 'damp', label: 'Damping', min: 0, max: 1, def: 0.45, fmt: pct },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3, fmt: pct },
     ],
-    create: (ctx, p) => createReverb(ctx, p),
+    create: (ctx, p, instance) => createReverb(ctx, p, instance),
   },
   delay: {
     name: 'Delay',
@@ -314,9 +316,24 @@ function mixer(ctx) {
   return { input, output, dry, wet, setMix };
 }
 
+// Share immutable impulse data between repeated render passes. At 96 kHz
+// an eight second stereo room occupies about 6 MiB. Bound the cache by
+// actual sample bytes and do not retain the contexts or ConvolverNodes.
+const rooms = new Map();
+const ROOM_BYTES = 24 * 1024 * 1024;
+let roomBytes = 0;
+
 /** Synthetic stereo room impulse: pre-delay, a few early reflections, then a damped exponential noise tail. */
-function impulse(ctx, rt60, damp, pre = 0.02) {
+function impulse(ctx, instance, rt60, damp, pre = 0.02) {
   const sr = ctx.sampleRate;
+  const key = [instance, sr, rt60, damp, pre].join('|');
+  if (rooms.has(key)) {
+    const buf = rooms.get(key);
+    rooms.delete(key);
+    rooms.set(key, buf);
+    return buf;
+  }
+  const random = rng(hashSeed('room:' + instance)).next;
   const len = Math.floor(sr * (rt60 + pre + 0.1));
   const buf = ctx.createBuffer(2, len, sr);
   for (let c = 0; c < 2; c++) {
@@ -327,31 +344,40 @@ function impulse(ctx, rt60, damp, pre = 0.02) {
       const t = (i - start) / sr;
       const env = Math.pow(10, (-3 * t) / rt60); // -60 dB at rt60
       const coef = 1 - damp * 0.96 * Math.min(1, 0.15 + t / rt60);
-      lp += ((Math.random() * 2 - 1) - lp) * coef;
+      lp += ((random() * 2 - 1) - lp) * coef;
       const fadeIn = Math.min(1, t / 0.012);
       d[i] = lp * env * fadeIn * 0.9;
     }
     for (let k = 0; k < 8; k++) {
-      const at = start + Math.floor((0.004 + Math.random() * 0.055) * sr);
-      if (at < len) d[at] += (Math.random() < 0.5 ? -1 : 1) * 0.5 * Math.pow(0.8, k);
+      const at = start + Math.floor((0.004 + random() * 0.055) * sr);
+      if (at < len) d[at] += (random() < 0.5 ? -1 : 1) * 0.5 * Math.pow(0.8, k);
     }
+  }
+  rooms.set(key, buf);
+  roomBytes += buf.length * 8;
+  while (roomBytes > ROOM_BYTES) {
+    const first = rooms.keys().next().value;
+    roomBytes -= rooms.get(first).length * 8;
+    rooms.delete(first);
   }
   return buf;
 }
 
-function createReverb(ctx, p) {
+function createReverb(ctx, p, instance) {
   const m = mixer(ctx);
   const conv = ctx.createConvolver();
   m.input.connect(conv).connect(m.wet).connect(m.output);
   let rebuildTimer = null;
-  const rebuild = () => { conv.buffer = impulse(ctx, p.size, p.damp, p.pre); };
+  const rebuild = () => { conv.buffer = impulse(ctx, instance, p.size, p.damp, p.pre); };
   rebuild();
   m.setMix(p.mix);
   return {
     input: m.input, output: m.output,
     set(key, v) {
+      if (p[key] === v) return;
       p[key] = v;
       if (key === 'mix') m.setMix(v);
+      else if (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) rebuild();
       else { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 120); }
     },
     dispose() { clearTimeout(rebuildTimer); },
@@ -902,7 +928,7 @@ function createMultiband(ctx, p) {
   return { input: m.input, output: m.output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
-export function createEffect(ctx, type, params) {
+export function createEffect(ctx, type, params, instance = '') {
   const def = EFFECT_DEFS[type];
-  return def.create(ctx, { ...defaultEffectParams(type), ...params });
+  return def.create(ctx, { ...defaultEffectParams(type), ...params }, instance);
 }

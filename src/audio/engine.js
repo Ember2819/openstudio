@@ -1,4 +1,5 @@
 import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample, playWavetable, reversed, PARAM_META } from './instruments.js';
+import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
 import { scheduleClipGain } from './clipgain.js';
 import { wsola } from './stretch.js';
@@ -258,7 +259,7 @@ export class Engine {
       }
       if (!inst || inst.type !== slot.type) {
         if (inst) this._dropFx(inst);
-        inst = { type: slot.type, fx: createEffect(this.ctx, slot.type, slot.params), applied: { ...slot.params } };
+        inst = { type: slot.type, fx: createEffect(this.ctx, slot.type, slot.params, key), applied: { ...slot.params } };
         this.fxInstances.set(key, inst);
       } else {
         // keep the live effect in step with the project (undo/redo, loading)
@@ -619,6 +620,7 @@ export class Engine {
       }
     }
     let v = null;
+    if (this.offline) selectRenderChannel(this.ctx, ch.id);
     if (ch.type === 'drum') v = playDrum(this.ctx, dest, ch.voice, t, vel, pitch - ROOT_NOTE + semis, ch.params);
     else if (ch.type === 'synth') {
       // portamento and mono / legato (808 glides): the channel remembers its last note
@@ -668,7 +670,9 @@ export class Engine {
       v.noteEnd = t + dur;
       v.pitchAbs = pitch + semis;
       this.voices.add(v);
-      if (this.voices.size > MAX_VOICES) this._stealVoices();
+      // The offline queue contains future starts. Never silence an
+      // earlier note because many strikes are scheduled in a later step.
+      if (!this.offline && this.voices.size > MAX_VOICES) this._stealVoices();
     }
     return v;
   }
@@ -720,13 +724,13 @@ export class Engine {
     return p;
   }
 
-  _pruneVoices() {
+  pruneVoices() {
     const now = this.ctx.currentTime;
     for (const v of this.voices) if (v.end < now) this.voices.delete(v);
   }
 
   _stealVoices() {
-    this._pruneVoices();
+    this.pruneVoices();
     const now = this.ctx.currentTime;
     while (this.voices.size > MAX_VOICES) {
       const oldest = this.voices.values().next().value;
@@ -794,5 +798,5 @@ export class Engine {
     return t.peak;
   }
 
-  get voiceCount() { this._pruneVoices(); return this.voices.size; }
+  get voiceCount() { this.pruneVoices(); return this.voices.size; }
 }

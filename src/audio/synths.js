@@ -1,5 +1,6 @@
 // Synth engines. Each play function: (ctx, dest, pitch, t, dur, vel, semis, params) -> voice
 //   voice = { nodes: AudioScheduledSourceNode[], out: GainNode, end, release(t) }   dur === Infinity -> held until release()
+import { hashSeed, rng } from '../random.js';
 import { midiToFreq } from '../util.js';
 import { noise, setWave, harmonicWave, saturationCurve, clamp, dbToGain } from './dsp.js';
 
@@ -353,7 +354,7 @@ export function playOrgan(ctx, dest, pitch, t, dur, vel, semis, p) {
  * the pluck position along the string (0.05 near the bridge = thin and nasal, 0.5 = hollow). Tuned with an
  * all-pass fractional delay, so it is in tune up to the top of the keyboard.
  */
-export function karplusStrong(sr, freq, { decay = 2, bright = 0.6, damp = 0.4, pick = 0.2, velocity = 0.8, seconds } = {}) {
+export function karplusStrong(sr, freq, { decay = 2, bright = 0.6, damp = 0.4, pick = 0.2, velocity = 0.8, seconds, random = Math.random } = {}) {
   const N = sr / freq;
   const w0 = (2 * Math.PI * freq) / sr;
 
@@ -384,7 +385,7 @@ export function karplusStrong(sr, freq, { decay = 2, bright = 0.6, damp = 0.4, p
   for (let i = 0; i < M; i++) line[i] = i < apex ? i / apex : (M - i) / (M - apex);
   const bv = clamp(bright + (velocity - 0.6) * 0.3, 0, 1);
   const grit = 0.1 + 0.5 * bv;
-  for (let i = 0; i < M; i++) line[i] += grit * (Math.random() * 2 - 1);
+  for (let i = 0; i < M; i++) line[i] += grit * (random() * 2 - 1);
   const fc = Math.min(freq * (1.5 + 30 * bv * bv), sr * 0.45);
   const k = 1 - Math.exp((-2 * Math.PI * fc) / sr);
   for (let pass = 0; pass < 2; pass++) { // two one-pole stages (12 dB/oct), each run twice round so it wraps cleanly
@@ -421,7 +422,7 @@ function pluckBuffer(ctx, freq, p, vel) {
   const key = [ctx.sampleRate, freq.toFixed(2), p.decay, p.bright, p.damp, p.pick, bucket].join('|');
   let buf = pluckCache.get(key);
   if (buf) { pluckCache.delete(key); pluckCache.set(key, buf); return buf; }
-  const data = karplusStrong(ctx.sampleRate, freq, { ...p, velocity: [0.3, 0.6, 0.95][bucket] });
+  const data = karplusStrong(ctx.sampleRate, freq, { ...p, velocity: [0.3, 0.6, 0.95][bucket], random: rng(hashSeed(key)).next });
   buf = ctx.createBuffer(1, data.length, ctx.sampleRate);
   buf.getChannelData(0).set(data);
   pluckCache.set(key, buf);

@@ -65,6 +65,7 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
     let next = first;
     const lengths = new Map();
     function schedule() {
+      engine.pruneVoices();
       const limit = Math.min(next + 4, steps);
       for (; next < limit; next++) {
         const pos = Math.max(next, from);

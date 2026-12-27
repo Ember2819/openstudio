@@ -3,7 +3,7 @@ import {
   noteBounds, quantizeNotes, rotateNotes, discardLengths, humanizeNotes, arpeggiate, strum, chop, flam,
   snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical,
 } from '../notetools.js';
-import { rng } from '../agent/music/theory.js';
+import { rng } from '../random.js';
 import { notePreview } from './notepreview.js';
 import { showMenuBelow } from './menu.js';
 import { showToast } from './toast.js';
