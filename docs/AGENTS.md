@@ -168,6 +168,25 @@ to fit all keys and returns when you clear the slices. An explicit root has to f
 The result includes the actual root and exact slice starts. Use `toPattern: true` to
 replace that channel's notes in the selected pattern in the same undo step.
 
+### Map a sampled instrument
+
+`set_zones` replaces a sampler's map in one undo. Use `sample` for a project sample
+or `path` to import a recording. Use MIDI numbers or studio pitch labels for the root
+and key limits. Velocity limits run from 0 to 1, inclusive. Overlapping zones sound
+together. A gap selects the closest available layer.
+
+```json
+{"channel":"Keys","zones":[{"sample":4,"root":"C5","velocityMax":0.49},{"sample":7,"root":"C5","velocityMin":0.5}]}
+```
+
+Explicit values take priority over [DirectWave-style filename tags](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/DirectWave.htm)
+and [WAV sampler and instrument fields](https://elm-chan.org/junk/adpcm/RIFF_NEW.pdf#page=16).
+For example, `Keys_C5+KG4-E5+V64-127.wav` plays from G4 to E5 at velocities 64–127
+with C5 as MIDI 60. Only root, key and velocity tags are used. Set `useMetadata` to
+`false` to skip tags and WAV fields. Untagged names like `Keys_C4.wav` follow scientific
+octave numbering (C4 is MIDI 60), with pitch detection to disambiguate the octave.
+Unspecified key ranges meet halfway between roots. Send `clear: true` to return to one sample.
+
 ### Build and edit a drum kit
 
 `add_channel` with `{"type":"pads"}` loads synthesized drums on A1–A16 and leaves B1–B16

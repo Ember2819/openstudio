@@ -1,3 +1,5 @@
+import { sampleMapping } from './zonemetadata.js';
+
 // Sampler multi-sample zones: several samples on one channel, each covering a key range (and optionally a velocity
 // range) and played relative to its own root key — how sampled pianos, strings and drum kits are built
 // (FL Studio's DirectWave / FPC). A zone is { sampleId, root, lo, hi, vlo?, vhi? } with keys as MIDI numbers.
@@ -128,16 +130,19 @@ export function guessBufferRoot(name, buffer, fallback = 60) {
 }
 
 /** Share one analysis per sample in a batch and let the transport run between large groups. */
-export function zoneRootReader() {
+export function zoneReader({ metadata = true } = {}) {
   const roots = new Map();
   let start = performance.now();
-  return async (sample, buffer) => {
+  return async (sample, load, root) => {
     if (performance.now() - start > 24) {
       await new Promise((resolve) => setTimeout(resolve, 0));
       start = performance.now();
     }
-    if (!roots.has(sample)) roots.set(sample, guessBufferRoot(sample.name, buffer));
-    return roots.get(sample);
+    const { name, zone } = sampleMapping(sample, metadata);
+    if (root != null) return { ...zone, root };
+    if (zone.root != null) return zone;
+    if (!roots.has(sample)) roots.set(sample, guessBufferRoot(name, sample.buffer ?? await load()));
+    return { ...zone, root: roots.get(sample) };
   };
 }
 
@@ -157,13 +162,36 @@ function inferredRoot(name, heard, fallback) {
  * Give zones key ranges from their roots: each zone reaches halfway to its neighbours, the lowest down to key 0 and
  * the highest up to 127. Zones that share a root (velocity layers) share the range. Returns new zone objects.
  */
-export function spreadZones(zones) {
+function defaultRanges(zones) {
   const roots = [...new Set(zones.map((z) => z.root))].sort((a, b) => a - b);
-  const range = new Map(roots.map((r, i) => [r, {
+  return new Map(roots.map((r, i) => [r, {
     lo: i === 0 ? 0 : Math.floor((roots[i - 1] + r) / 2) + 1,
     hi: i === roots.length - 1 ? 127 : Math.floor((r + roots[i + 1]) / 2),
   }]));
-  return zones.map((z) => ({ ...z, ...range.get(z.root) })).sort((a, b) => a.root - b.root || (a.vlo ?? 0) - (b.vlo ?? 0));
+}
+
+const byRoot = (a, b) => a.root - b.root || (a.vlo ?? 0) - (b.vlo ?? 0);
+
+/** Explicitly re-map all keys from the roots. */
+export function spreadZones(zones) {
+  const ranges = defaultRanges(zones);
+  return zones.map((z) => ({ ...z, ...ranges.get(z.root) })).sort(byRoot);
+}
+
+/** Fill missing endpoints without reordering (the agent matches entries by index). */
+export function fillZoneRanges(zones) {
+  const ranges = defaultRanges(zones);
+  return zones.map((z) => ({ ...ranges.get(z.root), ...z }));
+}
+
+/** Adding more files can split the old auto-map, but keep hand-edited ranges. */
+export function appendZones(existing, added) {
+  const old = defaultRanges(existing);
+  const previous = existing.map(({ lo, hi, ...z }) => {
+    const defaults = old.get(z.root);
+    return lo === defaults.lo && hi === defaults.hi ? z : { ...z, lo, hi };
+  });
+  return fillZoneRanges([...previous, ...added]).sort(byRoot);
 }
 
 /**

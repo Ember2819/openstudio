@@ -44,6 +44,14 @@ export class Emitter {
 
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 // FL Studio convention: MIDI 60 is C5.
+const SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+/** Parse a named key using the studio's octave labels. The caller sets the allowed range. */
+export function noteNumber(name) {
+  const m = /^([A-Ga-g])([#b♯♭]?)(-?\d+)$/.exec(String(name).trim());
+  if (!m) return null;
+  const acc = m[2] === '#' || m[2] === '♯' ? 1 : m[2] ? -1 : 0;
+  return Number(m[3]) * 12 + SEMITONE[m[1].toUpperCase()] + acc;
+}
 export const noteName = (p) => NAMES[p % 12] + Math.floor(p / 12);
 export const isBlackKey = (p) => [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
 export const midiToFreq = (p) => 440 * Math.pow(2, (p - 69) / 12);

@@ -2,7 +2,7 @@ import { COLOR, PITCH, bool, choice, int, num, obj, ref, str, arr } from '../sch
 import { channelOf, checkParam, edit, fail, noteName, parsePitch, pickByName, round } from '../helpers.js';
 import { watchProject } from '../../projectio.js';
 import { assignSlices, sampleOnsets, equalSlices } from '../../audio/slicing.js';
-import { spreadZones, validZones, zoneRootReader } from '../../audio/zones.js';
+import { fillZoneRanges, validZones, zoneReader } from '../../audio/zones.js';
 import { channelInfo } from '../describe.js';
 import { DRUM_KIT, PARAM_META, ENGINE_PRESETS, ENGINES, DRUM_VOICES, defaultParams } from '../../audio/instruments.js';
 import { ROLES } from '../music/styles.js';
@@ -326,7 +326,7 @@ export const tools = [
   {
     name: 'set_zones',
     title: 'Set sampler zones',
-    description: 'Make a sampler channel multi-sample (sampled pianos, strings, kits): each zone plays its own sample from its own root key over a key range, optionally only within a velocity range (layers). Leave root out to take it from the file name (checked against the detected pitch); leave lo / hi out and the ranges meet halfway between roots. Replaces the zones; clear removes them.',
+    description: 'Make a sampler channel multi-sample (sampled pianos, strings, kits): each zone plays its own sample from its own root key over a key range, optionally only within a velocity range (layers). Unspecified keys and velocities use DirectWave filename tags (C5 = 60) and WAV instrument fields. Remaining roots use note names (C4 = 60, checked by pitch) or audio detection. Other key ranges meet halfway between roots. Replaces the zones; clear removes them.',
     inputSchema: obj({
       channel: ref('Sampler channel'),
       zones: arr(obj({
@@ -338,6 +338,7 @@ export const tools = [
         velocityMin: num('Lowest velocity 0-1 this zone plays', { minimum: 0, maximum: 1 }),
         velocityMax: num('Highest velocity 0-1', { minimum: 0, maximum: 1 }),
       }), 'The zones'),
+      useMetadata: bool('Read key and velocity tags and WAV instrument fields (default true). Explicit zone values always win.'),
       clear: bool('Remove the zones (back to one sample)'),
     }, ['channel']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Set sampler zones' },
@@ -352,32 +353,22 @@ export const tools = [
       if (!a.clear) {
         if (!a.zones?.length) fail('Give zones, or clear');
         zones = [];
-        const readRoot = zoneRootReader();
+        const read = zoneReader({ metadata: a.useMetadata !== false });
         for (const [i, z] of a.zones.entries()) {
           if (z.path && !imports.has(z.path)) imports.set(z.path, await readSample(app, z.path, project));
           const sample = z.path ? imports.get(z.path) : store.samples.get(z.sample);
           if (!sample) fail(`zones[${i}] needs sample (an id from import_sample) or path`);
-          let root = z.root === undefined ? null : parsePitch(z.root);
-          if (root == null) {
-            const buf = sample.buffer ?? await app.engine.ensureSample(z.sample);
-            checkProject(app, project);
-            root = await readRoot(sample, buf);
-            checkProject(app, project);
-          }
-          const zone = { sampleId: z.path ? 0 : z.sample, root };
+          const root = z.root === undefined ? null : parsePitch(z.root);
+          const mapping = await read(sample, () => app.engine.ensureSample(z.sample), root);
+          checkProject(app, project);
+          const zone = { sampleId: z.path ? 0 : z.sample, ...mapping };
           if (z.lo !== undefined) zone.lo = parsePitch(z.lo);
           if (z.hi !== undefined) zone.hi = parsePitch(z.hi);
           if (z.velocityMin !== undefined) zone.vlo = z.velocityMin;
           if (z.velocityMax !== undefined) zone.vhi = z.velocityMax;
           zones.push(zone);
         }
-        // ranges that weren't given meet halfway between roots
-        const spread = new Map(spreadZones(zones).map((z) => [z.root, z]));
-        for (const zone of zones) {
-          const defaults = spread.get(zone.root);
-          zone.lo ??= defaults.lo;
-          zone.hi ??= defaults.hi;
-        }
+        zones = fillZoneRanges(zones);
         if (!validZones(zones)) fail('Each zone needs lo <= hi, keys 0-127 and velocities 0-1');
       }
       checkProject(app, project);

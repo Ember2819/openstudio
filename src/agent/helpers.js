@@ -1,4 +1,4 @@
-import { noteName, COLORS, MAX_PITCH } from '../util.js';
+import { noteName, noteNumber, COLORS, MAX_PITCH } from '../util.js';
 import { MIXER_TRACKS, PLAYLIST_TRACKS } from '../state.js';
 
 export { MAX_PITCH };
@@ -7,19 +7,14 @@ export { MAX_PITCH };
 export class ToolError extends Error {}
 export const fail = (message) => { throw new ToolError(message); };
 
-const NOTE_RE = /^([A-Ga-g])([#b♯♭]?)(-?\d+)$/;
-const SEMITONE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-
 /** 60, "60" or "C5" -> 60. OpenStudio's octave naming: MIDI 60 is C5. */
 export function parsePitch(v) {
   let p;
   if (typeof v === 'number') p = v;
   else if (typeof v === 'string' && /^\d+$/.test(v.trim())) p = Number(v);
   else {
-    const m = NOTE_RE.exec(String(v).trim());
-    if (!m) fail(`"${v}" is not a pitch: use a MIDI number or a note name like C5, F#4, Bb3`);
-    const acc = m[2] === '#' || m[2] === '♯' ? 1 : m[2] ? -1 : 0;
-    p = Number(m[3]) * 12 + SEMITONE[m[1].toUpperCase()] + acc;
+    p = noteNumber(v);
+    if (p == null) fail(`"${v}" is not a pitch: use a MIDI number or a note name like C5, F#4, Bb3`);
   }
   if (!Number.isInteger(p) || p < 0 || p > MAX_PITCH) fail(`Pitch ${v} is outside the piano roll range (0-${MAX_PITCH}, C0-G10)`);
   return p;

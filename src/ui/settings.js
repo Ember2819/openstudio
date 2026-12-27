@@ -2,7 +2,7 @@ import { h, noteName, rgba } from '../util.js';
 import { acceptsAudio, droppedAudio } from '../samples.js';
 import { showToast } from './toast.js';
 import { assignSlices, sampleOnsets, equalSlices } from '../audio/slicing.js';
-import { spreadZones, zoneRootReader } from '../audio/zones.js';
+import { appendZones, spreadZones, zoneReader } from '../audio/zones.js';
 import { icon } from './icons.js';
 import { createDrumPads } from './drumpads.js';
 import { instrumentControls } from './instrumentcontrols.js';
@@ -250,19 +250,17 @@ export function createSettings(app) {
     const previous = JSON.stringify(ch);
     const files = await actions.prepareSamples(input);
     if (!files.length || store.channel(ch.id) !== ch) return;
-    const readRoot = zoneRootReader();
-    const zones = ch.zones?.map((z) => ({ ...z })) ?? [];
-    if (!zones.length && ch.sampleId != null) {
+    const read = zoneReader();
+    const added = [];
+    if (!ch.zones?.length && ch.sampleId != null) {
       // the sample already loaded becomes the first zone
       const s = store.samples.get(ch.sampleId);
-      const b = await engine.ensureSample(ch.sampleId).catch(() => null);
       const original = ch.unslicedRoot ?? ch.rootPitch ?? 60;
-      const root = original !== 60 || !s ? original : await readRoot(s, b);
-      zones.push({ sampleId: ch.sampleId, root });
+      if (s) added.push({ sampleId: ch.sampleId, ...await read(s, () => engine.ensureSample(ch.sampleId), original === 60 ? null : original) });
     }
-    const roots = [];
+    const additions = [];
     for (const file of files) {
-      roots.push(await readRoot(file, file.buffer));
+      additions.push(await read(file));
       if (store.channel(ch.id) !== ch) return;
     }
     if (JSON.stringify(ch) !== previous || files.some((f) => f.id != null && store.samples.get(f.id)?.buffer !== f.buffer)) {
@@ -272,12 +270,12 @@ export function createSettings(app) {
     store.transaction(() => {
       files.forEach((f, i) => {
         const sampleId = f.id ?? store.addSample(f.name, f.data, f.buffer);
-        zones.push({ sampleId, root: roots[i] });
+        added.push({ sampleId, ...additions[i] });
       });
-      ch.sampleId ??= zones[0].sampleId;
+      ch.sampleId ??= added[0].sampleId;
       if (!ch.zones && files.length > 1 && /^Sampler( \d+)?$/.test(ch.name)) ch.name = files[0].name.replace(/[\s_-]*[a-g](#|b)?-?\d?\.[^.]+$/i, '') || ch.name;
       assignSlices(ch, null);
-      setZones(ch, spreadZones(zones));
+      setZones(ch, appendZones(ch.zones ?? [], added));
     });
   }
 
