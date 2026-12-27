@@ -1,5 +1,6 @@
 import { COLOR, PITCH, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, round, MAX_PITCH } from '../helpers.js';
+import { editSteps } from './steps.js';
 import { PAGE, readPage } from '../read.js';
 import { patternInfo } from '../describe.js';
 import { noteBounds, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
@@ -217,6 +218,7 @@ export const tools = [
       return { pattern: pat.id, channel: ch.id, steps: cells.length, hits: pat.notes[ch.id].length, bars: pat.bars };
     },
   },
+  editSteps,
   {
     name: 'remove_notes',
     title: 'Remove notes',

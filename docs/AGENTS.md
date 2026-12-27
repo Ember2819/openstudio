@@ -99,8 +99,16 @@ are making, so the tools write music that is in key and in time, and measure wha
 Each **step** is a sixteenth note. A bar has `beats × 16 / beatUnit` steps (16 in 4/4, 12 in 3/4 or 6/8).
 `compose` and `build_song` scale their 16-division templates to the current bar. For custom accents and groupings
 use `set_notes` or `set_steps`. The builder adds section markers by default. Set `markers` to false to skip them.
-Pitches are MIDI numbers
-or note names in OpenStudio's octave naming, where **MIDI 60 = C5**. Channels, patterns, clips and automations are
+To change only part of a sequence, use `edit_steps`. Positions are zero-based and `to` is exclusive. This
+request delays the existing hi-hat hits by a tenth of a step and makes them progressively louder. Rests stay empty.
+
+```json
+{"channel": "Hat", "from": 0, "to": 16, "set": {"shift": 0.1, "velocity": 0.3}, "rampTo": {"velocity": 0.8}}
+```
+
+Use `action: "mute"` to keep a hit's settings, `"unmute"` to restore it, `"paint"` to fill every step in the range,
+or `"erase"` to delete the hits. A shift keeps rolls inside their original step and trims gates at the pattern end.
+Pitch moves chords together within MIDI bounds. Pitches are MIDI numbers or note names in OpenStudio's octave naming, where **MIDI 60 = C5**. Channels, patterns, clips and automations are
 referred to by id (channels and patterns also by unique name).
 
 | Area | Tools |
@@ -110,7 +118,7 @@ referred to by id (channels and patterns also by unique name).
 | Transport | `transport` (play, pause, stop, seek by step or bar, status) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, presets of the five built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler), `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
-| Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (step-sequencer grid strings), `remove_notes`, `transform_notes` (transpose, shift, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
+| Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (transpose, shift, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track` (incl. `toMaster`), `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `update_automation`, `remove_automation` |

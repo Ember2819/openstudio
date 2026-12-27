@@ -111,6 +111,10 @@ try {
   ] });
   await must('set_steps', { channel: 'Kick', grid: 'x...x...x...x...' });
   await must('set_steps', { channel: 'Hat', grid: '..x...x...x...x.' });
+  const hats = await must('edit_steps', { channel: 'Hat', from: 2, to: 15, set: { velocity: 0.25, shift: 0.15 }, rampTo: { velocity: 0.7 } });
+  const hatNotes = (await must('get_pattern', { pattern, channel: 'Hat' })).channels[0].notes;
+  ok('step graph edits retain the spaces in the grid', hats.occupiedSteps === 4 && hatNotes.length === 4 &&
+    hatNotes[0].start === 2.15 && hatNotes[0].velocity === 0.25 && hatNotes.at(-1).velocity === 0.7);
   await must('add_clips', { clips: [{ type: 'pattern', pattern, track: 0, start: 0, length: 64 }] });
   await must('set_effect', { track: 6, type: 'reverb', params: { mix: 0.25 } });
   await must('create_automation', { target: { kind: 'mixer', track: 6, param: 'vol' }, length: 64, points: [{ step: 0, value: 0.4 }, { step: 64, value: 0.8 }] });
