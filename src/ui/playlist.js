@@ -1,4 +1,4 @@
-import { h, clamp, rgba, COLORS } from '../util.js';
+import { h, clamp, rgba, COLORS, fmtDb } from '../util.js';
 import { acceptsAudio, droppedAudio, droppedId } from '../samples.js';
 import { icon } from './icons.js';
 import { clipColors } from './clipcolors.js';
@@ -14,7 +14,7 @@ import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
 import { sizeCanvas, roundRect } from './draw.js';
 import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
-import { drawWaveform } from './peaks.js';
+import { createClipHandles } from './cliphandles.js';
 import { curveAt, describeTarget } from '../automation.js';
 import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
 import { keymap } from '../keymap.js';
@@ -102,12 +102,13 @@ export function createPlaylist(app) {
   }, icon('pattern'), selPatLabel, icon('chevronDown'));
   const selectionStatus = h('span', { class: 'pl-selection', role: 'status' });
 
+  const handles = createClipHandles(app, S, invalidate);
   const toolbar = h('div', { class: 'pr-toolbar' },
     pickerToggle,
     h('div', { class: 'pr-sep' }),
     h('div', { class: 'tb-group pl-tools', role: 'group', 'aria-label': 'Playlist tools' }, toolBtns),
     h('div', { class: 'pr-sep' }),
-    createSnapSelect(app),
+    createSnapSelect(app), handles.button,
     selPat, selectionStatus,
     h('div', { class: 'tb-flex' }),
     h('div', { class: 'tb-group pl-zoom' }, zoomOut, fit, zoomIn));
@@ -153,7 +154,6 @@ export function createPlaylist(app) {
   const clips = () => store.project.playlist.clips;
   const tracks = () => store.project.playlist.tracks;
   const snap = () => snapSize(app.ui.snap, pxStep(), BEAT(), BAR());
-  const stepSeconds = () => 60 / store.project.bpm / 4;
 
   function totalSteps(last = store.playlistEndStep()) {
     const end = Math.ceil(last / BAR()) + 24;
@@ -471,14 +471,7 @@ export function createPlaylist(app) {
     ctx.fillStyle = ink;
     if (type === 'pattern') drawMiniNotes(ctx, c, look.pat, x, bodyY, w, bodyH, px, patInfo, gw, ink);
     else if (type === 'audio') {
-      if (look.sample?.buffer) {
-        const map = transport.songTempo;
-        drawWaveform(ctx, look.sample.buffer, c, x, bodyY, w, bodyH, gw, stepSeconds(), map.varies ? map : null);
-      }
-      // fades: shade the faded corners
-      ctx.fillStyle = 'rgba(0,0,0,.35)';
-      if (c.fadeIn > 0) { const fw = Math.min(w, c.fadeIn * px); ctx.beginPath(); ctx.moveTo(x, bodyY); ctx.lineTo(x + fw, bodyY); ctx.lineTo(x, bodyY + bodyH); ctx.closePath(); ctx.fill(); }
-      if (c.fadeOut > 0) { const fw = Math.min(w, c.fadeOut * px); ctx.beginPath(); ctx.moveTo(x + w, bodyY); ctx.lineTo(x + w - fw, bodyY); ctx.lineTo(x + w, bodyY + bodyH); ctx.closePath(); ctx.fill(); }
+      handles.draw(ctx, c, x, bodyY, w, bodyH, gw, colors, drag);
     } else drawAutomationCurve(ctx, c, look.auto, x, bodyY, w, bodyH, px, gw, ink);
     ctx.restore();
 
@@ -489,7 +482,18 @@ export function createPlaylist(app) {
       const tx = Math.max(left, 0) + 6;
       const showGlyph = w >= 58;
       if (showGlyph) glyph(ctx, tx, y + 4, type, look.muted);
-      if (w > 25) ctx.fillText(look.name, tx + (showGlyph ? 14 : 0), y + CLIP_HEAD / 2 + 0.5);
+      const nameX = tx + (showGlyph ? 14 : 0), nameY = y + CLIP_HEAD / 2 + 0.5;
+      if (w > 25) ctx.fillText(look.name, nameX, nameY);
+      if (type === 'audio' && width >= 125) {
+        const info = [c.reverse && 'Rev', c.pitch && `${c.pitch > 0 ? '+' : ''}${c.pitch} st`,
+          c.stretch && `${c.stretch.bpm} BPM`, (c.gain ?? 1) !== 1 && `${fmtDb(c.gain)} dB`].filter(Boolean).join('  ·  ');
+        if (info) {
+          const after = nameX + ctx.measureText(look.name).width + 12;
+          ctx.font = '500 10.5px Inter, "Noto Sans", sans-serif';
+          const at = Math.min(gw, left + width) - ctx.measureText(info).width - 6;
+          if (at >= after) ctx.fillText(info, at, nameY);
+        }
+      }
       if (c.group != null) ctx.fillRect(left + 2, y + 3, 2, CLIP_HEAD - 6);
     }
     ctx.restore();
@@ -770,6 +774,13 @@ export function createPlaylist(app) {
   }
 
   let pointer;
+  function handleAt(hit, w) {
+    if (hit?.type !== 'audio') return null;
+    return handles.pick(hit, hit.start * pxStep() - scroller.scrollLeft,
+      hit.track * trackHeight + 1 + CLIP_HEAD, hit.len * pxStep(), trackHeight - 2 - CLIP_HEAD, sizes.gw,
+      { x: w.vx, y: w.y });
+  }
+  scroller.addEventListener('pointerleave', () => { if (!drag) handles.clear(); });
   scroller.addEventListener('contextmenu', (e) => e.preventDefault());
   scroller.addEventListener('pointerdown', (e) => {
     if (drag || (e.button !== 0 && e.button !== 2) || onScrollbar(e)) return;
@@ -787,6 +798,16 @@ export function createPlaylist(app) {
       showClipMenu(hit, e.clientX, e.clientY);
       return;
     }
+    const handle = handleAt(hit, w);
+    if (handle && (e.button === 2 || (!e.ctrlKey && !e.metaKey) || handle.kind === 'tension')) {
+      drag = handles.begin(handle, e);
+      if (drag) {
+        pointer = e.pointerId;
+        scroller.setPointerCapture(pointer);
+      }
+      return;
+    }
+    handles.clear();
     if (e.button === 2) tool = 'delete';
     else if (e.ctrlKey || e.metaKey) tool = 'select';
     pointer = e.pointerId;
@@ -864,6 +885,12 @@ export function createPlaylist(app) {
     if (!drag) {
       if (onScrollbar(e)) return;
       const hit = clipAt(step, trackAt(w.y));
+      const handle = handleAt(hit, w);
+      handles.point(handle);
+      if (handle) {
+        scroller.style.cursor = handle.kind === 'length' ? 'ew-resize' : 'ns-resize';
+        return;
+      }
       const edge = hit && (S.tool === 'draw' || S.tool === 'select') ? edgeOf(hit, step) : null;
       if (hit && (S.tool === 'draw' || S.tool === 'paint') && onGlyph(hit, step) && w.y - hit.track * trackHeight <= CLIP_HEAD + 1) {
         scroller.style.cursor = 'pointer';
@@ -875,7 +902,9 @@ export function createPlaylist(app) {
     }
     if (e.pointerId !== pointer) return;
     const sz = e.altKey ? 0 : snap();
-    if (drag.type === 'move') {
+    if (drag.type === 'handle') {
+      handles.move(drag, e, pxStep(), sz, beginDragEdit);
+    } else if (drag.type === 'move') {
       const { start, end, top, bottom } = drag.bounds;
       const ds = clamp(snapRound(step - drag.anchor, sz), -start, MAX_STEP - end);
       const dt = clamp(trackAt(w.y) - drag.anchorTrack, -top, PLAYLIST_TRACKS - bottom);
@@ -952,6 +981,7 @@ export function createPlaylist(app) {
         else S.selection.add(drag.toggle);
       }
     }
+    if (drag.type === 'handle') handles.clear();
     drag = null;
     S.band = null;
     invalidate();
@@ -998,23 +1028,9 @@ export function createPlaylist(app) {
     } else if (type === 'auto') {
       items.push({ label: 'Edit automation…', action: () => app.actions.openAutomation(c.autoId) }, { separator: true });
     } else if (type === 'audio') {
-      const fades = (key) => [0, 0.5, 1, 2, 4, 8, 16].map((st) => ({
-        label: st ? `${st >= 4 ? `${st / 4} beat${st > 4 ? 's' : ''}` : `${st} step${st > 1 ? 's' : ''}`}` : 'None',
-        checked: (c[key] || 0) === st,
-        action: () => { store.checkpoint(); if (st) c[key] = Math.min(st, c.len); else delete c[key]; store.emit('playlist'); },
-      }));
       items.push(
         { label: 'Edit sample…', action: () => app.actions.editSample(c.sampleId, { kind: 'clip', clip: c.id }) },
-        { label: 'Gain…', action: async () => {
-          const db = Math.round(20 * Math.log10(c.gain ?? 1) * 10) / 10;
-          const v = await formDialog('Clip gain', [{ key: 'db', label: 'Gain (dB)', value: db, min: -48, max: 12, step: 0.5 }], 'Set');
-          if (!v) return;
-          store.checkpoint();
-          c.gain = Math.round(10 ** (v.db / 20) * 10000) / 10000;
-          store.emit('playlist');
-        } },
-        { label: 'Fade in', submenu: fades('fadeIn') },
-        { label: 'Fade out', submenu: fades('fadeOut') },
+        ...handles.items(c),
         { label: 'Reverse', checked: !!c.reverse, action: () => { store.checkpoint(); if (c.reverse) delete c.reverse; else c.reverse = true; store.emit('playlist'); } },
         { label: c.pitch ? `Pitch (${c.pitch > 0 ? '+' : ''}${c.pitch} st)…` : 'Pitch…', action: async () => {
           const v = await formDialog('Clip pitch', [{ key: 'st', label: 'Semitones (length stays the same)', value: c.pitch ?? 0, min: -24, max: 24, step: 0.1 }], 'Set');
@@ -1221,6 +1237,11 @@ export function createPlaylist(app) {
   root.addEventListener('keydown', (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
+    if (!ctrl && !e.altKey && e.shiftKey && e.code === 'KeyF') {
+      handled();
+      if (!e.repeat) handles.toggle();
+      return;
+    }
     if (!ctrl && !e.altKey && ['PageUp', 'PageDown'].includes(e.key)) {
       handled();
       zoom(e.key === 'PageUp' ? 1.3 : 1 / 1.3);
@@ -1288,6 +1309,7 @@ export function createPlaylist(app) {
     pruneGroups(store);
     swatches.clear();
     S.selection.clear();
+    handles.clear();
     S.band = drag = null;
     if (pointer != null && scroller.hasPointerCapture(pointer)) scroller.releasePointerCapture(pointer);
     if (session !== store.session) {

@@ -38,7 +38,7 @@ export function getPeaks(buffer, channel = null) {
  * Draw only visible columns. Playback reverses the source before trimming,
  * so a reversed offset of zero points to the very end of the recording.
  */
-export function drawWaveform(ctx, buffer, clip, x, y, w, h, gw, sd, tempo) {
+export function drawWaveform(ctx, buffer, clip, x, y, w, h, gw, sd, tempo, level) {
   if (!(w > 0)) return;
   const p = getPeaks(buffer);
   const mid = y + h / 2;
@@ -75,6 +75,9 @@ export function drawWaveform(ctx, buffer, clip, x, y, w, h, gw, sd, tempo) {
       }
     }
     if (hi < lo) continue;
+    const gain = level ? level(px + 0.5) : 1;
+    lo = Math.max(-1, Math.min(1, lo * gain));
+    hi = Math.max(-1, Math.min(1, hi * gain));
     ctx.fillRect(x + px, mid - hi * amp, 1, Math.max(1, (hi - lo) * amp));
   }
 }

@@ -9,6 +9,29 @@ export function clipSourceTime(clip, step, sd, tempo) {
     : secondsBetween(tempo, sd, clip.start - offset, step);
 }
 
+/** Use the last available source frame when the clip extends beyond the
+ * recording. The waveform and playback must put the fade at the same time. */
+export function audibleEnd(clip, duration, sd, tempo) {
+  const { start, len, offset = 0 } = clip;
+  const end = start + len;
+  if (!Number.isFinite(duration)) return end;
+  if (clip.stretch?.bpm > 0) return Math.min(end, Math.max(start, start - offset + duration * clip.stretch.bpm / 15));
+  if (secondsBetween(tempo, sd, start - offset, end) <= duration) return end;
+  const last = tempo ? tempo.stepAt(tempo.timeAt(start - offset) + duration) : start - offset + duration / sd;
+  return Math.max(start, Math.min(end, last));
+}
+
+/** Fades are stored in steps, but the audio engine interpolates in seconds. */
+export function fadeSeconds(clip, end, sd, tempo) {
+  const { start } = clip;
+  return {
+    fadeIn: secondsBetween(tempo, sd, start, Math.min(end, start + (clip.fadeIn || 0))),
+    fadeOut: secondsBetween(tempo, sd, Math.max(start, end - (clip.fadeOut || 0)), end),
+    fadeInRange: clip.fadeInRange, fadeInCurve: clip.fadeInCurve, fadeInTension: clip.fadeInTension,
+    fadeOutRange: clip.fadeOutRange, fadeOutCurve: clip.fadeOutCurve, fadeOutTension: clip.fadeOutTension,
+  };
+}
+
 /**
  * Play one continuous source through tempo changes. Natural audio follows elapsed seconds;
  * a tempo-locked loop consumes one source sixteenth per project step. Transposition uses
@@ -22,17 +45,13 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
   const unit = st?.bpm > 0 ? 15 / st.bpm : 0;
   const pitch = clip.pitch ? 2 ** (clip.pitch / 12) : 1;
   const into = elapsed(start, lo);
-  let end = start + clip.len;
-  if (unit && Number.isFinite(sample.buffer.duration)) end = Math.min(end, start - offset + sample.buffer.duration / unit);
+  const end = audibleEnd(clip, sample.buffer.duration, sd, tempo);
   if (lo >= end) return;
   const time = elapsed(lo, end);
   const options = {
     reverse: clip.reverse,
     ...(until == null ? {} : { until }),
-    fadeIn: elapsed(start, Math.min(end, start + (clip.fadeIn || 0))),
-    fadeOut: elapsed(Math.max(start, end - (clip.fadeOut || 0)), end),
-    fadeInRange: clip.fadeInRange, fadeInCurve: clip.fadeInCurve, fadeInTension: clip.fadeInTension,
-    fadeOutRange: clip.fadeOutRange, fadeOutCurve: clip.fadeOutCurve, fadeOutTension: clip.fadeOutTension,
+    ...fadeSeconds(clip, end, sd, tempo),
     into,
     rate: pitch,
   };
@@ -76,4 +95,5 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
     ? engine.stretchedBuffer(sample, speed, warp) : sample.buffer;
   const voice = engine.playAudio(buffer, mixer, when, sourceOffset, time, clip.gain ?? 1, options);
   if (voice && typeof voice === 'object') voice.clipId = clip.id;
+  return voice;
 }
