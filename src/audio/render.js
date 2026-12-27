@@ -38,8 +38,23 @@ export async function renderSteps(store, steps, {
   let active = true;
   let rejectTask;
   const failed = new Promise((_, reject) => { rejectTask = reject; });
-  const abort = () => rejectTask(cancelled());
   const pending = new Map();
+  function abandon(error) {
+    if (!active) return;
+    active = false;
+    rejectTask(error);
+    // OfflineAudioContext has no cancel method. A suspended graph can retain
+    // the entire output and its sources indefinitely. Detach master and stem
+    // taps immediately, then let the context drain silently in the background.
+    engine.limiterOut.disconnect();
+    for (const strip of engine.tracks) strip?.gate.disconnect();
+    for (const v of engine.voices) {
+      for (const node of v.nodes) {
+        try { node.stop(ctx.currentTime); } catch { /* already stopped */ }
+      }
+    }
+  }
+  const abort = () => abandon(cancelled());
   try {
     configure?.(engine);
     if (signal?.aborted) throw cancelled();
@@ -55,14 +70,20 @@ export async function renderSteps(store, steps, {
       const frame = Math.floor(when * sampleRate / 128) * 128;
       if (frame <= Math.round(ctx.currentTime * sampleRate)) { fn(); return; }
       if (pending.has(frame)) { pending.get(frame).push(fn); return; }
-      const jobs = [fn];
-      pending.set(frame, jobs);
+      pending.set(frame, [fn]);
       ctx.suspend((frame + 0.25) / sampleRate).then(() => {
-        if (!active || signal?.aborted) return;
+        const jobs = pending.get(frame);
         pending.delete(frame);
-        for (const job of jobs) job();
-        if (!signal?.aborted) return ctx.resume();
-      }).catch(rejectTask);
+        try {
+          for (const job of jobs ?? []) {
+            if (!active || signal?.aborted) break;
+            job();
+          }
+        } catch (err) { abandon(err); }
+        // Even a failed callback or a cancellation at a future suspension
+        // must resume the context for it to reach the closed state.
+        return ctx.resume();
+      }).catch(abandon);
     }
     engine.atRenderTime = enqueue;
     const first = Math.floor(from);

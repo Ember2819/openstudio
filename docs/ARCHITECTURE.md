@@ -78,7 +78,10 @@ handles by rebuilding.
   parameter metadata. Mixer strips are built the first time something uses them (`engine.track(i)`).
 - `catalog.js` — instrument/drum-kit catalogue built from the loaded SoundFont. `wav.js` — WAV encoder.
 - `render.js` — offline rendering for export. It schedules steps just ahead of the render position with
-  `OfflineAudioContext.suspend()`, so parameter automation lands on the right step exactly as in live playback.
+  `OfflineAudioContext.suspend()`. Scheduling and effect changes share render quanta. A cancelled or
+  failed render rejects immediately, disconnects its output taps and skips pending work. It still
+  [resumes](https://developer.mozilla.org/en-US/docs/Web/API/OfflineAudioContext/resume) each suspension
+  so the context can finish and release its graph and output buffer.
 
 The bundled SoundFont is fetched from the app's own assets and shared between the live engine and
 the offline engine used for export.

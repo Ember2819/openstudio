@@ -131,12 +131,26 @@
       } finally { clearTimeout(timer); }
     };
     check('a configuration failure releases engine listeners', await attempt({ configure: fail }) === 'render test error' && listeners() === before);
-    const rejected = await attempt({ onProgress: (f) => { if (f > 0 && f < 1) fail(); } });
+    const contexts = [];
+    const capture = (e) => contexts.push(e.ctx);
+    const rejected = await attempt({ configure: capture, onProgress: (f) => { if (f > 0 && f < 1) fail(); } });
     check('a scheduling error rejects the render and releases listeners', rejected === 'render test error' && listeners() === before, rejected);
     const ctl = new AbortController();
-    const stopped = await attempt({ signal: ctl.signal, onProgress: (f) => { if (f > 0 && f < 1) ctl.abort(); } });
+    let active, ran = 0;
+    const stopped = await attempt({
+      configure: (engine) => { capture(engine); active = engine; }, signal: ctl.signal,
+      onProgress: (f) => {
+        if (!(f > 0 && f < 1)) return;
+        for (const t of [0.02, 0.04, 0.06]) active.atRenderTime(active.ctx.currentTime + t, () => ran++);
+        ctl.abort();
+      },
+    });
     check('cancelling from a render callback releases listeners', stopped === 'AbortError' && listeners() === before, stopped);
     check('already-cancelled renders never set up the graph', await attempt({ signal: ctl.signal, configure: fail }) === 'AbortError');
+    for (let i = 0; i < 120 && contexts.some((c) => c.state !== 'closed'); i++) await new Promise((r) => setTimeout(r, 20));
+    check('aborted and failed offline contexts drain instead of remaining suspended',
+      contexts.length === 2 && contexts.every((c) => c.state === 'closed'), JSON.stringify(contexts.map((c) => c.state)));
+    check('draining the context never runs abandoned automation callbacks', ran === 0, ran);
     const recovery = await attempt({});
     check('a new render still completes after a failed one', recovery === 'completed' && listeners() === before, recovery);
   }
