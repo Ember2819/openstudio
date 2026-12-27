@@ -254,7 +254,17 @@ try {
   ok('group normalization and automatic fades agree with the preview',
     JSON.stringify(tryBlend.results) === JSON.stringify(blended.results) && levels[0].gain === levels[1].gain * 2 &&
     takes.autoCrossfades && takes.clips[0].fadeOut === 1.5 && takes.clips[1].automaticFades[0] === 'fadeIn');
+  const section = { start: 0, end: 4.5 };
+  const beforeMix = await must('get_project', { detail: 'summary' });
+  const proposal = await must('auto_mix', { dryRun: true, plan: false, range: section, expectedRevision: beforeMix.revision });
+  const recording = proposal.stems.find((s) => s.playlistTrack === 124);
+  ok('Auto Mix previews a master-routed recording without disturbing the project',
+    proposal.revision === beforeMix.revision && recording.rmsDb > -70 && recording.changeDb === 0 &&
+    proposal.stems.find((s) => s.channel === piano.id).fader === 'channel' &&
+    (await must('get_project', { detail: 'summary' })).revision === proposal.revision);
   const explicit = await must('edit_clips', { ids: levels.map((r) => r.id), action: 'crossfade', curve: 'equalPower', tension: 0.4 });
+  const changedMix = await run('auto_mix', { expectedRevision: proposal.revision, range: section });
+  ok('editing one fade invalidates the proposed mix', changedMix.error?.includes('revision'));
   ok('manual crossfades replace the automatic blend with mirrored curves',
     explicit.updated[0].fadeOutTension === -0.4 && explicit.updated[1].fadeInTension === 0.4);
   await must('history', { action: 'undo' });

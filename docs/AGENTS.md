@@ -91,7 +91,7 @@ are making, so the tools write music that is in key and in time, and measure wha
 | Write | `compose` | Generate parts into a pattern: drums with accents, ghost notes and fills; bass following the chord roots; voice-led chords and pads; arpeggios; melodies built from a motif that is answered and resolved. Same seed, same music |
 | Arrange | `arrange` | Lay existing patterns out as sections, bar by bar |
 | Review | `analyze_song` | Works from the notes: detected key and how much of the music stays in it, chord per bar, whether the bass follows, register clashes, flat velocities, the energy curve, missing intro / ending / variation, and a fix for each |
-| Mix | `auto_mix` | Role-based mix, then (calibrate) renders the loudest bars once per channel and corrects the faders; reports the levels it measured |
+| Mix | `auto_mix` | Preview or apply a starting mix and balance instrument and recording levels over the busiest four bars or a chosen range |
 | Listen | `render_audio` | Levels, clipping, loudness over time, spectral balance; `stems: true` adds a per-channel breakdown with masking warnings |
 
 ## What agents can do
@@ -395,6 +395,27 @@ the preview. A conflict means the project or selection changed. Read the project
 A successful batch adds one undo step. A failed batch reports which edit needs attention and preserves
 the project and redo history. The tool schema lists supported edits. Keep playback, recording, files
 and renders separate. Import audio first and refer to it by sample ID.
+
+### Preview a mix
+
+Use `auto_mix` to measure levels without moving the live controls. For a project with an existing mix,
+use `plan: false` to keep the current routing, pan and effects. This example checks bars 5 through 8 in 4/4.
+
+```json
+{ "dryRun": true, "plan": false, "range": { "start": 64, "end": 128 }, "strength": 0.6 }
+```
+
+Review `stems` and `master`. Each row identifies a `channel` or a zero-based `playlistTrack`.
+`changeDb` accounts for fader limits. The master levels are measured before the final safety limiter.
+Repeat the call without `dryRun` and supply the preview's `revision` as `expectedRevision`.
+One undo restores the previous mix. A concurrent edit cancels the operation.
+
+- The starting plan assigns available inserts to instruments first. It keeps shared and grouped inserts,
+  changed sends and edited or linked effects. Existing effect settings from older projects are preserved.
+- Calibration uses channel volume for a shared insert or split kit. A recording needs its own insert for
+  adjustment. Linked controls stay in place. The tool reports levels even if it has no independent fader.
+- The default is 24 active sources. Raise `maxSources` up to 125 if the report shows `skippedSources`.
+  Selecting a shorter section also reduces the number of passes. Use `calibrate: false` to skip rendering.
 
 ### Preview a render or export a loop
 

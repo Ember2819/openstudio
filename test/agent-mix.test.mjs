@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { link } from '../src/controllers.js';
-import { autoMix } from '../src/agent/automix.js';
+import { busiestWindow, stemCopy, stemSources } from '../src/agent/stems.js';
+import { autoMix, prepareMix } from '../src/agent/automix.js';
 import { makeApp, call } from './agent-fixture.mjs';
 
 function project() {
@@ -224,4 +225,124 @@ test('changes to untouched plan settings remain possible, with inputs first and 
   const { plan } = await call(app, 'auto_mix', { calibrate: false });
   assert.equal(p.channels[0].mixer, 1);
   assert.deepEqual(plan.buses, { reverb: null, delay: null });
+});
+
+test('preview and apply share one revision check and reject a stale proposal before measuring again', async () => {
+  const app = project();
+  const s = app.store;
+  const before = s.snapshot();
+  const preview = await call(app, 'auto_mix', { dryRun: true, calibrate: false });
+  assert.equal(preview.changed, true);
+  assert.equal(s.snapshot(), before);
+  assert.equal(s.dirty, false);
+  const settings = { expectedRevision: preview.revision, calibrate: false };
+  const pending = await prepareMix(settings, app);
+  assert.equal(s.undoStack.length, 0);
+  const applied = await call(app, 'auto_mix', settings);
+  assert.deepEqual(applied.plan, preview.plan);
+  assert.notEqual(applied.revision, preview.revision);
+  assert.throws(pending.commit, /changed/);
+  await assert.rejects(autoMix(settings, app, () => assert.fail('stale')), /revision/);
+  assert.equal(s.undoStack.length, 1);
+  s.undo();
+  assert.equal(s.snapshot(), before);
+});
+
+test('a split pad kit and shared or automated mixer faders use channel trim unless it too is linked', async () => {
+  for (const reason of ['linked', 'split', 'group', 'shared', 'both']) {
+    const app = project();
+    const s = app.store, p = s.project;
+    const ch = p.channels[0], v = ch.vol;
+    if (reason === 'linked' || reason === 'both') link(s, 1, -1, { kind: 'mixer', track: 1, param: 'vol' });
+    if (reason === 'both') link(s, 2, -1, { kind: 'channel', id: ch.id, param: 'vol' });
+    if (reason === 'split') ch.pads = [{ mixer: 5, layers: [] }];
+    if (reason === 'group') p.mixer[1].group = 1;
+    if (reason === 'shared') p.playlist.tracks[0].mixer = 1;
+    const only = async (_, opts) => {
+      assert.equal(opts.unlimited, true);
+      return opts.only ? { rmsDb: -42, peakDb: -24 } : levels;
+    };
+    const report = await autoMix({ plan: false }, app, only);
+    const row = report.stems[0];
+    assert.equal(p.mixer[1].vol, 0.8);
+    if (reason === 'both') {
+      assert.equal(ch.vol, v);
+      assert.equal(row.changeDb, 0);
+      assert.match(row.note, /unlinked/);
+    } else {
+      assert.equal(ch.vol, 1);
+      assert.equal(row.fader, 'channel');
+      assert.equal(row.changeDb, Math.round(400 * Math.log10(1 / v)) / 10);
+      assert.match(row.note, /limit/);
+    }
+  }
+});
+
+test('a saturated or linked master reports the achieved level and rejects non-finite audio', async () => {
+  const app = project();
+  const s = app.store;
+  const master = s.project.mixer[0];
+  master.vol = 1;
+  const low = { rmsDb: -33, peakDb: -20 };
+  const max = await autoMix({ plan: false }, app, async () => low);
+  assert.equal(max.master.faderChangeDb, 0);
+  assert.equal(max.master.peakDb, low.peakDb);
+  link(s, 15, -1, { kind: 'mixer', track: 0, param: 'vol' });
+  const loud = await autoMix({ plan: false }, app, async () => levels);
+  assert.equal(loud.master.faderChangeDb, 0);
+  assert.equal(loud.master.peakDb, levels.peakDb);
+  assert.match(loud.master.note, /Linked/);
+  const before = s.snapshot();
+  await assert.rejects(autoMix({}, app, async () => ({ ...levels, peakDb: NaN })), /invalid level/);
+  assert.equal(s.snapshot(), before);
+});
+
+test('the busiest window includes far-away recordings and active takes isolate by Playlist lane', async () => {
+  const app = makeApp();
+  const s = app.store, p = s.project;
+  p.mode = 'song';
+  const start = 1600000000;
+  p.playlist.tracks[0].mixer = 9;
+  s.addClip({ type: 'audio', track: 0, start, len: 64 });
+  s.addClip({ type: 'audio', track: 1, start, len: 24 });
+  s.addClip({ type: 'audio', track: 2, start: 0, len: 80, gain: 2, mute: true });
+  const win = busiestWindow(s);
+  assert.deepEqual(win, { from: start, to: start + 64 });
+  const sources = stemSources(s, win);
+  assert.deepEqual(sources.map((o) => o.lane), [0, 1]);
+  const copy = stemCopy(s, sources[0]);
+  assert.ok(copy.project.channels.every((c) => c.mute));
+  assert.deepEqual(copy.project.playlist.clips.map((c) => c.mute), [false, true, true]);
+  assert.deepEqual(p.playlist.clips.map((c) => c.mute), [false, false, true]);
+  const before = s.snapshot();
+  const report = await autoMix({ plan: false }, app, async (_, opts) => {
+    assert.equal(opts.from, start);
+    return opts.only ? { rmsDb: -46, peakDb: -34 } : levels;
+  });
+  assert.equal(report.stems[0].playlistTrack, 0);
+  assert.equal(report.stems[0].fader, 9);
+  assert.ok(p.mixer[9].vol > 0.8);
+  assert.equal(report.stems[1].changeDb, 0);
+  assert.ok(p.mixer[0].vol < 0.8);
+  s.undo();
+  assert.equal(s.snapshot(), before);
+});
+
+test('calibration only uses active sources inside the chosen fractional range', async () => {
+  const app = project();
+  const s = app.store;
+  for (const ch of s.project.channels.slice(1)) s.toggleStep(s.currentPattern, ch.id, 54, true);
+  const range = { start: 53.8, end: 59.6 };
+  const preview = await autoMix({ range, maxSources: 2, dryRun: true }, app, async (_, opts) => {
+    assert.equal(opts.from, range.start);
+    assert.equal(opts.to, range.end);
+    return levels;
+  });
+  assert.deepEqual(preview.range, range);
+  assert.deepEqual(preview.stems.map((row) => row.channel), [2, 3]);
+  assert.equal(preview.skippedSources, 1);
+  assert.equal(preview.measuredBars, '5-5');
+  assert.equal(s.undoStack.length, 0);
+  await assert.rejects(autoMix({ range: { start: 32, end: 32 } }, app), /range/);
+  await assert.rejects(autoMix({ range: { start: 0, end: 73 } }, app), /range/);
 });

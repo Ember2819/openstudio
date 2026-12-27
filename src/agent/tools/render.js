@@ -7,8 +7,7 @@ import { exportStemFiles, stemName } from '../../audio/stem-export.js';
 import { MP3_BITRATES } from '../../audio/mp3.js';
 import { projectRevision } from '../revision.js';
 import { roleOf } from '../music/roles.js';
-import { flattenSong } from '../music/critique.js';
-import { busiestWindow, measure } from '../stems.js';
+import { busiestWindow, measure, stemSources, stemLabel } from '../stems.js';
 
 const MAX_SECONDS = 900;
 const OUTPUT = {
@@ -54,17 +53,16 @@ function prepare(store, a, format) {
 async function stemReport(app, win, plan) {
   const { store } = app;
   const settings = { ...win, unlimited: !plan.limiter };
-  const { notes } = flattenSong(store);
-  const players = store.project.channels.filter((c) => notes.get(c.id)?.some((n) => n.s >= win.from && n.s < win.to));
+  const players = stemSources(store, win);
   const mix = await measure(app, settings);
   const rows = [];
   for (const ch of players.slice(0, 24)) {
     const m = await measure(app, { ...settings, only: ch, withSpectrum: true });
-    rows.push({ channel: ch.id, name: ch.name, role: roleOf(ch), rmsDb: Math.round(m.rmsDb * 10) / 10, peakDb: Math.round(m.peakDb * 10) / 10, centroidHz: m.centroidHz, band: m.dominantBand, power: m.rms ** 2 });
+    rows.push({ ...stemLabel(ch), name: ch.name, role: ch.lane == null ? roleOf(ch) : 'audio', rmsDb: Math.round(m.rmsDb * 10) / 10, peakDb: Math.round(m.peakDb * 10) / 10, centroidHz: m.centroidHz, band: m.dominantBand, power: m.rms ** 2 });
   }
   const total = rows.reduce((s, r) => s + r.power, 0) || 1;
   const warnings = [];
-  if (players.length > rows.length) warnings.push(`Showing the first ${rows.length} of ${players.length} active channels.`);
+  if (players.length > rows.length) warnings.push(`Showing the first ${rows.length} of ${players.length} active sources.`);
   for (const r of rows) {
     r.share = Math.round((r.power / total) * 100) / 100;
     delete r.power;
@@ -115,7 +113,7 @@ export const tools = [
       fromStep: step('Start analysis at this absolute step inside the render (does not trim the file)'),
       toStep: step('Stop analysis at this absolute step (does not trim the file)'),
       path: str('Also write the render to this path ending in .wav, .flac or .mp3', { minLength: 1 }),
-      stems: bool('Also report channel levels and masking over the analysis range, explicit export range or busiest four bars (up to 24 channels and 64 bars)'),
+      stems: bool('Also report channel and Playlist audio track levels and masking over the analysis range, explicit export range or busiest four bars (up to 24 sources and 64 bars)'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, title: 'Render and analyse audio' },
     async run(a, app) {

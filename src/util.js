@@ -64,6 +64,13 @@ export function faderToGain(v) {
   if (v >= 0.8) return Math.pow(10, (((v - 0.8) / 0.2) * 6) / 20);
   return Math.pow(v / 0.8, 2.5);
 }
+/** Mixer and send faders have +6 dB of headroom above unity. */
+export function gainToFader(g) {
+  if (g <= 0) return 0;
+  if (g >= 1) return Math.min(1, 0.8 + (0.2 * 20 * Math.log10(g)) / 6);
+  return 0.8 * Math.pow(g, 1 / 2.5);
+}
+export const dbToFader = (db) => gainToFader(Math.pow(10, db / 20));
 export const gainToDb = (g) => (g <= 0.00001 ? -Infinity : 20 * Math.log10(g));
 export function fmtDb(g) {
   const db = gainToDb(g);

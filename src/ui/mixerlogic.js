@@ -1,11 +1,7 @@
 // The parts of the mixer window (src/ui/mixer.js) that need no DOM: undo gating, which tracks carry sound, fader drag
 // maths and meter ballistics. Kept apart so the Node tests can cover them.
 
-/** Fader position (0..1) for a dB value — the inverse of faderToGain. */
-export function dbToFader(db) {
-  const g = Math.pow(10, db / 20);
-  return g >= 1 ? 0.8 + (db / 6) * 0.2 : 0.8 * Math.pow(g, 1 / 2.5);
-}
+export { dbToFader } from '../util.js';
 
 const lastStep = new WeakMap(); // store -> { gate, top }: the newest step a gate took (one snapshot kept alive, not one per gate)
 

@@ -1,4 +1,4 @@
-import { bool, choice, num, obj, str } from '../schema.js';
+import { bool, choice, int, num, obj, step, str } from '../schema.js';
 import { edit, fail, guardRecording, pickByName } from '../helpers.js';
 import { songContext, rememberSong } from '../music/session.js';
 import { isDrumRole } from '../music/roles.js';
@@ -163,10 +163,14 @@ export const tools = [
   {
     name: 'auto_mix',
     title: 'Automatic mix',
-    description: 'Mix the song like an engineer would: every channel on its own mixer track with level, pan, high-pass and compression chosen for its role (kick and bass centred and loud, hats and arps to the sides, pads wide and quiet), shared reverb and delay buses (delay in time with the tempo) fed by role-specific sends, and a master compressor and limiter. With calibrate (default) it then renders the busiest bars once per channel and corrects each fader so the balance matches a typical mix (kick / bass / lead forward, hats and pads back), re-checks the result, and pulls the master down if it would clip. Effects it adds are tagged so running it again replaces them; your own effects are left alone. Reports the levels it measured.',
+    description: 'Set a starting mix for dedicated instruments and balance levels from offline measurements. Protect shared inserts, manually adjusted effects, sends and linked controls. Include Playlist recordings and adjust their dedicated faders. Check headroom before the final safety limiter. Use dryRun to review the proposal first.',
     inputSchema: obj({
-      calibrate: bool('Measure stems and balance the faders (default true; needs notes to render)'),
-      plan: bool('Apply the role-based starting mix first (default true). false keeps the current faders, sends and effects and only calibrates'),
+      calibrate: bool('Measure stems and balance the faders (default true)'),
+      plan: bool('Start with role-based routing, levels, pan and effects (default true). false only adjusts measured levels.'),
+      range: obj({ start: step('First absolute step'), end: step('Exclusive end step') }, ['start', 'end'], 'Measure up to 64 bars or 15 minutes. Default is the busiest four bars of the current song or pattern.'),
+      maxSources: int('Maximum measured instruments and audio tracks (default 24)', { minimum: 1, maximum: 125 }),
+      dryRun: bool('Preview without changing the project or playback'),
+      expectedRevision: str('Revision from get_project or a mix preview', { minLength: 1, maxLength: 128 }),
       style: choice(STYLE_IDS, 'Style, for the amount of reverb and delay (default: the song\'s)'),
       strength: num('0-1: how far calibration moves faders toward the target (default 0.7)', { minimum: 0.1, maximum: 1 }),
     }),

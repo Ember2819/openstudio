@@ -1,4 +1,5 @@
 // Role-based mix settings, shared returns and a gentle master chain.
+import { gainToFader } from '../../util.js';
 import { dedicatedInsert, mixerSources } from '../../mixersources.js';
 import { MIX_ROLES } from './styles.js';
 import { roleOf } from './roles.js';
@@ -19,12 +20,6 @@ const SPACE = {
 };
 const DEFAULT_SPACE = { rev: 1, size: 2.4, del: 1 };
 
-/** Fader position for a linear gain (the inverse of util.faderToGain). */
-export function gainToFader(g) {
-  if (g <= 0) return 0;
-  if (g >= 1) return Math.min(1, 0.8 + (0.2 * 20 * Math.log10(g)) / 6);
-  return 0.8 * Math.pow(g, 1 / 2.5);
-}
 /** Send level (fader law) that gives a wet amount of `g` as a linear gain. */
 const sendLevel = (g) => Math.round(gainToFader(Math.max(0.001, g)) * 1000) / 1000;
 
