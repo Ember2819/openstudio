@@ -84,6 +84,7 @@ function joinFade(out, key, outer, inner) {
 function join(left, right) {
   if (!near(left.start + left.len, right.start) ||
       !near((left.offset ?? 0) + left.len, right.offset ?? 0) ||
+      left.mixer !== right.mixer || (left.pan ?? 0) !== (right.pan ?? 0) ||
       (left.gain ?? 1) !== (right.gain ?? 1) || !!left.reverse !== !!right.reverse ||
       (left.pitch ?? 0) !== (right.pitch ?? 0) || left.stretch?.mode !== right.stretch?.mode ||
       left.stretch?.bpm !== right.stretch?.bpm) return null;

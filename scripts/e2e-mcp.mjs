@@ -361,6 +361,15 @@ try {
   ok('editing one fade invalidates the proposed mix', changedMix.error?.includes('revision'));
   ok('manual crossfades replace the automatic blend with mirrored curves',
     explicit.updated[0].fadeOutTension === -0.4 && explicit.updated[1].fadeInTension === 0.4);
+  const routed = await must('update_clips', { clips: [
+    { id: levels[0].id, pan: -1, mixer: 500 }, { id: levels[1].id, pan: 1, mixer: 0 },
+  ] });
+  const clipMix = await must('auto_mix', { dryRun: true, plan: false, range: section });
+  const laneOutputs = clipMix.stems.filter((s) => s.playlistTrack === 124);
+  ok('routed audio clips on one lane are measured through their own mixer paths',
+    routed.updated[0].pan === -1 && routed.updated[1].mixer === 0 && laneOutputs.length === 2 &&
+    laneOutputs.some((s) => s.mixer === 500 && s.fader === 500) && laneOutputs.some((s) => s.mixer === 0 && !s.changeDb));
+  await must('history', { action: 'undo' });
   await must('history', { action: 'undo' });
   await must('history', { action: 'undo' });
   const comp = [

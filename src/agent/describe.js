@@ -60,6 +60,8 @@ export function clipInfo(c) {
     out.sample = c.sampleId;
     if (c.takeGroup != null) out.take = { group: c.takeGroup, pass: c.takePass };
     out.gain = c.gain ?? 1;
+    if (c.mixer != null) out.mixer = c.mixer;
+    if (c.pan) out.pan = c.pan;
     if (c.manualFades) out.manualFades = true;
     for (const k of ['fadeIn', 'fadeOut']) {
       if (!c[k]) continue;

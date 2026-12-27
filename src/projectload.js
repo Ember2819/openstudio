@@ -157,14 +157,16 @@ function normalizeChannel(store, ch, i) {
   if (ch.type === 'sampler' && ch.slices?.length <= 128) assignSlices(ch, ch.slices);
 }
 
-function normalizeClip(c, tracks) {
+function normalizeClip(c, tracks, mixer) {
   c.type ||= 'pattern';
   if (!['pattern', 'audio', 'auto'].includes(c.type)) throw new Error('Invalid playlist clip type');
   c.start = Math.max(0, c.start);
   c.offset = Number.isFinite(c.offset) ? Math.max(0, c.offset) : 0;
   c.track = Number.isInteger(c.track) ? clamp(c.track, 0, tracks.length - 1) : 0;
   c.mute = c.mute === true;
+  if (c.type !== 'audio' || !Number.isInteger(c.mixer) || !mixer[c.mixer]) delete c.mixer;
   if (c.type !== 'audio') return;
+  if ('pan' in c) c.pan = number(c.pan, -1, 1, 0);
   if (c.manualFades !== true) delete c.manualFades;
   if ('gain' in c) c.gain = number(c.gain, 0, MAX_CLIP_GAIN, 1);
   if ('pitch' in c) c.pitch = number(c.pitch, -24, 24, 0);
@@ -212,7 +214,7 @@ export function loadProjectData(store, base, raw, samples) {
     clips: (Array.isArray(pl?.clips) ? pl.clips : []).filter((c) => Number.isFinite(c?.start) && Number.isFinite(c.len) && c.len > 0),
   };
   normalizeIds(store);
-  for (const c of p.playlist.clips) normalizeClip(c, p.playlist.tracks);
+  for (const c of p.playlist.clips) normalizeClip(c, p.playlist.tracks, p.mixer);
   pruneGroups(store);
   p.channels.forEach((ch, i) => normalizeChannel(store, ch, i));
   p.patterns.forEach(normalizePattern);

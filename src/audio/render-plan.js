@@ -1,4 +1,4 @@
-import { clipMuted, playlistSolo } from '../timeline.js';
+import { clipMixer, clipMuted, playlistSolo } from '../timeline.js';
 import { padAudible } from './pads.js';
 import { notesAtSeek } from './note-chase.js';
 import { TempoMap } from '../tempo.js';
@@ -27,7 +27,7 @@ export function renderPlan(store, from, to, only = null, tempo = new TempoMap(st
       if (c.start >= to || c.start + c.len <= from) continue;
       if (c.type === 'audio') {
         samples.add(c.sampleId);
-        tracks.add(p.playlist.tracks[c.track]?.mixer ?? 0);
+        tracks.add(clipMixer(p, c));
       } else patterns.add(c.pat);
     }
   } else patterns.add(store.currentPattern?.id);

@@ -84,7 +84,9 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   hides or restores it. Right-drag to draw a ramp, Shift-drag a single chord voice or Alt-scroll on a note to adjust its velocity. Tab to the lane and
   use Left/Right to visit individual notes and Up/Down to change their values.
 - **Playlist** with pattern, audio and automation clips, time markers, loop regions, split by channel, fades,
-  gain, reverse and tempo-following (stretch or resample). Mute, solo or route a track from its header.
+  gain, pan, reverse and tempo-following (stretch or resample). Mute, solo or route a track from its header.
+  Double-click an audio clip to set its own mixer output, or right-click a clip title to route several
+  selected recordings at once. Choose **Follow track** to use the output of the lane again.
   Group selected clips with **Ctrl+G**, ungroup with **Ctrl+Shift+G** and duplicate independently with **Ctrl+B**.
   Tab to the clip list and use the arrows to visit clips by time or track. **Shift** and arrows move a selection.
   **F2** edits placement and trim. **Enter** opens the source. Use **Ctrl+Shift+L** to set a precise ruler range,

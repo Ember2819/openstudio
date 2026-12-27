@@ -147,6 +147,8 @@ export function installPlaylistCursor({ store, root, grid, state, height, snap, 
     const length = +len.toFixed(6);
     const details = [type + ' ' + name, line, 'bar ' + bar, 'step ' + step, 'length ' + length + ' steps'];
     if (offset) details.push('offset ' + +offset.toFixed(6) + ' steps');
+    if (clip.mixer != null) details.push('output ' + (clip.mixer ? 'insert ' + clip.mixer : 'master'));
+    if (clip.pan) details.push('pan ' + Math.round(Math.abs(clip.pan) * 100) + '% ' + (clip.pan < 0 ? 'left' : 'right'));
     if (clip.takeGroup) details.push('Shift T compares takes');
     if (clip.group) details.push('grouped');
     if (muted) details.push('muted');

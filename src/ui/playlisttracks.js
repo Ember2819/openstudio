@@ -12,7 +12,7 @@ const TRACK_COLORS = ['#7d3672', '#6a7b8b', '#638a6d', '#547b78', '#7c5769', '#8
 // A single tab stop gives access to all lanes and controls with the arrow keys.
 export function createTrackHeaders(store, host, { select, reveal }) {
   const rows = new Map();
-  const audio = new Set();
+  const audio = new Set(), pinned = new Map();
   let isolated = false;
   const lanes = () => store.project.playlist.tracks;
   let tabStop;
@@ -53,7 +53,10 @@ export function createTrackHeaders(store, host, { select, reveal }) {
         { label: 'Color', submenu: COLORS.concat(TRACK_COLORS).map((color) => ({
           label: ' ', swatch: color, action: () => change((t) => { t.color = color; }),
         })) },
-        { label: 'Audio output', submenu: routes },
+        { label: pinned.has(index) ? 'Default audio output' : 'Audio output', submenu: routes },
+        ...(pinned.has(index) ? [{ label: 'Make all clips follow track output', action: () => change(() => {
+          for (const c of store.project.playlist.clips) if (c.track === index && c.type === 'audio') delete c.mixer;
+        }) }] : []),
         { separator: true },
         { label: 'Mute', checked: !!t.mute, action: toggleMute },
         { label: 'Solo', checked: !!t.solo, action: () => toggleSolo(false) },
@@ -75,7 +78,7 @@ export function createTrackHeaders(store, host, { select, reveal }) {
     const mute = button('pl-mute', 'Mute track', 'M', toggleMute);
     const solo = button('pl-solo', 'Solo track · Shift-click to hear only this track', 'S', (e) => toggleSolo(e.shiftKey));
     const route = button('pl-route', 'Audio clip output', '', () => {
-      pickTrack(store, 'Audio output for ' + track().name, { current: track().mixer }, setOutput);
+      pickTrack(store, (pinned.has(index) ? 'Default output for ' : 'Audio output for ') + track().name, { current: track().mixer }, setOutput);
     });
     route.setAttribute('aria-haspopup', 'dialog');
     const more = button('pl-more', 'Track options', icon('more'), () => showMenuBelow(more, menu()));
@@ -102,9 +105,9 @@ export function createTrackHeaders(store, host, { select, reveal }) {
     el.style.top = `calc(${index} * var(--track-height, 56px))`;
     let previous;
     return { el, controls, refresh() {
-      const hasAudio = audio.has(index);
+      const hasAudio = audio.has(index), count = pinned.get(index) || 0;
       const t = track();
-      const state = [t.name, t.color, t.mute, t.solo, t.mixer, isolated, hasAudio];
+      const state = [t.name, t.color, t.mute, t.solo, t.mixer, isolated, hasAudio, count];
       if (previous && state.every((v, i) => v === previous[i])) return;
       previous = state;
       name.textContent = t.name;
@@ -120,7 +123,9 @@ export function createTrackHeaders(store, host, { select, reveal }) {
       route.hidden = !hasAudio && !t.mixer;
       if (route.hidden && tabStop === route) setFocus(title);
       route.textContent = t.mixer ? `FX ${t.mixer}` : 'Main';
-      route.setAttribute('aria-label', `Audio output of ${t.name}, ${route.textContent}`);
+      route.classList.toggle('overrides', !!count);
+      route.dataset.hint = count ? `Default audio output · ${count} clip${count === 1 ? ' has its' : 's have their'} own output` : 'Audio clip output';
+      route.setAttribute('aria-label', count ? `${route.dataset.hint}, ${t.name}, ${route.textContent}` : `Audio output of ${t.name}, ${route.textContent}`);
       more.setAttribute('aria-label', `${t.name} options`);
     } };
   }
@@ -156,7 +161,12 @@ export function createTrackHeaders(store, host, { select, reveal }) {
   function refresh() {
     isolated = playlistSolo(store.project);
     audio.clear();
-    for (const c of store.project.playlist.clips) if (c.type === 'audio') audio.add(c.track);
+    pinned.clear();
+    for (const c of store.project.playlist.clips) {
+      if (c.type !== 'audio') continue;
+      audio.add(c.track);
+      if (c.mixer != null) pinned.set(c.track, (pinned.get(c.track) || 0) + 1);
+    }
     if (!tabStop) setFocus(ensure(0).controls[0]);
     for (const entry of rows.values()) entry.refresh();
   }

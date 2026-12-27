@@ -232,6 +232,19 @@ to keep working in steps.
 {"clips":[{"id":24,"start":32,"stretch":{"mode":"stretch","bpm":92.5},"preserveSource":true}]}
 ```
 
+### Route audio clips
+
+For audio in `add_clips` or `update_clips`, set `mixer` to an insert number (1–500) or 0
+for a direct connection to the master. A clip with its own output keeps that route if
+moved to another lane. The lane mute and solo still apply. Use `null` to return to the
+default output set by `update_playlist_track`. Pan runs from −1 (left) to 1 (right).
+`get_playlist` omits `mixer` for clips that follow their track. Stem measurements
+distinguish multiple outputs on the same lane by `playlistTrack` and `mixer`.
+
+```json
+{"clips":[{"id":24,"mixer":9,"pan":-0.25},{"id":27,"mixer":null,"pan":0}]}
+```
+
 ### Normalize audio clips
 
 Use `edit_clips` with `action: "normalize"` and a list of clip IDs. The sample peak is measured

@@ -10,7 +10,7 @@ import { defaultEffectParams } from './audio/effects.js';
 import { ENGINE_PRESETS } from './audio/instruments.js';
 import { addMarker, newGroupId, pruneGroups } from './playlistops.js';
 import { checkTimeline } from './timeline.js';
-import { MAX_PITCH } from './util.js';
+import { MAX_PITCH, channelGain } from './util.js';
 
 const EV = {
   // byte
@@ -519,7 +519,7 @@ export function importFlp(destination, flp, { name = '', samples = new Map(), ar
       if (t.color && t.color !== '#485156') track.color = t.color;
       if (!t.enabled) track.mute = true;
     }
-    const groups = new Map();
+    const groups = new Map(), audioRoutes = new Map();
     const place = (it, fields) => {
       const clip = store.addClip(fields);
       if (it.group) {
@@ -527,6 +527,7 @@ export function importFlp(destination, flp, { name = '', samples = new Map(), ar
         clip.group = groups.get(it.group);
       }
       report.clips++;
+      return clip;
     };
     for (const it of arr.items) {
       const track = Math.max(0, Math.min(PLAYLIST_TRACKS - 1, it.track));
@@ -540,9 +541,12 @@ export function importFlp(destination, flp, { name = '', samples = new Map(), ar
       } else {
         const ch = byIndex.get(it.channel);
         if (ch?.type === 'sampler' && ch.sampleId != null) {
-          place(it, { type: 'audio', sampleId: ch.sampleId, track, start, len, offset: 0, mute: it.muted || ch.mute });
-          // FL sends an audio clip through its channel's insert; here the playlist track carries the routing
-          if (ch.mixer > 0 && !proj.playlist.tracks[track].mixer) proj.playlist.tracks[track].mixer = ch.mixer;
+          const clip = place(it, { type: 'audio', sampleId: ch.sampleId, track, start, len, offset: 0,
+            mute: it.muted || ch.mute, mixer: ch.mixer });
+          if (ch.pan) clip.pan = ch.pan;
+          if (sources.get(it.channel)?.vol != null) clip.gain = channelGain(ch.vol);
+          if (!audioRoutes.has(track)) audioRoutes.set(track, []);
+          audioRoutes.get(track).push(clip);
         } else if (ch && ch.type !== 'sampler') {
           // the audio file is missing: its stand-in instrument plays one note where the clip was
           let pat = standIns.get(ch.id);
@@ -556,6 +560,14 @@ export function importFlp(destination, flp, { name = '', samples = new Map(), ar
           place(it, { type: 'pattern', pat: pat.id, track, start, len, offset: 0, mute: it.muted });
         }
       }
+    }
+    // A shared destination can use the ordinary Playlist track control.
+    // On mixed lanes retain each original route, even direct-to-master.
+    for (const [track, clips] of audioRoutes) {
+      const output = clips[0].mixer;
+      if (clips.some((c) => c.mixer !== output)) continue;
+      proj.playlist.tracks[track].mixer = output;
+      for (const c of clips) delete c.mixer;
     }
     pruneGroups(store);
     // FL plays the playlist by default when it has content

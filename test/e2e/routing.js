@@ -129,5 +129,36 @@
       check('independent send and slot blend automation stays in time, solo ' + solo, error < 0.00025, error);
     }
   }
+  {
+    const { renderStems } = await import('./src/audio/render.js');
+    const store = new Store();
+    const p = store.project;
+    p.bpm = 120;
+    p.mode = 'song';
+    p.playlist.tracks[2].mixer = 9;
+    const sampleRate = 44100;
+    const b = new AudioBuffer({ sampleRate, numberOfChannels: 1, length: sampleRate });
+    b.getChannelData(0).fill(0.25);
+    const sampleId = store.addSample('Reference', new ArrayBuffer(1), b);
+    const common = { type: 'audio', sampleId, track: 2, start: 0, len: 4 };
+    store.addClip({ ...common, pan: -1 });
+    store.addClip({ ...common, mixer: 500, pan: 1, gain: 0.5 });
+    store.addClip({ ...common, mixer: 0, pan: 1, gain: 0.25 });
+    const render = () => renderStems(store, 4, [9, 500], { sampleRate, limiter: false, tail: 0 });
+    const pair = (label, buf, left, right) => {
+      const correct = (ch, value) => buf.getChannelData(ch).subarray(256, -512).every((n) => Math.abs(n - value) < 0.00001);
+      check(label, correct(0, left) && correct(1, right), [buf.getChannelData(0)[1024], buf.getChannelData(1)[1024]]);
+    };
+    const { master, stems } = await render();
+    pair('audio on one lane can pan to its own insert', stems.get(500), 0, 0.125);
+    pair('the inherited stem excludes pinned outputs', stems.get(9), 0.25, 0);
+    pair('a direct-to-master clip bypasses both insert stems', master, 0.25, 0.1875);
+    p.mixer[9].mute = true;
+    pair('muting the default insert leaves the other routes playing', (await render()).master, 0, 0.1875);
+    p.mixer[500].solo = true;
+    pair('solo isolates only the chosen output on a mixed lane', (await render()).master, 0, 0.125);
+    p.playlist.tracks[2].mute = true;
+    pair('Playlist mute still silences every clip on its lane', (await render()).master, 0, 0);
+  }
   return log.join('\n');
 })()

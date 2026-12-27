@@ -1,5 +1,5 @@
 import { MIXER_TRACKS, PLAYLIST_TRACKS } from '../../limits.js';
-import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
+import { COLOR, arr, bool, choice, int, maybe, num, step, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, guardRecording, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
 import { editTakes } from '../../takeedit.js';
@@ -23,6 +23,8 @@ const TRACK = int('Playlist track, 0 is the top track', { minimum: 0, maximum: P
 
 const TENSION = num('Curve bend from -1 (late) to 1 (early). Default 0.', { minimum: -1, maximum: 1 });
 const AUDIO_FIELDS = {
+  mixer: maybe(int('Audio clip output. 0 for master, null to follow the Playlist track (default).', { minimum: 0, maximum: MIXER_TRACKS - 1 })),
+  pan: num('Audio clip pan from -1 (left) to 1 (right), 0 is center', { minimum: -1, maximum: 1 }),
   manualFades: bool('Exclude this clip from automatic crossfades, including when there are no fades.'),
   fadeInCurve: choice(FADE_CURVES, 'Fade-in shape'),
   fadeOutCurve: choice(FADE_CURVES, 'Fade-out shape'),
@@ -37,6 +39,8 @@ const AUDIO_FIELDS = {
 };
 
 function applyAudioFields(clip, p) {
+  if (p.mixer !== undefined) { if (p.mixer === null) delete clip.mixer; else clip.mixer = p.mixer; }
+  if (p.pan !== undefined) { if (p.pan) clip.pan = p.pan; else delete clip.pan; }
   if (p.manualFades != null) { if (p.manualFades) clip.manualFades = true; else delete clip.manualFades; }
   if (p.gain !== undefined) clip.gain = p.gain;
   for (const key of FADE_KEYS) {
@@ -215,7 +219,7 @@ export const tools = [
   {
     name: 'update_clips',
     title: 'Update clips',
-    description: 'Move, resize, offset or mute existing clips, and set audio clips\' gain, fades and reverse. Each entry names a clip id and the fields to change.',
+    description: 'Move, resize, offset or mute existing clips, and set audio clips\' output, pan, gain, fades and reverse. Each entry names a clip id and the fields to change.',
     inputSchema: obj({ expectedRevision: PAGE.expectedRevision, clips: arr(CLIP_PATCH, 'Clip changes', { minItems: 1, maxItems: 500 }) }, ['clips']),
     annotations: { ...WRITE, idempotentHint: true, title: 'Update clips' },
     run(a, app) {
@@ -426,7 +430,7 @@ export const tools = [
   {
     name: 'update_playlist_track',
     title: 'Update playlist track',
-    description: 'Name, colour, mute or solo a playlist track, or route its audio clips to a mixer insert. Solo isolates sound sources and keeps automation and tempo active. Mute takes precedence.',
+    description: 'Name, colour, mute or solo a playlist track, or set the default mixer output for audio clips. Clips with their own mixer value keep that output. Solo isolates sound sources and keeps automation and tempo active. Mute takes precedence.',
     inputSchema: obj({ track: TRACK, name: str('Track name'), color: COLOR, mute: bool('Mute the whole track'), solo: bool('Solo this track along with other soloed tracks'), mixer: int('Mixer track for audio clips on this track', { minimum: 0, maximum: MIXER_TRACKS - 1 }) }, ['track']),
     annotations: { ...WRITE, idempotentHint: true, title: 'Update playlist track' },
     run(a, app) {

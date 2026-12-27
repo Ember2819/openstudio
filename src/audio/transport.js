@@ -1,4 +1,4 @@
-import { checkStep, clipMuted, patternSongStep, playlistSolo } from '../timeline.js';
+import { checkStep, clipMixer, clipMuted, patternSongStep, playlistSolo } from '../timeline.js';
 import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
@@ -198,7 +198,6 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
     const when = time + (lo - step - over) * sd;
     // opts.only: render just these clips (automation keeps applying)
     if (opts.only && clip.type !== 'auto' && !opts.only.has(clip.id)) continue;
-    const track = proj.playlist.tracks[clip.track];
     const type = clip.type || 'pattern';
     if (type === 'pattern') {
       const pat = store.pattern(clip.pat);
@@ -209,7 +208,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       if (clip.start < step + over - 1e-6 && !opts.first) continue; // already playing
       const sample = store.samples.get(clip.sampleId);
       if (!sample?.buffer) continue;
-      startAudioClip(engine, clip, sample, track?.mixer ?? 0, when, lo, sd, tempo, opts.until);
+      startAudioClip(engine, clip, sample, clipMixer(proj, clip), when, lo, sd, tempo, opts.until);
     }
   }
   engine.mono?.flush(engine, endTime);

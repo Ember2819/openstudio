@@ -1,3 +1,5 @@
+import { clipMixer } from '../timeline.js';
+
 // The parts of the mixer window (src/ui/mixer.js) that need no DOM: undo gating, which tracks carry sound, fader drag
 // maths and meter ballistics. Kept apart so the Node tests can cover them.
 
@@ -51,8 +53,7 @@ export function fedTracks(project, extra = []) {
     add(c.mixer);
     for (const pad of c.pads ?? []) if (pad.layers.length) add(pad.mixer);
   }
-  const tracks = project.playlist?.tracks;
-  if (tracks) for (const c of project.playlist.clips) if (c.type === 'audio') add(tracks[c.track]?.mixer);
+  for (const c of project.playlist?.clips ?? []) if (c.type === 'audio') add(clipMixer(project, c));
   for (const i of extra) add(i);
   while (todo.length) {
     const sends = project.mixer[todo.pop()].sends;

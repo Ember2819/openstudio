@@ -10,10 +10,37 @@ import { drawEnvelope, envelopeView, fadeName, SHAPES } from './clipenvelope.js'
 import { pickerDialog } from './dialog.js';
 import { icon } from './icons.js';
 import { showToast } from './toast.js';
+import { pickTrack } from './trackpicker.js';
+import { trackLabel } from '../tracksearch.js';
 
 const precise = (v) => +v.toFixed(6);
 const field = (text, el) => h('label', { class: 'ex-field' }, text,
   el.tagName === 'SELECT' ? h('span', { class: 'select-field' }, el) : el);
+
+function routeName(store, mixer) {
+  return trackLabel(mixer, store.project.mixer[mixer]?.name ?? '');
+}
+
+function pickOutput(store, clips, choose) {
+  const track = clips[0].track;
+  const sameLane = clips.every((c) => c.track === track);
+  const current = clips.every((c) => c.mixer === clips[0].mixer) ? clips[0].mixer ?? null : undefined;
+  const detail = sameLane ? routeName(store, store.project.playlist.tracks[track].mixer) : 'Use each Playlist track’s output';
+  const title = clips.length === 1 ? 'Audio clip output' : 'Output for ' + clips.length + ' audio clips';
+  return pickTrack(store, title, { current, follow: { name: 'Follow track', short: 'PL', detail } }, choose);
+}
+
+export function routeAudioClips(store, clips) {
+  return pickOutput(store, clips, (mixer) => {
+    if (clips.every((c) => (c.mixer ?? null) === mixer)) return;
+    store.transaction(() => {
+      for (const c of clips) {
+        if (mixer === null) delete c.mixer; else c.mixer = mixer;
+      }
+    });
+    store.emit('playlist');
+  });
+}
 
 export async function audioClipEditor(app, original) {
   const { store, engine } = app;
@@ -50,6 +77,10 @@ export async function audioClipEditor(app, original) {
   const cancel = button('Cancel', () => dialog.close());
   const apply = button('Apply', save);
   apply.classList.add('primary');
+  const outputName = h('span');
+  const output = h('button', { class: 'btn ac-output', 'aria-haspopup': 'dialog',
+    onClick: () => pickOutput(store, [draft.clip], (v) => change('mixer', v)),
+  }, outputName, icon('chevronDown'));
   const reverse = toggle('reverse', 'Reverse');
   const manual = toggle('manualFades', 'Manual fades only');
   manual.hidden = !store.project.playlist.autoCrossfades && !original.manualFades;
@@ -62,10 +93,10 @@ export async function audioClipEditor(app, original) {
       select('track', 'Track', playlistDestinations(store)),
       number('offset', 'Offset (steps)', 0, null, 0.25),
       number('len', 'Length (steps)', 0.000001, null, 0.25),
-      number('gain', 'Gain (dB)', -96, 36), number('pitch', 'Pitch (st)', -24, 24)),
+      number('gain', 'Gain (dB)', -96, 36), number('pan', 'Pan (%)', -100, 100, 1), number('pitch', 'Pitch (st)', -24, 24)),
     h('div', { class: 'ac-mode' },
       select('mode', 'Playback', [['', 'As recorded'], ['stretch', 'Stretch · keep pitch'], ['resample', 'Resample · pitch follows']]),
-      number('bpm', 'Source BPM', 20, 400, 0.01), h('span', { class: 'ac-mode-hint' })),
+      number('bpm', 'Source BPM', 20, 400, 0.01), h('span', { class: 'ac-mode-hint' }), field('Mixer output', output)),
     h('div', { class: 'ac-fades' }, FADE_KEYS.map((key) => {
       times[key] = h('span', { class: 'ac-fade-time' });
       return h('div', { class: 'ac-fade' }, h('div', { class: 'ac-fade-head' }, fadeName(key), times[key]),
@@ -115,6 +146,12 @@ export async function audioClipEditor(app, original) {
     value('len', precise(c.len), except);
     value('track', c.track);
     value('offset', precise(c.offset || 0), except);
+    const lane = store.project.playlist.tracks[c.track];
+    const name = routeName(store, c.mixer ?? lane.mixer);
+    outputName.textContent = c.mixer == null ? 'Track → ' + name : name;
+    output.dataset.hint = c.mixer == null ? 'Following ' + lane.name + ' → ' + name : 'Pinned to ' + name + ' · choose Follow track to reset';
+    output.setAttribute('aria-label', 'Mixer output · ' + output.dataset.hint);
+    value('pan', precise((c.pan || 0) * 100), except);
     value('pitch', c.pitch ?? 0, except);
     value('gain', +Math.max(-96, gainToDb(c.gain ?? 1)).toFixed(2), except);
     value('reverse', c.reverse);

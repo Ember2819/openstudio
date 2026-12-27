@@ -336,6 +336,7 @@
 .pl-track-buttons .pl-solo[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
 .pl-track-buttons .pl-more { width: 19px; margin-left: auto; background: none; color: var(--text-dim); box-shadow: none; }
 .pl-more .ico { width: 14px; height: 14px; display: block; margin: auto; }
+.pl-track-buttons .pl-route.overrides { box-shadow: inset 0 -2px var(--accent); }
 .pl-track-buttons .pl-route { flex: 1; font: 10px var(--font-mono); background: var(--inset); }
 .pl-heads-inner.compact .pl-head { gap: 1px; padding: 1px 5px; }
 .pl-heads-inner.compact .pl-head-name { font-size: 11.5px; }

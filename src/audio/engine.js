@@ -693,7 +693,7 @@ export class Engine {
   }
 
   /**
-   * Play an audio-clip segment into a mixer track. opts: { reverse, fadeIn, fadeOut, into } — fades in seconds of the
+   * Play an audio-clip segment into a mixer track. opts: { reverse, pan, fadeIn, fadeOut, into } — fades in seconds of the
    * whole clip, `into` = how far into the clip this segment starts (so a clip started half-way picks up its fade).
    */
   playAudio(buffer, mixer, when, offset, dur, gain = 1, opts = {}) {
@@ -716,7 +716,13 @@ export class Engine {
     // Audition through the monitor input so an unrelated solo or a song
     // loop cannot silence the clip editor. The master fader still applies.
     const preview = mixer === 'preview';
-    g.connect(preview ? this.track(0).input : this.track(mixer in this.store.project.mixer ? mixer : 0).source);
+    const output = preview ? this.track(0).input : this.track(mixer in this.store.project.mixer ? mixer : 0).source;
+    if (opts.pan) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = opts.pan;
+      g.connect(panner);
+      panner.connect(output);
+    } else g.connect(output);
     const end = Math.min(t + length, opts.until ?? Infinity);
     const v = { nodes: [], out: g, t0: t, end: end + 0.02, audio: true, preview, release() {} };
     if (parts) {

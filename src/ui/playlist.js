@@ -13,7 +13,7 @@ import { createPlaylistTime } from './playlisttime.js';
 import { uniqueSources, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { applyTiming } from '../audio/cliprange.js';
 import { compareTakes, takeCommands } from './takeeditor.js';
-import { audioClipEditor } from './audioclip.js';
+import { audioClipEditor, routeAudioClips } from './audioclip.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor, timeGrid } from './snap.js';
 import { sizeCanvas, roundRect } from './draw.js';
@@ -506,7 +506,8 @@ export function createPlaylist(app) {
       const nameX = tx + (showGlyph ? 14 : 0), nameY = y + CLIP_HEAD / 2 + 0.5;
       if (w > 25) ctx.fillText(look.name, nameX, nameY);
       if (type === 'audio' && width >= 125) {
-        const info = [c.reverse && 'Rev', c.pitch && `${c.pitch > 0 ? '+' : ''}${c.pitch} st`,
+        const info = [c.mixer != null && (c.mixer ? 'FX ' + c.mixer : 'Main'),
+          c.pan && Math.round(Math.abs(c.pan) * 100) + (c.pan < 0 ? '% L' : '% R'), c.reverse && 'Rev', c.pitch && `${c.pitch > 0 ? '+' : ''}${c.pitch} st`,
           c.stretch && `${c.stretch.bpm} BPM`, (c.gain ?? 1) !== 1 && `${fmtDb(c.gain)} dB`].filter(Boolean).join('  ·  ');
         if (info) {
           const after = nameX + ctx.measureText(look.name).width + 12;
@@ -989,9 +990,12 @@ export function createPlaylist(app) {
         { separator: true },
       );
     } else if (type === 'audio') {
+      const audio = sel().filter((k) => k.type === 'audio');
       items.push(
         ...takeCommands(app, c, sel(), selectClip),
         { label: 'Audio clip properties…', shortcut: 'Enter', action: () => audioClipEditor(app, c) },
+        { label: audio.length > 1 ? 'Route selected audio clips…' : 'Audio clip output…',
+          action: () => routeAudioClips(store, audio.length > 1 ? audio : [c]) },
         { label: 'Edit sample…', action: () => app.actions.editSample(c.sampleId, { kind: 'clip', clip: c.id }) },
         ...handles.items(c),
         { label: 'Reverse', checked: !!c.reverse, action: () => { store.checkpoint(); if (c.reverse) delete c.reverse; else c.reverse = true; store.emit('playlist'); } },

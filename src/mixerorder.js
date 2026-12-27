@@ -62,6 +62,7 @@ export function moveInserts(store, tracks, shift) {
       for (const pad of ch.pads ?? []) if (pad.mixer != null) pad.mixer = dest[pad.mixer];
     }
     for (const lane of p.playlist.tracks) lane.mixer = dest[lane.mixer];
+    for (const c of p.playlist.clips) if (c.type === 'audio' && c.mixer != null) c.mixer = dest[c.mixer];
     const targets = new Set([...p.automations, ...p.controllerLinks].map((b) => b.target));
     for (const t of targets) {
       if (!['fx', 'slotMix', 'send', 'mixer'].includes(t.kind)) continue;

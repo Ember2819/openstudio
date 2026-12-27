@@ -62,6 +62,12 @@ export async function openClipDraft(app, original) {
     if (field === 'track') {
       if (!Number.isInteger(value) || !store.project.playlist.tracks[value]) throw new RangeError('Choose a Playlist track.');
       next.track = value;
+    } else if (field === 'mixer') {
+      if (value == null) delete next.mixer;
+      else if (Number.isInteger(value) && store.project.mixer[value]) next.mixer = value;
+      else throw new RangeError('Choose a mixer output.');
+    } else if (field === 'pan') {
+      if (range(value, -100, 100, 'Pan')) next.pan = value / 100; else delete next.pan;
     } else if (field === 'len' || field === 'offset') {
       next[field] = value;
       for (const key of FADE_KEYS) if (next[key] > next.len) next[key] = next.len;

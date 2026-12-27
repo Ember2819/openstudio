@@ -1,6 +1,6 @@
 import { stripId } from '../mixerorder.js';
 import { automationLanes, scheduleControls } from './automation-playback.js';
-import { clipMuted, playlistSolo } from '../timeline.js';
+import { clipMixer, clipMuted, playlistSolo } from '../timeline.js';
 import { tempoClips } from '../tempo.js';
 import { playbackClips } from './crossfades.js';
 import { clipSource, startAudioClip } from './cliptime.js';
@@ -47,8 +47,8 @@ export function playlistSources(store) {
     }
     const sample = store.samples.get(clip.sampleId);
     if (!sample?.buffer) continue;
-    const mixer = p.playlist.tracks[clip.track]?.mixer ?? 0;
-    const key = [stripId(p, mixer), clip.start, clip.offset, clip.len, clip.gain, clip.pitch, clip.reverse,
+    const mixer = clipMixer(p, clip);
+    const key = [stripId(p, mixer), clip.start, clip.offset, clip.len, clip.gain, clip.pan, clip.pitch, clip.reverse,
       clip.fadeIn, clip.fadeInCurve, clip.fadeInRange, clip.fadeInTension,
       clip.fadeOut, clip.fadeOutCurve, clip.fadeOutRange, clip.fadeOutTension, clip.stretch?.mode, clip.stretch?.bpm].join('|');
     audio.set(clip.id, { clip, mixer, key, sample });

@@ -10,7 +10,10 @@ export function trackIndex(store, { include = () => true, monitor, follow } = {}
   const p = store.project, used = store.usedMixerTracks(), inputs = mixerSources(p);
   if (monitor != null) used.add(monitor);
   const rows = [];
-  if (follow) rows.push({ i: null, name: 'Follow kit', detail: follow, terms: 'follow kit', used: true });
+  if (follow) {
+    const { name, short, detail } = typeof follow === 'string' ? { name: 'Follow kit', short: 'KIT', detail: follow } : follow;
+    rows.push({ i: null, name, short, detail, terms: normalize(name + ' ' + detail), used: true });
+  }
   p.mixer.forEach((m, i) => {
     if (!include(i)) return;
     const src = inputs[i];

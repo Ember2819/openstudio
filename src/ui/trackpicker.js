@@ -31,10 +31,10 @@ export async function pickTrack(store, title, options, choose) {
 
   function row(item, k) {
     const { i, color, name, detail } = item;
-    const number = i === null ? 'KIT' : i === 0 ? 'OUT' : String(i);
+    const number = i === null ? item.short : i === 0 ? 'OUT' : String(i);
     const display = name === 'Insert ' + i && !item.used ? 'Empty insert' : name;
     const el = h('div', {
-      role: 'option', id: id + '-' + k, dataset: { track: i ?? 'kit' }, class: 'mx-choice' + (item.used ? '' : ' free'),
+      role: 'option', id: id + '-' + k, dataset: { track: i ?? item.short.toLowerCase() }, class: 'mx-choice' + (item.used ? '' : ' free'),
       'aria-posinset': k + 1, 'aria-setsize': rows.length, 'aria-label': [number, name, detail, i === options.current && 'Current'].filter(Boolean).join(', '),
       style: { top: k * HEIGHT + 'px', height: HEIGHT + 'px', '--tc': color || 'transparent' },
       onPointerdown: (e) => e.preventDefault(), onClick: () => close(item),

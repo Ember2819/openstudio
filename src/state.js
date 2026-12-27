@@ -340,6 +340,7 @@ export class Store extends Emitter {
       for (const pad of ch.pads ?? []) if (pad.mixer != null) used.add(pad.mixer);
     }
     for (const t of p.playlist.tracks) used.add(t.mixer);
+    for (const c of p.playlist.clips) if (c.type === 'audio' && c.mixer != null) used.add(c.mixer);
     for (const { target } of [...p.automations, ...p.controllerLinks]) {
       if (target.kind === 'mixer' || slotTarget(target) || target.kind === 'send') {
         if (Number.isInteger(target.track) && p.mixer[target.track]) used.add(target.track);
@@ -507,6 +508,9 @@ export class Store extends Emitter {
   addClip(clip) {
     checkClipTime(clip);
     if (!Number.isInteger(clip.track) || !this.project.playlist.tracks[clip.track]) throw new RangeError('Invalid playlist track');
+    if (clip.mixer != null && (clip.type !== 'audio' || !Number.isInteger(clip.mixer) || !this.project.mixer[clip.mixer])) {
+      throw new RangeError('Invalid audio clip output');
+    }
     const c = { type: 'pattern', offset: 0, mute: false, ...clip, id: this.uid() };
     this.project.playlist.clips.push(c);
     return c;

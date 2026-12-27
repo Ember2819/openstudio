@@ -129,6 +129,13 @@
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
     await settle();
   };
+  const pickOutput = async (value) => {
+    const input = document.querySelector('.mx-chooser .cmd-field');
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+  };
   const original = s.snapshot();
   await open();
   ok('double-click opens audio clip properties with exact trims', control('start').value === '1:1' && control('len').valueAsNumber === 36);
@@ -167,13 +174,30 @@
   change('len', 11.125);
   change('pitch', 2.123);
   change('gain', -96);
+  change('pan', 25);
+  editor('.ac-output').click();
+  await pickOutput('500');
+  ok('the mixer picker changes only the draft', editor('.ac-output').textContent.includes('500') && first().mixer == null);
   change('reverse', true);
   editor('.primary').click();
   await settle();
   ok('Enter opens the selected clip for exact musical placement', !editor() && first().start === 16.25 &&
     first().track === 12 && first().len === 11.125 && first().pitch === 2.123 && first().gain === 0 && first().reverse);
+  ok('applying a clip output and pan keeps the track route unchanged', first().pan === 0.25 &&
+    first().mixer === 500 && s.project.playlist.tracks[12].mixer === 0);
   s.undo();
   ok('the whole clip properties edit has one undo', s.snapshot() === original);
+  key('a', 'KeyA', { ctrlKey: true });
+  pointer('pointerdown', 18 * px, 8, { button: 2 });
+  choose('Route selected audio clips…');
+  await pickOutput('12');
+  ok('route the selection to one output and mark overrides in the headers', clips().every((c) => c.mixer === 12) &&
+    q('.pl-route.overrides')?.dataset.hint.includes('own output'));
+  pointer('pointerdown', 18 * px, 8, { button: 2 });
+  choose('Route selected audio clips…');
+  await pickOutput('follow track');
+  ok('return selected clips to their individual track outputs', s.snapshot() === original && !q('.pl-route.overrides'));
+  key('d', 'KeyD', { ctrlKey: true });
   await open();
   change('gain', 3);
   second().gain = 0.9;

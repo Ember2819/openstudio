@@ -34,6 +34,10 @@ export function checkTimeline(store) {
   }
 }
 
+// A placed recording follows the lane unless its own output is pinned.
+// Zero is a deliberate direct-to-master route, distinct from inheriting.
+export const clipMixer = (project, clip) => clip.mixer ?? project.playlist.tracks[clip.track]?.mixer ?? 0;
+
 export const playlistSolo = (project) => project.playlist.tracks.some((track) => track.solo);
 
 // Solo isolates sound sources. Tempo and parameter automation on separate lanes

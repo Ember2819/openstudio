@@ -55,7 +55,7 @@
 }
 
 /* Playlist audio clip properties */
-.sample-dialog.ac-dialog { width: min(716px, calc(100vw - 54px)); }
+.sample-dialog.ac-dialog { width: min(802px, calc(100vw - 54px)); }
 .ac-body { display: flex; flex-direction: column; gap: 12px; }
 .ac-view { height: clamp(80px, 16vh, 149px); position: relative; }
 .ac-wave { display: block; width: 100%; height: 100%; cursor: crosshair; border-radius: 3px; }
@@ -67,9 +67,12 @@
 .ac-play { min-width: 91px; }
 .ac-duration, .ac-fade-time { color: var(--text-2); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 .ac-timing, .ac-mode, .ac-fades, .ac-fields { display: grid; gap: 10px; }
-.ac-timing { grid-template-columns: 1.05fr 1.4fr repeat(4, minmax(0, 1fr)); }
+.ac-timing { grid-template-columns: 1.06fr 1.4fr repeat(5, minmax(0, 1fr)); }
 .ac-timing > * { min-width: 0; }
-.ac-mode { grid-template-columns: 1.65fr 1fr 2.2fr; align-items: end; }
+.ac-mode { grid-template-columns: 1.9fr 1fr 2.2fr 1.85fr; align-items: end; }
+.ac-output { width: 100%; min-width: 0; height: 29px; justify-content: space-between; padding-inline: 8px; color: var(--text-bright); font-size: 12px; }
+.ac-output span { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
+.ac-output .ico { width: 12px; }
 .ac-mode-hint { color: var(--text-dim); font-size: 11.5px; line-height: 1.4; }
 .ac-fades { border-top: 1px solid var(--line-soft); padding-top: 10px; grid-template-columns: 1fr 1fr; gap: 0; }
 .ac-fade:first-child { padding-right: 16px; }
@@ -88,4 +91,16 @@
 @media (max-height: 660px) {
   .ac-body { gap: 9px; }
   .ac-fades, .ac-body .ac-actions { padding-top: 7px; }
+}
+
+@media (max-width: 780px) {
+  .ac-timing { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ac-timing > :first-child { grid-column: span 2; }
+  .ac-mode { grid-template-columns: 1.8fr 1fr 1.8fr; }
+  .ac-mode-hint { grid-row: 2; grid-column: 1 / -1; }
+}
+@media (max-width: 620px) {
+  .ac-fades { grid-template-columns: 1fr; gap: 10px; }
+  .ac-fade:first-child, .ac-fade:last-child { padding: 0; border: 0; }
+  .ac-tools { flex-wrap: wrap; }
 }

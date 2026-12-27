@@ -50,6 +50,7 @@ export function clipSource(engine, clip, sample, lo, sd, tempo, until) {
   const time = elapsed(lo, end);
   const options = {
     reverse: clip.reverse,
+    ...(clip.pan && { pan: clip.pan }),
     ...(until == null ? {} : { until }),
     ...fadeSeconds(clip, end, sd, tempo),
     into,

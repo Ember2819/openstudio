@@ -2,7 +2,8 @@
 // report how loud, how bright and how much of the mix it is. Shared by render_audio (stems) and auto_mix.
 import { renderSteps } from '../audio/render.js';
 import { TempoMap } from '../tempo.js';
-import { clipMuted, playlistSolo } from '../timeline.js';
+import { automaticLayout } from '../audio/crossfades.js';
+import { clipMixer, clipMuted, playlistSolo } from '../timeline.js';
 import { flattenSong } from './music/critique.js';
 import { spectrum, BANDS } from './analysis.js';
 
@@ -26,15 +27,23 @@ function audioClips(store) {
 export function stemSources(store, { from, to }, { notes } = flattenSong(store)) {
   const p = store.project;
   const channels = p.channels.filter((ch) => notes.get(ch.id)?.some((n) => n.s >= from && n.s < to));
-  const lanes = new Set(audioClips(store).filter((c) => c.start < to && c.start + c.len > from).map((c) => c.track));
-  for (const lane of [...lanes].sort((a, b) => a - b)) {
-    const { name, mixer } = p.playlist.tracks[lane];
-    channels.push({ lane, name, mixer, type: 'audio' });
+  const lanes = new Map();
+  for (const c of audioClips(store)) {
+    if (c.start >= to || c.start + c.len <= from) continue;
+    if (!lanes.has(c.track)) lanes.set(c.track, new Set());
+    lanes.get(c.track).add(clipMixer(p, c));
+  }
+  for (const [lane, outputs] of [...lanes].sort(([a], [b]) => a - b)) {
+    const track = p.playlist.tracks[lane];
+    for (const mixer of [...outputs].sort((a, b) => a - b)) {
+      const name = outputs.size > 1 ? track.name + ' · ' + p.mixer[mixer].name : track.name;
+      channels.push({ lane, name, mixer, type: 'audio' });
+    }
   }
   return channels;
 }
 
-export const stemLabel = (source) => source.lane == null ? { channel: source.id } : { playlistTrack: source.lane };
+export const stemLabel = (source) => source.lane == null ? { channel: source.id } : { playlistTrack: source.lane, mixer: source.mixer };
 
 /** The window (in steps) with the most going on: `bars` bars of the song, or all of it when it is shorter. */
 export function busiestWindow(store, bars = 4, { notes, steps } = flattenSong(store)) {
@@ -74,7 +83,17 @@ export function stemCopy(store, only) {
   const copy = store.renderCopy({ solo: only?.id });
   if (only?.lane != null) {
     for (const ch of copy.project.channels) ch.mute = true;
-    for (const c of copy.project.playlist.clips) if (c.type === 'audio' && c.track !== only.lane) c.mute = true;
+    // Materialize automatic fades before isolating one output of a lane.
+    // Muting a crossfade partner first would otherwise change this stem.
+    const p = copy.project;
+    const layout = automaticLayout(copy);
+    if (layout) {
+      for (const [clip, effective] of layout.effective) Object.assign(clip, effective);
+      delete p.playlist.autoCrossfades;
+    }
+    for (const c of p.playlist.clips) {
+      if (c.type === 'audio' && (c.track !== only.lane || only.mixer != null && clipMixer(p, c) !== only.mixer)) c.mute = true;
+    }
   }
   return copy;
 }

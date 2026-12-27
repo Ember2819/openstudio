@@ -1,3 +1,5 @@
+import { clipMixer } from './timeline.js';
+
 // One pass over project references, including the sources outside the
 // Channel Rack. Keep disabled routes here too: they can be unmuted later.
 export function mixerSources(project) {
@@ -10,9 +12,18 @@ export function mixerSources(project) {
       if (pad.mixer != null) inputs[pad.mixer].pads.push({ channel: ch, index });
     });
   }
-  const audio = new Set(project.playlist.clips.filter((c) => c.type === 'audio').map((c) => c.track));
+  // Keep a reserved lane output and include every additional destination
+  // used by its clips, without listing a lane twice on any strip.
+  const lanes = new Map();
+  for (const c of project.playlist.clips) {
+    if (c.type !== 'audio') continue;
+    if (!lanes.has(c.track)) lanes.set(c.track, new Set());
+    lanes.get(c.track).add(clipMixer(project, c));
+  }
   project.playlist.tracks.forEach(({ mixer }, index) => {
-    if (mixer || audio.has(index)) inputs[mixer].lanes.push(index);
+    const outputs = lanes.get(index);
+    if (mixer && !outputs?.has(mixer)) inputs[mixer].lanes.push(index);
+    if (outputs) for (const dest of outputs) inputs[dest].lanes.push(index);
   });
   project.mixer.forEach((m, from) => {
     for (const dest of Object.keys(m.sends)) inputs[dest].receives.push(from);

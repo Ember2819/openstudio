@@ -837,6 +837,7 @@ export function createActions(app) {
         for (const pad of c.pads ?? []) if (pad.mixer > 0) used.add(pad.mixer);
       }
       for (const t of p.playlist.tracks) if (t.mixer > 0) used.add(t.mixer);
+      for (const c of p.playlist.clips) if (c.type === 'audio' && c.mixer > 0) used.add(c.mixer);
       p.mixer.forEach((m, i) => {
         if (i === 0) return;
         for (const d of Object.keys(m.sends || {})) used.add(Number(d));
