@@ -459,6 +459,11 @@ export function createActions(app) {
       return tryFile('Sample editor', () => sampleEditor(app, id, target));
     },
 
+    async editSampleFile(file) {
+      const [source] = await a.prepareSamples([file]);
+      if (source) return tryFile('Sample editor', () => sampleEditor(app, null, { kind: 'library' }, source));
+    },
+
     async addSamplerFromFile(files, target = null) {
       const before = target?.type === 'sampler' ? JSON.stringify(target) : null;
       const ready = await a.prepareSamples(files);

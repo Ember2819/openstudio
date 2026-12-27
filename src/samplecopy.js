@@ -12,6 +12,7 @@ function checkTarget(store, id, target) {
   const { kind, channel, index, layer, clip } = target;
   const ch = store.channel(channel);
   if (!SAMPLE_DESTINATIONS.includes(kind)) throw new RangeError('Choose a destination for this copy.');
+  if (id == null && kind !== 'library' && kind !== 'newSampler') throw new RangeError('Save this file to the library or a new sampler.');
   if (kind === 'sampler') {
     if (ch?.type !== 'sampler' || ch.sampleId !== id) throw new RangeError('Choose the sampler that uses this recording.');
     if (ch.slices?.length || ch.zones?.length) throw new RangeError('Use a new sampler or the library to preserve the current slices or zones.');
@@ -53,9 +54,11 @@ export function initialRegion(app, id, buffer, target) {
 /** Open one source. Preview and publication share the actual buffer so an
  * audition never needs to rerun the DSP. A commit is one synchronous edit
  * after decoding, processing and encoding have all succeeded. */
-export async function openSampleCopy(app, id, target = { kind: 'library' }) {
+export async function openSampleCopy(app, id, target = { kind: 'library' }, external) {
   const { store, engine, signal } = app;
-  const source = store.samples.get(id);
+  // A file opened directly from the Browser has no project id. Keep the
+  // source out of history and the saved sample bank, even after publication.
+  const source = id == null ? external : store.samples.get(id);
   if (!source) throw new RangeError('No sample with id ' + id);
   checkTarget(store, id, target);
   const unchanged = watchProject(store);

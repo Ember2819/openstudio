@@ -97,3 +97,25 @@ test('a stale edit, mismatched target or cancellation never publishes sample dat
     { destination: 'sampler' }, { name: '../wrong' }, { layer: 1 }]) assert.ok(await callFails(app, 'edit_sample', { sample, ...args }));
   assert.equal(store.samples.size, 1);
 });
+
+test('a disk file opens outside the project and only the processed copy enters history', async () => {
+  const { app, sample, store, sampler } = setup();
+  const source = { name: 'Disk.wav', buffer: store.samples.get(sample).buffer };
+  const before = store.snapshot(), history = store.undoStack.length;
+  const copy = await openSampleCopy(app, null, undefined, source);
+  const preview = await copy.render({ start: 2000, end: 5000, channels: 'mono' });
+  assert.equal(store.samples.size, 1);
+  assert.equal(store.undoStack.length, history);
+  assert.equal(store.snapshot(), before);
+  await assert.rejects(copy.publish(preview, { kind: 'sampler', channel: sampler.id }), /new sampler/);
+  const result = await copy.publish(preview);
+  const saved = store.samples.get(result.sample);
+  assert.equal(saved.name, 'Disk edit.wav');
+  assert.equal(saved.buffer.length, 3000);
+  assert.equal(saved.buffer.numberOfChannels, 1);
+  assert.equal(store.samples.size, 2);
+  assert.equal(store.undoStack.length, history + 1);
+  store.undo();
+  assert.equal(store.samples.size, 1);
+  assert.equal(store.snapshot(), before);
+});

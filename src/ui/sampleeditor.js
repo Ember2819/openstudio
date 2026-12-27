@@ -22,9 +22,9 @@ const option = (value, text) => h('option', { value }, text);
 const positionKeys = ['start', 'end', 'fadeIn', 'fadeOut'];
 const destName = { sampler: 'This sampler', layer: 'This layer', clip: 'This clip' };
 
-export async function sampleEditor(app, id, target = { kind: 'library' }) {
-  const copy = await openSampleCopy(app, id, target);
-  const source = app.store.samples.get(id);
+export async function sampleEditor(app, id, target = { kind: 'library' }, external) {
+  const copy = await openSampleCopy(app, id, target, external);
+  const source = id == null ? external : app.store.samples.get(id);
   const { buffer } = copy;
   const { length, sampleRate: rate } = buffer;
   const stereo = buffer.numberOfChannels === 2;
@@ -82,7 +82,7 @@ export async function sampleEditor(app, id, target = { kind: 'library' }) {
       reverse.el, dc.el, invert.el),
     h('div', { class: 'se-output' }, field('Copy name', name), field('Use copy in', destination),
       h('div', { class: 'modal-buttons' }, cancel, apply)),
-    h('div', { class: 'se-foot' }, h('span', {}, 'Original stays in the project'), status));
+    h('div', { class: 'se-foot' }, h('span', {}, id == null ? 'Original file stays on disk' : 'Original stays in the project'), status));
   const title = h('div', { class: 'se-heading' }, icon('wave'), 'Sample editor',
     h('span', { class: 'se-name', title: source.name }, source.name),
     h('span', {}, rate / 1000 + ' kHz · ' + (stereo ? 'Stereo' : 'Mono') + ' · ' + formatDuration(buffer.duration)));
