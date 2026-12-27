@@ -22,6 +22,8 @@ const ICONS = {
   mute: L('<path d="M2 6h2.5L8 3v10L4.5 10H2z"/><path d="m10.5 6 3 4M13.5 6l-3 4"/>'),
   slice: L('<circle cx="4" cy="4" r="1.8"/><circle cx="4" cy="12" r="1.8"/><path d="m5.5 5.2 8 6.3M5.5 10.8l8-6.3"/>'),
   select: L('<path d="M2.5 5.5v-2a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2"/>'),
+  fit: L('<path d="M2 3v10M14 3v10M4 8h8M6.5 5.5 4 8l2.5 2.5M9.5 5.5 12 8l-2.5 2.5"/>'),
+  height: L('<path d="M3 2h10M3 14h10M8 4v8M5.5 6.5 8 4l2.5 2.5M5.5 9.5 8 12l2.5-2.5"/>'),
   zoom: L('<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.5 3.5"/>'),
   speaker: L('<path d="M2 6h2.5L8 3v10L4.5 10H2z"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5"/>'),
 

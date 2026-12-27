@@ -91,7 +91,8 @@
 .pr-playhead.ghost { opacity: .35; }
 
 /* playlist */
-.pl-main { flex: 1; min-height: 0; position: relative; display: grid; }
+.win[data-win=playlist] { container: playlist / inline-size; }
+.pl-main { grid-template-columns: 132px 118px minmax(0, 1fr); flex: 1; min-height: 0; position: relative; display: grid; }
 .pl-picker { grid-row: 1 / 3; grid-column: 1; background: var(--surface); border-right: 1px solid var(--line); overflow-y: auto; padding: 0 0 8px; }
 .pl-picker-title { padding: 0 10px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); border-bottom: 1px solid var(--line); height: 26px; display: flex; align-items: center; }
 .pl-pat { display: flex; align-items: center; gap: 8px; margin: 4px 6px 0; padding: 0 8px 0 0; height: 24px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text); overflow: hidden; }
@@ -101,16 +102,30 @@
 .pl-pat-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
 .pl-pat-add { margin: 6px 6px 0; width: 28px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--dashed); background: transparent; border-radius: 4px; color: var(--text-2); }
 .pl-pat-add:hover { background: var(--hover); color: var(--text-bright); border-style: solid; }
-.pl-selpat { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 4px; background: var(--inset); border: 1px solid var(--line); border-left: 4px solid var(--pc, var(--text-dim)); color: var(--text); }
+.pl-selpat { display: inline-flex; max-width: 200px; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 4px; background: var(--inset); border: 1px solid var(--line); border-left: 4px solid var(--pc, var(--text-dim)); color: var(--text); }
+.pl-selpat span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pl-selpat .ico { width: 13px; height: 13px; color: var(--text-dim); }
 
+.pl-zoom .pl-fit { width: auto; gap: 5px; padding: 0 8px; font-size: 11px; }
+.pl-corner {
+  display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 10px;
+  font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-dim); border: none;
+}
+.pl-corner .ico { width: 13px; height: 13px; }
+.pl-corner:hover { color: var(--text); }
+@container playlist (max-width: 830px) {
+  .pl-main { grid-template-columns: 110px 102px minmax(0, 1fr); }
+  .pl-selpat, .pr-sep:has(+ .pl-selpat) { display: none; }
+}
 .pl-corner { grid-row: 1; grid-column: 2; background: var(--grid-corner); border-bottom: 1px solid var(--grid-edge); border-right: 1px solid var(--grid-edge); }
 .pl-ruler { grid-row: 1; grid-column: 3; cursor: pointer; }
 .pl-heads { grid-row: 2; grid-column: 2; overflow: hidden; background: var(--surface); border-right: 1px solid var(--line); position: relative; }
 .pl-heads-inner { position: absolute; left: 0; right: 0; top: 0; will-change: transform; }
 .pl-main > .pr-gridwrap { grid-row: 2; grid-column: 3; }
-.pl-overlay { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; overflow: hidden; }
-.pl-head { position: relative; border-bottom: 1px solid var(--line); border-left: 3px solid var(--tc); padding: 7px 8px; background: var(--surface); cursor: default; }
+.pl-overlay { grid-row: 1 / 3; grid-column: 3; position: absolute; inset: 0; pointer-events: none; }
+.pl-heads-inner.compact .pl-head { display: flex; align-items: center; padding-right: 23px; }
+.pl-heads-inner.compact .pl-head-led { bottom: calc(50% - 5px); }
+.pl-head { height: var(--track-height, 56px); position: relative; border-bottom: 1px solid var(--line); border-left: 3px solid var(--tc); padding: 7px 8px; background: var(--surface); cursor: default; }
 .pl-head:hover { background: var(--surface-selected); }
 .pl-head-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--text); }
 .pl-head-led { position: absolute; right: 8px; bottom: 7px; padding: 0; z-index: 1; }
