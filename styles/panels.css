@@ -121,6 +121,11 @@
 .pr-grid, .pl-grid { position: absolute; left: 0; top: 0; }
 .pr-scroller { position: absolute; inset: 0; overflow: scroll; }
 .pr-spacer { pointer-events: none; }
+.pr-scroller:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.pr-note-cursor {
+  position: absolute; pointer-events: none; border: 1px solid var(--inset); border-radius: 2px;
+  outline: 2px solid var(--text-bright); box-shadow: 0 0 0 3px var(--inset);
+}
 .pr-vel-label {
   background: var(--grid-vel-label); color: var(--text-2); border: 0; border-right: 1px solid var(--grid-edge);
   display: grid; grid-template-columns: 1fr auto; grid-template-rows: 18px 16px; align-items: center;

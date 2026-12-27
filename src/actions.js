@@ -34,6 +34,8 @@ const SHORTCUTS = [
   ['Piano roll', [
     ['Double-click / Enter', 'Open a single note’s properties'],
     ['Insert', 'Add a note at a precise position'],
+    ['Tab', 'Focus the notes to browse with arrow keys'],
+    ['Space / Escape', 'Select a focused note / return to playback'],
     ['Del', 'Delete selected notes'],
     ['Ctrl+A / Ctrl+D', 'Select all / deselect'],
     ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy / cut / paste'],

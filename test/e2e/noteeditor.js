@@ -79,5 +79,49 @@
   submit();
   await wait();
   ok('a concurrent update cannot be overwritten from the dialog', created.p === 126 && created.fine == null && store.undoStack.length === 1);
+  store.emit('notes');
+  key(root, 'd', { ctrlKey: true });
+  grid.focus({ preventScroll: true });
+  await wait();
+  const active = () => document.getElementById(grid.getAttribute('aria-activedescendant'));
+  const name = () => active()?.getAttribute('aria-label') || '';
+  ok('Tab to the virtual note list focuses the earliest pitch', name().startsWith('C5, bar 1') && active().getAttribute('aria-setsize') === '3');
+  key(grid, ' ');
+  key(grid, 'ArrowUp');
+  await wait();
+  ok('the keyboard cursor moves up through a chord without starting transport', !a.transport.playing && name().startsWith('D#5,') &&
+    active()?.getAttribute('aria-selected') === 'false');
+  key(grid, ' ');
+  key(grid, 'End');
+  await wait();
+  const bounds = active()?.getBoundingClientRect();
+  const area = grid.getBoundingClientRect();
+  ok('End scrolls to the last voice and leaves the selected chord intact', name().startsWith('F#10, bar 3') &&
+    bounds?.top >= area.top && bounds.left >= area.left && bounds.left < area.right && piano.el.querySelector('.pr-status').textContent.includes('2 selected'));
+  key(grid, 'ArrowLeft');
+  key(grid, 'Enter');
+  ok('Enter on the cursor opens only the focused voice', field('p')?.value === '63');
+  key(field('step'), 'Escape');
+  await wait();
+  key(grid, 'Insert');
+  ok('Insert continues from the focused note’s end', field('step')?.value === '9.041667' && field('length').value === '8');
+  key(field('step'), 'Escape');
+  await wait();
+  key(grid, 'Delete');
+  await wait();
+  ok('Delete removes both selected voices and retains a valid cursor', list().length === 1 && list()[0].p === 126 &&
+    name().startsWith('F#10,') && active().getAttribute('aria-posinset') === '1');
+  key(grid, 'Delete');
+  await wait();
+  ok('empty roll clears the prior cursor', list().length === 0 && !grid.hasAttribute('aria-activedescendant'));
+  key(grid, 'Enter');
+  ok('Enter can add a note to an empty channel', !!field('p'));
+  key(field('step'), 'Escape');
+  await wait();
+  store.undo();
+  await wait();
+  ok('undo restores keyboard focus on the restored note', active() && name().startsWith('F#10,') && document.activeElement === grid);
+  key(grid, 'Escape');
+  ok('Escape leaves the note list and restores playback keys', document.activeElement === root);
   return log.join('\n');
 })()

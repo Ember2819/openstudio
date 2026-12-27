@@ -1,5 +1,6 @@
 import { h, clamp, isBlackKey, noteName, rgba, MAX_PITCH } from '../util.js';
 import { keymap } from '../keymap.js';
+import { installPianoCursor, revealNote } from './pianocursor.js';
 import { noteDialog } from './noteproperties.js';
 import { installPianoKeys } from './pianokeys.js';
 import { installNoteGestures } from './pianogestures.js';
@@ -306,7 +307,7 @@ export function createPianoRoll(app) {
   function draw() {
     if (!sizes.gw) return;
     const count = S.selection.size || notes().length;
-    const summary = `${pat().name} · ${count} note${count === 1 ? '' : 's'}${S.selection.size ? ' selected' : ''}`;
+    const summary = drawCursor() || `${pat().name} · ${count} note${count === 1 ? '' : 's'}${S.selection.size ? ' selected' : ''}`;
     if (status.textContent !== summary) status.textContent = summary;
     const { lines } = timeGrid(scroller.scrollLeft, sizes.gw, S.px, BEAT(), BAR(), snap());
     const colors = new Map();
@@ -627,6 +628,7 @@ export function createPianoRoll(app) {
     requestAnimationFrame(() => { notesDirty = false; store.emit('notes'); });
   }
 
+  const drawCursor = installPianoCursor({ root, grid: scroller, store, S, notes, properties, invalidate });
   const keyboard = installPianoKeys({ app, win, keys: cKeys, grid: scroller, root, S, notes, pitchAt, invalidate });
   installNoteGestures({
     store, win, root, grid: scroller, S, chords: CHORDS, world, pitchAt, snap, notes, noteAt,
@@ -705,7 +707,7 @@ export function createPianoRoll(app) {
     if (!instrument || (source && !notes().includes(source))) return;
     const original = source ? { ...source } : {
       s: at.s ?? snapFloor(scroller.scrollLeft / S.px, snap() || 1), p: at.p ?? instrument.rootPitch ?? 60,
-      l: S.lastLen || snap() || 1, v: 0.78, ...(S.slide && { sl: true }),
+      l: at.l || S.lastLen || snap() || 1, v: 0.78, ...(S.slide && { sl: true }),
     };
     const current = () => chan() === instrument && pat() === pattern && BAR() === barSteps &&
       (!source || (notes().includes(source) && sameNotes([source], [original])));
@@ -726,14 +728,12 @@ export function createPianoRoll(app) {
     if (!current()) { showToast('The note or its destination changed. Open the editor again.'); return; }
     if (!source && notes().length >= MAX_EDIT_NOTES) { showToast('This channel has reached a million notes.'); return; }
     store.checkpoint();
+    if (!source || next.l !== original.l) S.lastLen = next.l;
     if (source) { overwriteNote(source, next); store.normalizePattern(pattern); }
     else source = store.addNote(pattern, instrument.id, next);
     S.selection = new Set([source]);
-    S.lastLen = source.l;
     updateSpacer();
-    const x = source.s * S.px, y = (MAX_PITCH - source.p) * S.rowH;
-    if (x < scroller.scrollLeft || x > scroller.scrollLeft + sizes.gw - 8) scroller.scrollLeft = x - sizes.gw / 3;
-    if (y < scroller.scrollTop || y > scroller.scrollTop + sizes.gh - S.rowH) scroller.scrollTop = centeredPitch(source.p, S.rowH, sizes.gh);
+    revealNote(scroller, source, S.px, S.rowH);
     emitNotes(); invalidate();
     return source;
   }
