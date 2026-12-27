@@ -104,3 +104,59 @@ test('snapped unisons keep independent recording keys and release the original v
     ['on', 60, 'midi:a:0:60'], ['on', 60, 'midi:a:0:61'], ['off', 60, 'midi:a:0:61'], ['off', 60, 'midi:a:0:60'],
   ]);
 });
+
+test('mono returns to held keys in reverse order without re-recording them', async () => {
+  const { app, play } = await setup();
+  app.store.addChannel({ type: 'synth', name: 'Lead', preset: { mono: true } });
+  const notes = [], keys = [];
+  const voice = { legato() {}, release() { this.released = true; notes.push('up'); } };
+  app.engine = {
+    ctx: { currentTime: 0 }, ensure() {},
+    playNote(ch, pitch) { notes.push(pitch); return voice; },
+    resumeMono(ch, v, pitch) { assert.equal(v, voice); notes.push(pitch); },
+  };
+  app.transport = {
+    recordNoteOn(ch, pitch) { keys.push(pitch); },
+    recordNoteOff(ch, pitch) { keys.push(-pitch); },
+  };
+  app.input = createInput(app);
+  play(0x90, 60, 100);
+  play(0x90, 64, 100);
+  play(0x91, 67, 80);
+  play(0x80, 64, 0);
+  play(0x81, 67, 0);
+  assert.deepEqual(notes, [60, 64, 67, 60]);
+  play(0x80, 60, 0);
+  assert.deepEqual(notes, [60, 64, 67, 60, 'up']);
+  assert.deepEqual(keys, [60, 64, 67, -64, -67, -60]);
+});
+
+test('physical mono keys take priority over sustain and each pedal releases only its channel', async () => {
+  const { app, play } = await setup();
+  app.store.addChannel({ type: 'synth', name: 'Bass', preset: { mono: true } });
+  const notes = [];
+  const voice = { legato() {}, release() { this.released = true; notes.push('up'); } };
+  app.engine = {
+    ctx: { currentTime: 0 }, ensure() {},
+    playNote(ch, pitch) { notes.push(pitch); return voice; },
+    resumeMono(ch, v, pitch) { notes.push(pitch); },
+  };
+  app.transport = { recordNoteOn() {}, recordNoteOff() {} };
+  app.input = createInput(app);
+  play(0xb0, 64, 127);
+  play(0xb1, 64, 127);
+  play(0x90, 36, 80);
+  play(0x91, 48, 80);
+  play(0x81, 48, 0);
+  assert.deepEqual(notes, [36, 48, 36]);
+  play(0x80, 36, 0);
+  assert.equal(notes.at(-1), 36);
+  play(0x92, 55, 80);
+  play(0x82, 55, 0);
+  assert.deepEqual(notes.slice(-2), [55, 48]);
+  play(0xb1, 64, 0);
+  assert.equal(notes.at(-1), 36);
+  app.input.allOff('midi:a:0');
+  assert.equal(notes.at(-1), 'up');
+  assert.equal(notes.filter((n) => n === 'up').length, 1);
+});

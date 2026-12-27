@@ -124,7 +124,7 @@ export class Engine {
     this.presetCache = new Map();
     this.fxInstances = new Map(); // `${track}:${slot}` -> {type, fx}
     this.sendNodes = new Map(); // `${from}:${to}` -> GainNode
-    this.lastNote = new Map(); // channel id -> { voice, pitch, until } for glide / mono synths
+    this.lastNote = new Map(); // separate glide histories for playback, held keys and auditions
     this.stepped = new Map(); // effects that follow the song step by step (volume shaper): slot key -> instance
     this.meterBuf = new Float32Array(512);
     this.clicks = new Set();
@@ -778,6 +778,7 @@ export class Engine {
    */
   playNote(ch, pitch, vel, when, dur, note = null, elapsed = 0) {
     const node = this._channelNode(ch);
+    const live = dur === Infinity;
     const fine = note?.fine ? note.fine / 100 : 0;
     const semis = (this.store.project.masterPitch || 0) + fine;
     const t = Math.max(when, this.ctx.currentTime);
@@ -814,9 +815,13 @@ export class Engine {
     else if (ch.type === 'synth') {
       // portamento and mono / legato (808 glides): the channel remembers its last note
       const p = ch.params;
-      const last = this.lastNote.get(ch.id);
+      const key = live ? `held:${ch.id}` : note?.preview ? `preview:${ch.id}` : ch.id;
+      const last = this.lastNote.get(key);
       const abs = pitch + semis;
-      if (p.mono && last?.voice?.legato && last.until > t + 0.002 && last.voice.end > t && last.voice.cutAt == null) {
+      // Finite notes have a release scheduled in advance. A released
+      // live voice, however, already has an irrevocable source stop.
+      if (p.mono && !note?.preview && last?.mono && last.until > t + 0.002 && last.voice.end > t &&
+          last.voice.cutAt == null && !(live && last.voice.released)) {
         last.voice.legato(abs, t, dur, p.glide || 0);
         last.voice.noteEnd = t + dur;
         last.voice.pitchAbs = abs;
@@ -824,9 +829,10 @@ export class Engine {
         last.until = t + dur;
         return last.voice;
       }
-      if (p.mono && last?.voice && last.voice.end > t) last.voice.cut?.(t);
-      v = playSynth(this.ctx, dest, pitch, t, dur, vel, semis, p, !elapsed && p.glide > 0 && last ? last.pitch : null, elapsed);
-      if (p.mono || p.glide > 0) this.lastNote.set(ch.id, { voice: v, pitch: abs, until: t + dur });
+      if (p.mono && last?.voice.end > t && last.voice.cutAt == null) last.voice.cut(t);
+      v = playSynth(this.ctx, dest, pitch, t, dur, vel, semis, p, !note?.preview && !elapsed && p.glide > 0 && last ? last.pitch : null, elapsed);
+      if (p.mono || p.glide > 0) this.lastNote.set(key, { voice: v, pitch: abs, until: t + dur, mono: p.mono });
+      else this.lastNote.delete(key);
     }
     else if (ch.type === 'fm') v = playFm(this.ctx, dest, pitch, t, dur, vel, semis, ch.params, elapsed);
     else if (ch.type === 'organ') v = playOrgan(this.ctx, dest, pitch, t, dur, vel, semis, ch.params, elapsed);
@@ -860,6 +866,15 @@ export class Engine {
       v.t0 = t;
       if (elapsed) v.elapsed = elapsed;
       v.noteEnd = t + dur;
+      if (live || note?.preview) v.manual = true;
+      if (live) {
+        const release = v.release;
+        v.release = (at) => {
+          if (v.cutAt != null || v.released) return;
+          release(at);
+          if (v.released) v.noteEnd = at;
+        };
+      }
       v.sustained = pad ? !!pad.gate : canResume(ch);
       v.pitchAbs = pitch + semis;
       if (pad) {
@@ -874,6 +889,15 @@ export class Engine {
     return v;
   }
 
+  /** Reuse the held voice without recording a second key press. */
+  resumeMono(ch, voice, pitch) {
+    const last = this.lastNote.get(`held:${ch.id}`);
+    if (last?.voice !== voice || voice.released || voice.cutAt != null) return;
+    const abs = pitch + (this.store.project.masterPitch || 0);
+    voice.legato(abs, this.ctx.currentTime, Infinity, ch.params.glide || 0);
+    last.pitch = voice.pitchAbs = abs;
+  }
+
   /**
    * A slide note: every voice of the channel sounding at `t` glides by the same interval (so chords keep their shape),
    * taking the most recent one to `target` (absolute pitch) over `dur` seconds. The pitch stays there afterwards.
@@ -882,7 +906,7 @@ export class Engine {
     let latest = null;
     const active = [];
     for (const v of this.voices) {
-      if (v.channelId !== ch.id || !v.pitchParams?.length || v.t0 > t + 1e-4 || v.noteEnd <= t + 1e-4 || v.cutAt <= t) continue;
+      if (v.manual || v.channelId !== ch.id || !v.pitchParams?.length || v.t0 > t + 1e-4 || v.noteEnd <= t + 1e-4 || v.cutAt <= t) continue;
       const onset = v.t0 - (v.elapsed || 0);
       if (elapsed && onset > t - elapsed + 1e-4) continue;
       active.push(v);
@@ -949,7 +973,7 @@ export class Engine {
   /** Short audition used by clicking channels / piano keys. */
   preview(ch, pitch = ROOT_NOTE, vel = 0.8, dur = 0.4) {
     this.ensure();
-    return this.playNote(ch, pitch, vel, this.ctx.currentTime, dur);
+    return this.playNote(ch, pitch, vel, this.ctx.currentTime, dur, { preview: true });
   }
 
   /** Cut only this audition, including ungated samples and stacked voices. */
@@ -968,7 +992,7 @@ export class Engine {
     node.mute.gain.value = 1;
     const prevSample = this.store.samples.get(tmp.sampleId);
     if (tmp.type === 'sampler' && !prevSample?.buffer) return null;
-    return this.playNote(tmp, pitch, 0.8, this.ctx.currentTime, 0.6);
+    return this.playNote(tmp, pitch, 0.8, this.ctx.currentTime, 0.6, { preview: true });
   }
 
   killAll(fade = 0.03) {

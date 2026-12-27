@@ -22,7 +22,7 @@ export function installPianoKeys({ app, win, keys, grid, root, S, notes, pitchAt
   function releasePreviews() {
     for (const { voice, timer } of auditioning.values()) {
       clearTimeout(timer);
-      voice?.release(engine.ctx.currentTime);
+      engine.stopPreview(voice);
     }
     auditioning.clear();
   }
@@ -35,7 +35,7 @@ export function installPianoKeys({ app, win, keys, grid, root, S, notes, pitchAt
   function preview(ch, pitch, vel, keepOthers = false) {
     if (!keepOthers) releasePreviews();
     const last = auditioning.get(pitch);
-    if (last) { clearTimeout(last.timer); last.voice?.release(engine.ctx.currentTime); }
+    if (last) { clearTimeout(last.timer); engine.stopPreview(last.voice); }
     const voice = engine.preview(ch, pitch, vel, 0.35);
     const timer = setTimeout(() => { auditioning.delete(pitch); invalidate(); }, 350);
     auditioning.set(pitch, { voice, timer });

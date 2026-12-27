@@ -4,7 +4,8 @@ import { inputPitch } from './notescale.js';
 export function createInput(app) {
   const { store, engine, transport } = app;
   const held = new Map(); // source key -> { ch, pitch, voice, source }
-  let midiCapture;
+  const lead = new WeakMap(); // mono voice -> the key currently sounding
+  let midiCapture, sequence = 0;
   const pedals = new Map(); // MIDI port/channel -> released voices waiting for pedal-up
 
   function noteOn(key, pitch, vel = 0.8, source = 'keyboard') {
@@ -17,9 +18,36 @@ export function createInput(app) {
     pitch = inputPitch(app.ui?.noteScale, ch, source, pitch);
     engine.ensure();
     const voice = engine.playNote(ch, pitch, vel, engine.ctx.currentTime, Infinity);
-    held.set(key, { ch, pitch, voice, source });
+    const h = { ch, pitch, voice, source, order: ++sequence };
+    held.set(key, h);
+    if (voice?.legato && ch.params.mono) lead.set(voice, h);
     transport.recordNoteOn(ch, pitch, vel, key);
     app.emit('keyboardNote', { pitch, on: true });
+  }
+
+  // Mono legato shares one oscillator bank. Return to the newest key
+  // still down, then to a pedal-held note. Neither is a fresh key press.
+  function release(h) {
+    const v = h.voice;
+    if (!v || v.cutAt != null || v.released) return;
+    if (lead.has(v)) {
+      if (lead.get(v) !== h) return;
+      let next;
+      for (const n of held.values()) if (n.voice === v) next = n;
+      if (!next && pedals.has(h.source)) return; // sustain the pitch that just sounded
+      if (!next) {
+        for (const queue of pedals.values()) {
+          for (const n of queue) if (n.voice === v && (!next || n.order > next.order)) next = n;
+        }
+      }
+      if (next) {
+        lead.set(v, next);
+        if (next.pitch !== h.pitch) engine.resumeMono(next.ch, v, next.pitch);
+        return;
+      }
+      lead.delete(v);
+    }
+    v.release(engine.ctx.currentTime);
   }
 
   function noteOff(key) {
@@ -27,8 +55,8 @@ export function createInput(app) {
     if (!h) return;
     held.delete(key);
     const pedal = pedals.get(h.source);
-    if (pedal) pedal.push(h.voice);
-    else h.voice?.release(engine.ctx.currentTime);
+    if (pedal && h.voice) pedal.push(h);
+    if (!pedal || lead.has(h.voice)) release(h);
     transport.recordNoteOff(h.ch, h.pitch, key);
     if (![...held.values()].some((n) => n.pitch === h.pitch)) app.emit('keyboardNote', { pitch: h.pitch, on: false });
   }
@@ -39,9 +67,9 @@ export function createInput(app) {
       if (!pedals.has(source)) pedals.set(source, []);
       return;
     }
-    const now = engine.ctx.currentTime;
-    for (const v of pedals.get(source) ?? []) v?.release(now);
+    const queue = pedals.get(source);
     pedals.delete(source);
+    for (const h of queue ?? []) release(h);
   }
 
   function allOff(source) {

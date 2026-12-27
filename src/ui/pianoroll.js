@@ -690,7 +690,7 @@ export function createPianoRoll(app) {
     const current = () => chan() === instrument && pat() === pattern && BAR() === barSteps &&
       (!source || (notes().includes(source) && sameNotes([source], [original])));
     let voice;
-    const stop = () => voice?.release(app.engine.ctx.currentTime);
+    const stop = () => app.engine.stopPreview(voice);
     const next = await noteDialog({
       note: original, creating: !source, instrument: instrument.name, pattern: pattern.name, barSteps,
       preview(n) {
@@ -698,7 +698,7 @@ export function createPianoRoll(app) {
         app.engine.ensure();
         stop();
         voice = app.engine.playNote(instrument, n.p, n.v, app.engine.ctx.currentTime,
-          clamp(n.l * transport.stepDur, 0.12, 2), { ...n, sl: false });
+          clamp(n.l * transport.stepDur, 0.12, 2), { ...n, sl: false, preview: true });
       },
     });
     stop();
