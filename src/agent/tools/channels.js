@@ -7,6 +7,8 @@ import { channelInfo } from '../describe.js';
 import { DRUM_KIT, PARAM_META, ENGINE_PRESETS, ENGINES, DRUM_VOICES, defaultParams } from '../../audio/instruments.js';
 import { ROLES } from '../music/styles.js';
 import { decodeImport, sampleTitle } from '../../samples.js';
+import { presetsFor } from '../../presets.js';
+import { projectRevision } from '../revision.js';
 import { routeChannels } from '../../channelbatch.js';
 import { MIXER_TRACKS } from '../../state.js';
 
@@ -95,7 +97,7 @@ export const tools = [
       program: int('instrument: program number 0-127', { minimum: 0, maximum: 127 }),
       kit: { type: ['string', 'integer'], description: 'drum_kit: kit name or program number' },
       piece: { type: ['string', 'integer'], description: 'drum_kit: piece name or key; omit for the full kit on one channel' },
-      preset: str('synth / fm / organ / pluck / sfx: preset name, e.g. "Saw Bass", "FM E-Piano", "Jazz Organ", "Nylon Guitar", "Riser" (see list_catalog synth_presets)'),
+      preset: str('synth / fm / organ / pluck / sfx / wavetable: preset name, e.g. "Saw Bass", "FM E-Piano", "Jazz Organ", "Nylon Guitar", "Riser" (see list_catalog synth_presets)'),
       voice: choice(DRUM_VOICES, 'drum: built-in drum voice'),
       role: choice(ROLES, 'What the channel is for (kick, bass, chords, pad, arp, lead, fx …); compose, build_song and auto_mix use it. Default: guessed.'),
       sample: int('sampler: sample id from import_sample'),
@@ -129,7 +131,7 @@ export const tools = [
           break;
         }
         case 'synth': case 'fm': case 'organ': case 'pluck': case 'sfx': case 'wavetable': {
-          const list = Object.values(ENGINE_PRESETS[a.type]).flat();
+          const list = presetsFor(app, a.type);
           const preset = a.preset === undefined ? (a.type === 'synth' ? ENGINE_PRESETS.synth.Leads[0] : null) : pickByName(list, a.preset, `${a.type} preset`);
           spec = { name: preset?.name ?? ENGINES[a.type].label, type: a.type, preset: preset?.params ?? null };
           break;
@@ -165,6 +167,26 @@ export const tools = [
     },
   },
   {
+    name: 'save_preset',
+    title: 'Save instrument preset',
+    description: 'Create a named patch in the local Browser from a synth, fm, organ, wavetable, pluck or sfx channel. Saves generator parameters only. It persists across projects outside Undo. Never overwrites. Use list_catalog kind synth_presets with source saved to find it.',
+    inputSchema: obj({
+      channel: ref('Source channel'),
+      name: str('New preset name, unique within its generator', { minLength: 1, maxLength: 80 }),
+      expectedRevision: str('Require the unchanged revision returned by get_project'),
+    }, ['channel', 'name']),
+    annotations: { ...WRITE, title: 'Save instrument preset' },
+    run(a, app) {
+      if (!app.presets?.save) fail('The preset library is unavailable.');
+      if (a.expectedRevision != null && a.expectedRevision !== projectRevision(app.store)) fail('Project revision mismatch. Check the channel and try again.');
+      const source = channelOf(app.store, a.channel);
+      try {
+        const { type, name, params } = app.presets.save(source, a.name);
+        return { engine: type, name, params };
+      } catch (err) { fail(err.message); }
+    },
+  },
+  {
     name: 'update_channel',
     title: 'Update channel',
     description: 'Change a channel: name, volume, pan, mute, solo, colour, mixer routing, instrument parameters (params), and for instrument channels the sound itself (instrument/program/bank) or for drum_kit channels the kit/piece. Only the fields you pass change.',
@@ -179,7 +201,7 @@ export const tools = [
       mixer: int('Mixer track to route to', { minimum: 0, maximum: MIXER_TRACKS - 1 }),
       params: PARAMS,
       role: choice(ROLES, 'What the channel is for (kick, bass, chords, pad, arp, lead, fx …)'),
-      preset: str('synth / fm / organ / pluck / sfx channels: load this preset (replaces all parameters); see list_catalog synth_presets'),
+      preset: str('synth / fm / organ / pluck / sfx / wavetable channels: load this preset (replaces all parameters); see list_catalog synth_presets'),
       instrument: str('instrument channels: new General MIDI sound name'),
       bank: int('instrument channels: bank', { minimum: 0, maximum: 127 }),
       program: int('instrument channels: program', { minimum: 0, maximum: 127 }),
@@ -201,7 +223,7 @@ export const tools = [
         if (a.role) ch.role = a.role;
         if (a.preset !== undefined) {
           if (!ENGINE_PRESETS[ch.type]) fail('Only synth, fm, organ, pluck, sfx and wavetable channels have presets');
-          const p = pickByName(Object.values(ENGINE_PRESETS[ch.type]).flat(), a.preset, `${ch.type} preset`);
+          const p = pickByName(presetsFor(app, ch.type), a.preset, `${ch.type} preset`);
           ch.params = { ...defaultParams(ch.type), ...p.params };
           if (a.name === undefined) ch.name = p.name;
         }

@@ -1,7 +1,8 @@
 // Read-only views of the project for agents: compact, named, and without the empty mixer/playlist tracks.
 import { mixerSources } from '../mixersources.js';
 import { padName, padNumber } from '../audio/pads.js';
-import { PARAM_META } from '../audio/instruments.js';
+import { matchingPreset, presetsFor } from '../presets.js';
+import { PARAM_META, ENGINES } from '../audio/instruments.js';
 import { automationName } from '../automation.js';
 import { noteName, faderToGain } from '../util.js';
 import { MIXER_TRACKS } from '../state.js';
@@ -12,6 +13,10 @@ import { roleOf } from './music/roles.js';
 export function channelInfo(app, ch) {
   const cat = app.actions.catalog?.();
   const out = { id: ch.id, name: ch.name, type: ch.type, role: roleOf(ch), vol: round(ch.vol), pan: round(ch.pan), mute: ch.mute, solo: ch.solo, mixer: ch.mixer, color: ch.color };
+  if (Object.hasOwn(ENGINES, ch.type)) {
+    const preset = matchingPreset(ch, presetsFor(app, ch.type));
+    if (preset) out.preset = preset.name;
+  }
   if (ch.type === 'drum') out.voice = ch.voice;
   if (ch.type === 'sf') {
     out.bank = ch.bank;

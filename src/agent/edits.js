@@ -65,7 +65,7 @@ function draftFor(app) {
     },
   };
   const actions = { catalog: () => app.actions.catalog(), resetMixer: () => store.resetMixer() };
-  return { staging: true, store, engine, actions, transport: new Transport(store, engine), signal: app.signal };
+  return { staging: true, presets: app.presets && { entries: app.presets.entries }, store, engine, actions, transport: new Transport(store, engine), signal: app.signal };
 }
 
 export function createEditTool(run) {
@@ -111,6 +111,7 @@ export function createEditTool(run) {
       }
       signal?.throwIfAborted();
       if (projectRevision(store) !== before) fail('The project changed while preparing the edits. No edits were applied. Call get_project before retrying.');
+      if (draft.presets?.entries !== app.presets?.entries) fail('The preset library changed while preparing edits. Check the latest sounds and retry.');
       const changed = draft.store.snapshot() !== store.snapshot();
       if (!a.dryRun && changed) {
         guardRecording(app);

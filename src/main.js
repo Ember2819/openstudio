@@ -1,6 +1,7 @@
 import './native.js'; // first: defines window.studioAPI
 import { Emitter } from './util.js';
 import { Store } from './state.js';
+import { InstrumentPresets } from './presets.js';
 import { Engine, loadSoundfont } from './audio/engine.js';
 import { snapSize } from './ui/snap.js';
 import { Transport } from './audio/transport.js';
@@ -61,6 +62,7 @@ splashSay('Building the interface…');
 
 const app = new Emitter();
 app.store = new Store();
+app.presets = new InstrumentPresets();
 app.engine = new Engine(app.store);
 app.transport = new Transport(app.store, app.engine);
 app.wm = new WindowManager(document.getElementById('desktop'));

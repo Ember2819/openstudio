@@ -125,6 +125,16 @@ try {
   }
   ok('instrument bank is available to agents', catalog?.instruments?.[0]?.name === 'Grand Piano');
 
+  const synth = await must('add_channel', { type: 'synth', preset: 'Saw Lead', params: { cutoff: 2750 } });
+  const patch = await must('save_preset', { channel: synth.id, name: 'Desktop lead', expectedRevision: (await must('get_project')).revision });
+  const saved = await must('list_catalog', { kind: 'synth_presets', source: 'saved', query: patch.name });
+  ok('agent presets save to the Browser with all parameters', saved.presets.length === 1 && saved.presets[0].params.cutoff === 2750);
+  const duplicate = await run('save_preset', { channel: synth.id, name: patch.name });
+  ok('save_preset refuses to overwrite an existing patch', duplicate.error?.includes('saved preset'));
+  await must('history', { action: 'undo' });
+  const reload = await must('apply_edits', { edits: [{ tool: 'add_channel', arguments: { type: patch.engine, preset: patch.name } }], dryRun: true });
+  ok('a saved sound is available to batched edits after project undo', reload.results[0].value.params.cutoff === 2750);
+
   const beforeBatch = await must('get_project');
   const edits = [
     { tool: 'add_pattern', as: 'part', arguments: { name: 'Batch test' } },

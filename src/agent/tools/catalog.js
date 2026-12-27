@@ -30,11 +30,13 @@ export const tools = [
     inputSchema: obj({
       kind: choice(['instruments', 'drum_kits', 'synth_presets', 'drum_voices', 'effects', 'channel_params', 'automation_targets'], 'What to list'),
       query: str('Case-insensitive text to match in names'),
+      source: choice(['factory', 'saved'], 'synth_presets only. Default both.'),
       family: str('For instruments: a family such as "Piano", "Strings", "Synth lead"'),
-      limit: int('Maximum rows for instruments (default 60)', { minimum: 1, maximum: 500 }),
+      limit: int('Maximum rows for instruments (default 60) or synth_presets (default all)', { minimum: 1, maximum: 500 }),
     }, ['kind']),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'List catalog' },
     run(a, app) {
+      if (a.source && a.kind !== 'synth_presets') fail('source is only for synth_presets.');
       const q = a.query?.trim().toLowerCase();
       const has = (s) => !q || s.toLowerCase().includes(q);
       switch (a.kind) {
@@ -57,11 +59,16 @@ export const tools = [
             kits: kits.map((k) => ({ name: k.name, program: k.program, ...(q ? { pieces: k.pieces } : { pieceCount: k.pieces.length }) })),
           };
         }
-        case 'synth_presets':
+        case 'synth_presets': {
+          const saved = app.presets?.entries.filter((p) => p.user) ?? [];
+          const matches = [...saved, ...allEnginePresets()].filter((p) =>
+            (!a.source || (a.source === 'saved') === !!p.user) && (has(p.name) || has(p.category) || has(p.type)));
           return {
-            note: 'add_channel type = the engine below, with preset = the name; update_channel preset switches an existing channel. Parameters: kind "channel_params".',
-            presets: allEnginePresets().filter((p) => has(p.name) || has(p.category) || has(p.type)).map((p) => ({ engine: p.type, category: p.category, name: p.name, params: p.params })),
+            note: 'Use add_channel with type = engine and preset = name. update_channel preset switches an existing generator. Use save_preset to keep a new patch.',
+            total: matches.length,
+            presets: matches.slice(0, a.limit).map((p) => ({ engine: p.type, category: p.category, name: p.name, params: p.params, source: p.user ? 'saved' : 'factory' })),
           };
+        }
         case 'drum_voices':
           return { voices: DRUM_KIT.filter((d) => has(d.name)).map((d) => ({ name: d.name, voice: d.voice })), note: 'add_channel type "drum" with voice; pitch has no effect on pattern notes except tuning (use 60).' };
         case 'effects':
