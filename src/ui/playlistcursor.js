@@ -61,7 +61,7 @@ export function installPlaylistCursor({ store, root, grid, state, height, snap, 
     visit(i < 0 ? index : i);
   }
   function follow(clip) {
-    if (!clip || !active()) return;
+    if (!clip) return;
     id = clip.id;
     refresh();
   }

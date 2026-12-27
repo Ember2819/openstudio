@@ -4,6 +4,7 @@ import { automationOf, clipOf, edit, fail, guardRecording, patternOf, playlistTr
 import { PAGE, readPage } from '../read.js';
 import { editTakes } from '../../takeedit.js';
 import { projectRevision } from '../revision.js';
+import { checkRevision, selectedClips } from '../selection.js';
 import { clipInfo } from '../describe.js';
 import { uniqueSources, markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
 import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
@@ -215,10 +216,11 @@ export const tools = [
     name: 'update_clips',
     title: 'Update clips',
     description: 'Move, resize, offset or mute existing clips, and set audio clips\' gain, fades and reverse. Each entry names a clip id and the fields to change.',
-    inputSchema: obj({ clips: arr(CLIP_PATCH, 'Clip changes', { minItems: 1, maxItems: 500 }) }, ['clips']),
+    inputSchema: obj({ expectedRevision: PAGE.expectedRevision, clips: arr(CLIP_PATCH, 'Clip changes', { minItems: 1, maxItems: 500 }) }, ['clips']),
     annotations: { ...WRITE, idempotentHint: true, title: 'Update clips' },
     run(a, app) {
       const { store } = app;
+      checkRevision(store, a.expectedRevision);
       const targets = a.clips.map((p) => ({ p, clip: clipOf(store, p.id) }));
       const seen = new Set();
       for (const { p, clip } of targets) {
@@ -283,10 +285,12 @@ export const tools = [
   {
     name: 'edit_clips',
     title: 'Edit clips',
-    description: 'Act on clips chosen by `ids` or by `track` (every clip on that track). action: "remove", "normalize" (trimmed recordings separately or together), "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern and automation clips get independent copies of their sources), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
+    description: 'Act on clips chosen by `ids`, `track` (every clip on that track) or `selection` from get_selection. action: "remove", "normalize" (trimmed recordings separately or together), "crossfade" (exact overlap of two audio clips, earlier into later), "group" (move selected clips together), "ungroup", "duplicate" (copies placed after originals, or `steps` later), "slice" (cut across clips at step `at`), "slip" (advance the source offset by signed `steps` without moving the clip), "trim_left" / "trim_right" (move that edge by signed `steps`, keeping source alignment), "move" (shift the selection by signed `steps` and/or `tracks`), "make_unique" (pattern and automation clips get independent copies of their sources), "fit_to_pattern" (resize pattern clips to the pattern length), "split_by_channel" (a pattern clip becomes one clip per channel, each with its own pattern, on the free tracks below), "render_to_audio" (render the clips — through the mixer — into one new audio clip and mute them, like freezing), "mute" / "unmute".',
     inputSchema: obj({
       ids: arr(int('Clip id'), 'Clip ids', { minItems: 1 }),
       track: TRACK,
+      selection: str('Act on the entire Playlist selection using selectionRevision from get_selection. For apply_edits use ids instead.', { minLength: 1, maxLength: 128 }),
+      expectedRevision: PAGE.expectedRevision,
       action: choice(['remove', 'normalize', 'crossfade', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
       steps: step('Signed step offset. Duplicate takes a positive offset or defaults to the selection span.', { minimum: -MAX_STEP }),
       tracks: int('Move by this many tracks (positive is down)', { minimum: 1 - PLAYLIST_TRACKS, maximum: PLAYLIST_TRACKS - 1 }),
@@ -299,7 +303,8 @@ export const tools = [
     annotations: { ...WRITE, destructiveHint: true, title: 'Edit clips' },
     async run(a, app) {
       const { store } = app;
-      if ((a.ids === undefined) === (a.track === undefined)) fail('Pass either ids or track');
+      checkRevision(store, a.expectedRevision);
+      if ([a.ids, a.track, a.selection].filter((x) => x !== undefined).length !== 1) fail('Pass either ids or track or selection, one at a time.');
       if (a.action !== 'normalize' && (a.peakDb != null || a.together != null)) fail('peakDb and together are for normalize only.');
       if (a.action !== 'crossfade' && (a.curve != null || a.tension != null)) fail('curve and tension are for crossfade only.');
       if (a.action === 'slice' && a.at == null) fail('slice needs an absolute position in at');
@@ -310,7 +315,7 @@ export const tools = [
       if (a.action === 'duplicate' && a.steps != null && a.steps <= 0) fail('duplicate needs a positive step offset');
       if (a.steps != null && !['slip', 'trim_left', 'trim_right', 'move', 'duplicate'].includes(a.action)) fail(`${a.action} does not take steps`);
       const all = store.project.playlist.clips;
-      const sel = a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
+      const sel = a.selection ? selectedClips(app, a.selection) : a.ids ? [...new Set(a.ids)].map((id) => clipOf(store, id)) : all.filter((c) => c.track === a.track);
       if (a.action === 'normalize') {
         const levels = await clipLevels(app, sel, a);
         edit(store, () => { for (const row of levels) row.clip.gain = row.gain; });

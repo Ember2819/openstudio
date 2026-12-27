@@ -20,7 +20,7 @@ export function readPage(store, args) {
   let total = 0;
   let returned = 0;
   return {
-    from, to,
+    from, to, revision,
     take(items, compare) {
       const skip = Math.max(0, offset - total);
       total += items.length;

@@ -255,5 +255,9 @@ export function mixerControls(app, win, strips, meters, refresh, reveal) {
     const from = sources();
     return { active: i, selection, used: onlyUsed ? store.usedMixerTracks() : null, from };
   }
-  return { bar, sync, select, engage, bind, restore, route, routingItems, options, bypass, members, get selection() { return selection; } };
+  return {
+    bar, sync, select, engage, bind, restore, route, routingItems, options, bypass, members,
+    get selection() { return selection.has(active()) ? selection : new Set([active()]); },
+    selectGroup(tracks, primary) { anchor = primary; setSelection(primary, new Set(tracks)); },
+  };
 }

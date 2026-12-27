@@ -129,9 +129,9 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   off, and **Settings → Keys** lets you add, remove or reset the keys of any command (with clash detection).
 - **Export** a song, pattern or range to WAV (16/24-bit PCM or 32-bit float), FLAC (16/24-bit), MP3 (128–320 kbps) or separate mixer stems. Drag across the overview to trim a selection, then leave, cut or wrap its release. MIDI export is available from Quick export.
 - **Projects** use `.osp` files with autosave, recent files and undo/redo.
-- **AI agents** can do everything you can through a built-in [MCP server](docs/AGENTS.md) — and they work like a producer:
-  pick a style, get a matching set of instruments, write a whole arrangement in key and in form, have the writing reviewed
-  by a music critic, mix from measured stems, then render. You watch it happen live and can undo any of it.
+- **Agents** can read your highlighted notes and clips through the [MCP server](docs/AGENTS.md),
+  edit a selection, preview a batch of changes, or apply a batch in one undo step. They can also
+  arrange patterns, compare measured stems and request a short stereo WAV preview of a render.
 
 **Desktop**
 - **Theming** — 13 preset themes (including the new Studio default and three light themes), 10 accent palettes and custom colours in a Settings drawer

@@ -185,5 +185,8 @@ export function rackSelection(app, rows, scroll, header, reveal) {
     return true;
   }
 
-  return { refresh, choose, focus, list, move, route, selector, commands, routedTo, shortcut };
+  return {
+    refresh, choose, focus, list, move, route, selector, commands, routedTo, shortcut,
+    select(chosen, primary) { anchor = primary; publish(new Set(chosen), primary); },
+  };
 }

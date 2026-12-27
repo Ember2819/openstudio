@@ -1310,5 +1310,14 @@ export function createPlaylist(app) {
     cursor.follow(clip);
   }
 
-  return { win, update, reveal };
+  return {
+    win, update, reveal,
+    get selection() { return S.selection; },
+    select(ids) {
+      S.selection = new Set(ids);
+      if (ids.length) cursor.follow(clips().find((c) => c.id === ids[0]));
+      invalidate();
+    },
+    revealSelection() { win.show(); layout(); if (S.selection.size) fitView(true); },
+  };
 }

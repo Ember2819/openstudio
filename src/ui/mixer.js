@@ -195,5 +195,10 @@ export function createMixer(app) {
   if (win.visible) open(); // a saved layout may have opened it already
   else refreshAll();
 
-  return { win, update() { if (state) meters.update(state.fed); } };
+  return {
+    win, update() { if (state) meters.update(state.fed); },
+    get selection() { return controls.selection; },
+    select: controls.selectGroup,
+    revealSelection() { win.show(); layout(true); },
+  };
 }

@@ -44,7 +44,7 @@ function resolveRefs(value, results, depth = 0) {
 }
 
 function checkAction(tool, args) {
-  if (['set_pads', 'edit_automation', 'edit_takes', 'move_mixer_track', 'route_channels', 'route_mixer_tracks'].includes(tool) && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
+  if (['set_pads', 'remove_notes', 'transform_notes', 'edit_clips', 'update_clips', 'edit_automation', 'edit_takes', 'move_mixer_track', 'route_channels', 'route_mixer_tracks'].includes(tool) && args?.expectedRevision != null) fail('Use expectedRevision on the entire apply_edits batch.');
   if ((tool === 'add_channel' && args?.path !== undefined) ||
     (tool === 'set_zones' && Array.isArray(args?.zones) && args.zones.some((z) => z?.path !== undefined))) fail('Import the sample first, then use its sample id.');
   if (tool === 'edit_clips' && args?.action === 'render_to_audio') fail('Render clips in a separate call.');

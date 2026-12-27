@@ -206,7 +206,7 @@ try {
   const hatNotes = (await must('get_pattern', { pattern, channel: 'Hat' })).channels[0].notes;
   ok('step graph edits retain the spaces in the grid', hats.occupiedSteps === 4 && hatNotes.length === 4 &&
     hatNotes[0].start === 2.15 && hatNotes[0].velocity === 0.25 && hatNotes.at(-1).velocity === 0.7);
-  await must('add_clips', { clips: [{ type: 'pattern', pattern, track: 0, start: 0, length: 64 }] });
+  const placed = await must('add_clips', { clips: [{ type: 'pattern', pattern, track: 0, start: 0, length: 64 }] });
   await must('set_effect', { track: 6, type: 'reverb', params: { mix: 0.25 } });
   const curve = await must('create_automation', { target: { kind: 'mixer', track: 6, param: 'vol' }, length: 64, points: [{ step: 0, value: 0.4 }, { step: 64, value: 0.8 }] });
 
@@ -228,7 +228,7 @@ try {
   ok('project reflects the edits', project.bpm === 120 && project.name === 'MCP demo' && project.channels.length === 5 && project.playlist.clipCount === 2 && project.unsavedChanges);
 
   const summary = await must('get_project', { detail: 'summary' });
-  const first = await must('get_pattern', { pattern, channel: piano.id, limit: 3, expectedRevision: summary.revision });
+  const first = await must('get_pattern', { pattern, channel: piano.id, includeIndices: true, limit: 3, expectedRevision: summary.revision });
   const last = await must('get_pattern', { pattern, channel: piano.id, limit: 3, offset: first.page.nextOffset, expectedRevision: first.revision });
   ok('compact views and paged reads agree across requests', !summary.channels && summary.counts.channels === 5 &&
     first.page.total === 6 && first.page.nextOffset === 3 && last.page.nextOffset === null &&
@@ -240,6 +240,23 @@ try {
   ok('a paged chord voice can be addressed without rewriting the part', edited.changed === 1 &&
     edited.notes[0].fine === 1.25 && edited.notes[0].pan === -0.2 && edited.notes[0].length === voice.length);
   await must('history', { action: 'undo' });
+
+  const picked = await must('set_selection', { pattern, channel: piano.id, rackChannels: ['Kick', piano.id], mixerTracks: [6, 500],
+    noteIndices: [voice.index], clipIds: [placed.added[0].id], focus: 'piano' });
+  const selectionPage = await must('get_selection', { limit: 1, offset: 1, expectedSelection: picked.selectionRevision });
+  ok('editor selections and focus round-trip across requests', picked.activeWindow === 'piano' && picked.notes[0].pitch === voice.pitch &&
+    picked.channel === piano.id && picked.rackChannels.length === 2 && picked.mixerTracks.join() === '6,500' &&
+    selectionPage.clipIds[0] === placed.added[0].id && selectionPage.page.nextOffset === null);
+  const rejected = await run('set_selection', { pattern: 'absent', channel: 'Hat', focus: 'playlist' });
+  ok('invalid multi-editor request leaves highlights alone', !!rejected.error &&
+    (await must('get_selection', { expectedSelection: picked.selectionRevision })).activeWindow === 'piano');
+  const selectedNote = await must('transform_notes', { channel: piano.id, op: 'transpose', semitones: 1,
+    filter: { selection: picked.selectionRevision }, expectedCount: 1 });
+  const expired = await run('edit_clips', { action: 'remove', selection: picked.selectionRevision });
+  ok('live note edits reject subsequent writes from the old selection', selectedNote.notes[0].pitch === voice.pitch + 1 &&
+    /selection changed/i.test(expired.error) && (await must('get_playlist')).clips.length === 2);
+  await must('history', { action: 'undo' });
+  await must('show_window', { window: 'piano', visible: false });
 
   // render and listen (analytically)
   const mix = await must('render_audio', { scope: 'song' });

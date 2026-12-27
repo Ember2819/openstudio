@@ -615,5 +615,5 @@ export function createChannelRack(app) {
     lastLed = cur;
   }
 
-  return { win, update, selection };
+  return { win, update, selection, revealSelection() { win.show(); cursor.reveal(); } };
 }

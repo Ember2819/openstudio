@@ -2,6 +2,7 @@ import { COLOR, PITCH, arr, bool, choice, int, num, step, obj, ref, str } from '
 import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, MAX_PITCH } from '../helpers.js';
 import { editSteps } from './steps.js';
 import { PAGE, readPage } from '../read.js';
+import { noteTargets } from '../selection.js';
 import { patternInfo } from '../describe.js';
 import { noteBounds, quantizeNotes, rotateNotes, discardLengths, humanizeNotes, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
 import { rng, SCALES } from '../music/theory.js';
@@ -21,11 +22,14 @@ const NOTE_FIELDS = {
   slide: bool('Slide note: instead of playing, it glides the notes already sounding on the channel to its pitch over its length'),
 };
 const NOTE = obj({
+  index: int('Optional source index from get_pattern. Ignored when writing notes.', { minimum: 0 }),
   ...NOTE_FIELDS, name: str('Optional display name from get_pattern. Pitch determines the sound.'),
 }, ['pitch', 'start', 'length']);
 const EXPECTED = int('Optional exact number of notes to match before editing. Mismatches leave the project unchanged.', { minimum: 0 });
 
 const FILTER = obj({
+  indices: arr(int('Source index', { minimum: 0 }), 'Match exact notes by index from get_pattern with includeIndices. Pass expectedRevision to guard against changes.', { minItems: 1, maxItems: 10000 }),
+  selection: str('Match every highlighted note using selectionRevision from get_selection. For apply_edits use indices instead.', { minLength: 1, maxLength: 128 }),
   from: step('Only notes starting at or after this step'),
   to: step('Only notes starting before this step'),
   at: step('Match a single start time, within a millionth of a step. Cannot be combined with from or to.'),
@@ -36,7 +40,9 @@ const FILTER = obj({
   pitchMax: PITCH,
 }, [], 'Which notes to touch (default: all notes of the channel in that pattern)');
 
-function matcher(f) {
+function matcher(a, app, pat, channel) {
+  const targets = noteTargets(app, a, pat, channel);
+  const f = a.filter;
   if (!f) return () => true;
   if (f.at !== undefined && (f.from !== undefined || f.to !== undefined)) fail('Use either at or a from/to range.');
   if (f.pitch !== undefined && (f.pitchMin !== undefined || f.pitchMax !== undefined)) fail('Use either pitch or a pitch range.');
@@ -45,7 +51,7 @@ function matcher(f) {
   const hi = f.pitchMax === undefined ? MAX_PITCH : parsePitch(f.pitchMax);
   const pitch = f.pitch === undefined ? null : parsePitch(f.pitch);
   if (hi < lo) fail('pitchMax must be at least pitchMin.');
-  return (n) => n.p >= lo && n.p <= hi && (pitch === null || n.p === pitch) &&
+  return (n) => (!targets || targets.has(n)) && n.p >= lo && n.p <= hi && (pitch === null || n.p === pitch) &&
     (f.at === undefined || Math.abs(n.s - f.at) < 1e-6) &&
     (f.from === undefined || n.s >= f.from - 1e-6) && (f.to === undefined || n.s < f.to - 1e-6) &&
     (f.muted === undefined || f.muted === !!n.m) && (f.slide === undefined || f.slide === !!n.sl);
@@ -125,7 +131,10 @@ export const tools = [
     name: 'get_pattern',
     title: 'Get pattern',
     description: 'Read notes in channel rack order, then by start time and pitch. Defaults to the selected pattern. Filter by channel or note start in [from, to). Use limit and page.nextOffset to read large patterns.',
-    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), ...PAGE }),
+    inputSchema: obj({
+      pattern: ref('Pattern'), channel: ref('Channel'), ...PAGE,
+      includeIndices: bool('Include each note’s zero-based source index for precise edits and set_selection. Indices are local to the channel and pattern at this revision.'),
+    }),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Get pattern' },
     run(a, app) {
       const { store } = app;
@@ -134,9 +143,14 @@ export const tools = [
       const page = readPage(store, a);
       const channels = [];
       for (const ch of only ? [only] : store.project.channels) {
-        const matches = (pat.notes[ch.id] ?? []).filter((n) => n.s >= page.from && n.s < page.to);
-        const notes = page.take(matches, (x, y) => x.s - y.s || x.p - y.p);
-        if (notes.length || only) channels.push({ channel: ch.id, name: ch.name, notes: notes.map(noteOut) });
+        const list = pat.notes[ch.id] ?? [];
+        const matches = [];
+        list.forEach((n, i) => { if (n.s >= page.from && n.s < page.to) matches.push(i); });
+        const indices = page.take(matches, (x, y) => list[x].s - list[y].s || list[x].p - list[y].p);
+        if (indices.length || only) {
+          const notes = indices.map((index) => a.includeIndices ? { index, ...noteOut(list[index]) } : noteOut(list[index]));
+          channels.push({ channel: ch.id, name: ch.name, notes });
+        }
       }
       return { ...patternInfo(store, pat), ...page.meta(), channels };
     },
@@ -257,7 +271,7 @@ export const tools = [
     name: 'remove_notes',
     title: 'Remove notes',
     description: 'Delete notes of a channel in a pattern: those matching `filter` (start range / pitch range), or every note when all is true.',
-    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), filter: FILTER, expectedCount: EXPECTED, all: bool('Delete every note of the channel (required when no filter is given)') }, ['channel']),
+    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), filter: FILTER, expectedCount: EXPECTED, expectedRevision: PAGE.expectedRevision, all: bool('Delete every note of the channel (required when no filter is given)') }, ['channel']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Remove notes' },
     run(a, app) {
       const { store } = app;
@@ -265,7 +279,7 @@ export const tools = [
       const ch = channelOf(store, a.channel);
       if (a.all && a.filter) fail('Use either a filter or all, never both.');
       if (!a.all && (!a.filter || !Object.keys(a.filter).length)) fail('Pass a non-empty filter, or all: true to delete every note of the channel');
-      const hit = matcher(a.filter);
+      const hit = matcher(a, app, pat, ch.id);
       const list = pat.notes[ch.id] || [];
       const kept = list.filter((n) => !hit(n));
       const removed = list.length - kept.length;
@@ -285,6 +299,7 @@ export const tools = [
         'arpeggiate', 'strum', 'chop', 'flam', 'snap_to_scale', 'articulate', 'limit', 'velocity_ramp'], 'The operation'),
       filter: FILTER,
       expectedCount: EXPECTED,
+      expectedRevision: PAGE.expectedRevision,
       set: obj(NOTE_FIELDS, [], 'properties: change only these fields. Set optional controls to zero or flags to false to reset them.'),
       semitones: int('transpose: amount (12 = an octave)'),
       steps: num('shift or rotate: amount in steps; duplicate: offset (default: the notes\' own span, rounded up to a whole step)'),
@@ -316,7 +331,7 @@ export const tools = [
       const pat = patternOf(store, a.pattern);
       const ch = channelOf(store, a.channel);
       let list = pat.notes[ch.id] || [];
-      const hit = matcher(a.filter);
+      const hit = matcher(a, app, pat, ch.id);
       const patch = a.op === 'properties' ? propertyPatch(a.set) : null;
       let sel = list.filter(hit);
       checkCount(a.expectedCount, sel.length);

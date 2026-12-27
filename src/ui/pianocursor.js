@@ -86,7 +86,7 @@ export function installPianoCursor({ root, grid, store, S, notes, properties, in
 
   // Called on the same animation frame as the grid. Position the actual
   // accessible option over the note so highlight, name and pitch agree.
-  return function drawCursor() {
+  function drawCursor() {
     if (!focused()) { option.hidden = true; return ''; }
     if (!current) {
       option.hidden = true;
@@ -108,5 +108,6 @@ export function installPianoCursor({ root, grid, store, S, notes, properties, in
     option.setAttribute('aria-setsize', order().length);
     grid.setAttribute('aria-activedescendant', option.id);
     return `${name} · Bar ${f.bar}, step ${f.step} · ${f.v}%${S.selection.size ? ` · ${S.selection.size} selected` : ''}`;
-  };
+  }
+  return { drawCursor, followSelection: () => refresh(true) };
 }

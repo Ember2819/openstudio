@@ -123,7 +123,7 @@ referred to by id (channels and patterns also by unique name).
 | Playlist | `get_playlist`, `edit_takes` (stack, choose, unstack), `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
-| Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
+| Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `get_selection`, `set_selection` |
 
 ### Instruments
 
@@ -377,6 +377,30 @@ For the next page, send the same filters with `offset` set to `page.nextOffset` 
 set to the returned `revision`. A null next offset means you have reached the end. If the revision changes,
 start again. To change only a range, use a filtered `transform_notes` or `remove_notes` followed by
 `add_notes` in a batch. **`set_notes` replaces the entire part**, including notes outside the page.
+
+### Work on the highlighted notes or clips
+
+Use `get_selection` when someone asks to change “these notes” or “the selected clips”.
+It returns the active window, channel, pattern, mixer track, rack and mixer groups,
+plus the highlighted piano roll notes and Playlist clips. Pages include up to 128 items
+by default, first notes by source index, then clips by ID. Follow `page.nextOffset` with
+`expectedSelection` set to `selectionRevision` to keep the same highlights across pages.
+
+- For `transform_notes` or `remove_notes`, pass the returned `pattern` and `channel` and
+  set `filter.selection` to `selectionRevision`. Other filters narrow that selection.
+- For `edit_clips`, use the same token as `selection`. **These operations cover every
+  highlighted item of the relevant kind, across all pages.** A stale token or empty
+  selection stops the operation. Read again after each edit.
+- For specific voices, call `get_pattern` with `includeIndices` enabled. Pass the returned
+  indices in `filter.indices` and the project `revision` in `expectedRevision`. Indices are
+  zero-based within one pattern and channel. They distinguish identical notes and stay
+  the same across pages, sorting and time filters at that revision.
+- For `apply_edits` previews and batches, pass explicit indices or clip IDs and put
+  `expectedRevision` on the batch. Earlier operations in the batch can shift later indices.
+- `set_selection` can highlight `noteIndices`, exact `clipIds` (including individual group
+  members), `rackChannels` or `mixerTracks`. An empty note or clip list clears that highlight.
+  Use `focus` to open and reveal the selection in `piano`, `playlist`, `rack` or `mixer`.
+  Omit it to leave the current window in front. Selection changes do not add undo entries.
 
 ### Change one voice in a chord
 

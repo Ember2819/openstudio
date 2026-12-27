@@ -595,7 +595,7 @@ export function createPianoRoll(app) {
     });
   }
 
-  const drawCursor = installPianoCursor({ root, grid: scroller, store, S, notes, properties, invalidate });
+  const { drawCursor, followSelection } = installPianoCursor({ root, grid: scroller, store, S, notes, properties, invalidate });
   const keyboard = installPianoKeys({ app, win, keys: cKeys, grid: scroller, root, S, notes, pitchAt, invalidate });
   installNoteGestures({
     store, win, root, grid: scroller, S, stamp, scale, world, pitchAt, snap, notes, noteAt,
@@ -950,5 +950,10 @@ export function createPianoRoll(app) {
     playhead.style.transform = `translateX(${vx + KEYS_W}px)`;
   }
 
-  return { win, update };
+  return {
+    win, update,
+    get selection() { return S.selection; },
+    select(chosen) { S.selection = new Set(chosen); followSelection(); invalidate(); },
+    revealSelection() { win.show(); layout(); if (S.selection.size) fitView(true); },
+  };
 }
