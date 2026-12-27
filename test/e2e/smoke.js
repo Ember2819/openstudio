@@ -79,7 +79,7 @@
     const l2 = pp.rms(0, at(0.6), at(0.7)), r2 = pp.rms(1, at(0.6), at(0.7));
     ok('ping-pong delay: the first echo is on the left, the second on the right', l1 > r1 * 4 && r2 > l2 * 4);
     const st = await run('delay', { time: 300, feedback: 0.4, mix: 1 }, 0.5, 1.2, true);
-    ok('mono-mode delay keeps echoes on both sides', Math.abs(st.rms(0, at(0.3), at(0.4)) - st.rms(1, at(0.3), at(0.4))) < 0.01);
+    ok('stereo delay keeps a centred input on both sides', Math.abs(st.rms(0, at(0.3), at(0.4)) - st.rms(1, at(0.3), at(0.4))) < 0.01);
     const mb = await run('multiband', {}, 0.1);
     ok(`multiband passes a quiet signal near unity (${(mb.rms(0, 22050) / (0.1 * 0.707)).toFixed(2)})`, Math.abs(mb.rms(0, 22050) / (0.1 * 0.707) - 1) < 0.2);
     const mbLoud = await run('multiband', { threshold: -30, ratio: 8 }, 0.8);
@@ -354,8 +354,11 @@
     a.actions.loadDemo();
     s.project.mode = 'song';
     const drums = s.project.playlist.clips.find((c) => s.pattern(c.pat)?.name === 'Drums');
+    const bass = s.project.playlist.clips.find((c) => s.pattern(c.pat)?.name === 'Bassline');
+    s.project.playlist.tracks[drums.track].solo = true;
     const before = await renderSteps(s, 32, { tail: 0, only: new Set([drums.id]) });
-    const clip = await a.actions.renderClipsToAudio([drums.id]);
+    const clip = await a.actions.renderClipsToAudio([drums.id, bass.id]);
+    ok('consolidating a soloed lane preserves solo and leaves excluded clips alone', clip && !bass.mute && s.project.playlist.tracks[clip.track].solo);
     const after = await renderSteps(s, 32, { tail: 0 });
     const rms = (b) => { let x = 0; const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) x += d[i] * d[i]; return Math.sqrt(x / d.length); };
     ok('render to audio: the original clip is muted and an audio clip replaces it', drums.mute && clip?.type === 'audio' && clip.start === drums.start);
@@ -365,7 +368,8 @@
     others.forEach((c) => { c.mute = false; });
     ok(`render to audio: it sounds like the original (${rms(before).toFixed(4)} vs ${rms(alone).toFixed(4)})`, Math.abs(rms(alone) / rms(before) - 1) < 0.05 && rms(after) > 0);
     s.undo();
-    ok('render to audio is one undo step', !drums.mute || !s.project.playlist.clips.find((c) => c.id === drums.id)?.mute);
+    ok('render to audio is one undo step', clip && !s.project.playlist.clips.find((c) => c.id === drums.id)?.mute &&
+      !s.project.playlist.tracks[clip.track].solo && !s.samples.has(clip.sampleId));
   }
 
   // tempo-following audio clips: a 120 BPM loop played at 150 BPM
@@ -485,28 +489,9 @@
     ok('a looped sample keeps sounding while the note is held', late > 0.05);
   }
 
-  // autosave keeps samples as raw buffers and recovers them
-  {
-    s.resetToDefault();
-    const bytes = new Uint8Array(4096).map((_, i) => i & 255);
-    const sid = s.addSample('keep.wav', bytes.buffer);
-    s.checkpoint(); // marks the project dirty
-    s.project.name = 'Autosaved';
-    await a.autosave.save();
-    s.resetToDefault();
-    const rec = a.autosave.offerRecovery();
-    let done = false;
-    rec.then(() => { done = true; });
-    for (let i = 0; i < 100 && !done; i++) {
-      const btn = [...document.querySelectorAll('.modal .btn.primary')].find((b) => b.textContent === 'Recover');
-      if (btn) { btn.click(); break; }
-      await wait(50);
-    }
-    await Promise.race([rec, wait(3000)]);
-    const back = s.samples.get(sid);
-    ok('autosave recovery restores the project and its samples', s.project.name === 'Autosaved' && back && new Uint8Array(back.data)[300] === (300 & 255));
-    a.autosave.discard();
-  }
+  // Raw sample recovery is exercised across app restarts in recovery.js.
+  s.resetToDefault();
+  await a.autosave.discard();
 
   // templates: every style builds a band with its mixer and nothing to undo
   {
@@ -595,7 +580,11 @@
   // loading a damaged project doesn't throw and repairs ids/selection
   let loaded = true;
   try { s.load(JSON.stringify({ channels: [{ id: 3, type: 'synth', name: 'x' }], patterns: [{ id: 3, name: 'p', notes: {} }] })); } catch { loaded = false; }
-  ok('damaged project loads with sane defaults', loaded && s.project.playlist.tracks.length === 125 && s.project.nextId > 3 && s.project.patterns[0].bars === 1);
+  const { PLAYLIST_TRACKS, MIXER_TRACKS } = await import('./src/limits.js');
+  const { playlist, mixer } = s.project;
+  ok('damaged project loads with sane defaults', loaded && playlist.tracks.length === PLAYLIST_TRACKS &&
+    playlist.tracks.at(-1).mixer === 0 && mixer.length === MIXER_TRACKS && !mixer.at(-1).mute &&
+    s.project.nextId > 3 && s.project.patterns[0].bars === 1);
 
   return log.join('\n');
 })()

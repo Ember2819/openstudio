@@ -2,7 +2,7 @@ import { h, Emitter, clamp, debounce } from '../util.js';
 import { icon } from './icons.js';
 
 const STORAGE_KEY = 'openstudio.layout.v1';
-const TITLE_H = 30;
+export const TITLE_H = 33;
 
 export class WindowManager extends Emitter {
   constructor(desktop) {
@@ -11,7 +11,7 @@ export class WindowManager extends Emitter {
     this.windows = new Map();
     this.zTop = 10;
     this.saved = {};
-    try { this.saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch { this.saved = {}; }
+    try { this.saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') ?? {}; } catch { this.saved = {}; }
     this.persist = debounce(() => this._persist(), 300);
     new ResizeObserver(() => { this.windows.forEach((w) => w.clampToDesktop()); this.emit('desktop-resize'); }).observe(desktop);
   }
@@ -39,7 +39,8 @@ export class WindowManager extends Emitter {
   }
 
   bringToFront(win) {
-    this.windows.forEach((w) => w.el.classList.toggle('active', w === win));
+    if (this.active !== win) this.active?.el.classList.remove('active');
+    win.el.classList.add('active');
     win.el.style.zIndex = ++this.zTop;
     this.active = win;
   }
@@ -80,6 +81,7 @@ class AppWindow extends Emitter {
     mgr.desktop.append(this.el);
 
     this.el.addEventListener('pointerdown', () => this.focus(), true);
+    this.el.addEventListener('focusin', () => { if (this.visible && this.mgr.active !== this) this.focus(); });
     this.titleEl.addEventListener('pointerdown', (e) => this._startDrag(e));
     this.titleEl.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .knob')) this.toggleMaximize(); });
 
@@ -92,7 +94,9 @@ class AppWindow extends Emitter {
   applyDefault(initial = false) {
     const dw = this.mgr.desktop.clientWidth;
     const dh = this.mgr.desktop.clientHeight;
-    const saved = this.mgr.saved[this.id];
+    const entry = this.mgr.saved[this.id];
+    const saved = entry && [entry.x, entry.y, entry.w, entry.h].every(Number.isFinite) &&
+      entry.w > 0 && entry.h > 0 && typeof entry.visible === 'boolean' ? entry : null;
     const def = typeof this.defaultRect === 'function' ? this.defaultRect(dw, dh) : this.defaultRect || { x: 40, y: 40, w: 500, h: 360 };
     // Older saved layouts are user placements too.
     this.autoPlace = !initial || !saved || saved.autoPlace === true;
@@ -109,7 +113,9 @@ class AppWindow extends Emitter {
       // a saved layout may come from a bigger screen
       if (dw && dh) this.clampToDesktop();
     }
-    const vis = initial && saved ? saved.visible : this.defaultVisible;
+    // Editors attached to a project object can restore their placement
+    // on launch, but have no channel, slot or curve to show yet.
+    const vis = initial && saved && this.opts.restoreVisible !== false ? saved.visible : this.defaultVisible;
     if (vis) this.show(); else this.hide();
     if (initial && saved?.max) this.toggleMaximize();
   }
@@ -142,23 +148,26 @@ class AppWindow extends Emitter {
     if (this.maximized || this.mgr.tiling) return;
     const dw = this.mgr.desktop.clientWidth;
     const dh = this.mgr.desktop.clientHeight;
-    this.w = Math.min(this.w, Math.max(this.minW, dw));
-    this.h = Math.min(this.h, Math.max(this.minH, dh));
-    this.x = clamp(this.x, 60 - this.w, dw - 60);
-    this.y = clamp(this.y, 0, Math.max(0, dh - TITLE_H));
+    if (!dw || !dh) return;
+    this.w = clamp(this.w, this.minW, Math.max(this.minW, dw));
+    this.h = clamp(this.h, this.minH, Math.max(this.minH, dh));
+    this.x = clamp(this.x, 0, Math.max(0, dw - this.w));
+    this.y = clamp(this.y, 0, Math.max(0, dh - (this.collapsed ? TITLE_H : this.h)));
     this._apply();
   }
 
   setTitle(t) { this.title = t; this.titleText.textContent = t; this.el?.setAttribute('aria-label', t); }
 
   show() {
-    if (this.visible) { this.focus(); return; }
+    if (this.collapsed && !this.mgr.tiling) this.toggleCollapse();
+    if (this.visible) { this.focus(); this.focusEditor(); return; }
     this.visible = true;
     this.el.classList.remove('hidden', 'pop');
     this.el.classList.add('pop');
     this.focus();
     this.mgr.emit('visibility', this);
     this.emit('show');
+    this.focusEditor();
     this.mgr.persist();
   }
 
@@ -166,12 +175,39 @@ class AppWindow extends Emitter {
     if (!this.visible && this.el.classList.contains('hidden')) return;
     this.visible = false;
     this.el.classList.add('hidden');
+    if (this.mgr.active === this) {
+      this.el.classList.remove('active');
+      this.mgr.active = null;
+      if (!this.mgr.tiling) {
+        let next;
+        for (const w of this.mgr.windows.values()) {
+          if (w.visible && (!next || Number(w.el.style.zIndex) > Number(next.el.style.zIndex))) next = w;
+        }
+        next?.focus();
+      }
+    }
     this.mgr.emit('visibility', this);
     this.emit('hide');
     this.mgr.persist();
   }
 
-  toggle() { this.visible ? this.hide() : this.show(); }
+  focusEditor() {
+    this.body.querySelector('.pr-root, .cr-scroll, .mx-strip.current .mx-name')?.focus({ preventScroll: true });
+  }
+
+  toggle() {
+    // A button for a covered floating editor should bring it into view on the first press.
+    if (!this.visible || this.collapsed) return this.show();
+    if (this.mgr.active !== this && !this.mgr.tiling) {
+      const r = this.el.getBoundingClientRect();
+      for (const w of this.mgr.windows.values()) {
+        if (!w.visible || Number(w.el.style.zIndex) <= Number(this.el.style.zIndex)) continue;
+        const b = w.el.getBoundingClientRect();
+        if (b.left < r.right && b.right > r.left && b.bottom > r.top && b.top < r.bottom) return this.show();
+      }
+    }
+    this.hide();
+  }
 
   focus() {
     this.mgr.bringToFront(this);
@@ -181,6 +217,7 @@ class AppWindow extends Emitter {
 
   toggleCollapse() {
     if (this.mgr.tiling) return;
+    if (this.maximized) this.toggleMaximize();
     this.collapsed = !this.collapsed;
     this.el.classList.toggle('collapsed', this.collapsed);
     this._apply();
@@ -200,8 +237,15 @@ class AppWindow extends Emitter {
       this.maximized = true;
       this.el.classList.add('maximized');
     }
-    this.focus();
+    if (this.visible) this.focus();
+    this.emit('placement');
     this.mgr.persist();
+  }
+
+  detach() {
+    if (!this.autoPlace) return;
+    this.autoPlace = false;
+    this.emit('placement');
   }
 
   _startDrag(e) {
@@ -212,7 +256,7 @@ class AppWindow extends Emitter {
     const move = (ev) => {
       const dw = this.mgr.desktop.clientWidth;
       const dh = this.mgr.desktop.clientHeight;
-      if (ev.clientX !== sx || ev.clientY !== sy) this.autoPlace = false;
+      if (ev.clientX !== sx || ev.clientY !== sy) this.detach();
       this.x = clamp(ox + ev.clientX - sx, 60 - this.w, dw - 60);
       this.y = clamp(oy + ev.clientY - sy, 0, Math.max(0, dh - TITLE_H));
       this._apply();
@@ -242,7 +286,7 @@ class AppWindow extends Emitter {
     const dh = this.mgr.desktop.clientHeight;
     const move = (ev) => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
-      if (dx || dy) this.autoPlace = false;
+      if (dx || dy) this.detach();
       let { x, y, w, h: hh } = o;
       if (dir.includes('e')) w = clamp(o.w + dx, this.minW, dw * 2);
       if (dir.includes('s')) hh = clamp(o.h + dy, this.minH, dh * 2);

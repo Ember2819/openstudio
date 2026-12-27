@@ -1,11 +1,18 @@
-import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64, base64ToArrayBuffer } from './util.js';
-import { validZones } from './audio/zones.js';
+import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
+import { MIXER_TRACKS, PLAYLIST_TRACKS } from './limits.js';
+import { checkClipTime, checkTimeline } from './timeline.js';
+import { feedbackSources } from './audio/routing.js';
+import { makePads, checkPads, defaultPadKey } from './audio/pads.js';
+import { guessBars, slicesToNotes } from './audio/slicing.js';
+import { paintSteps } from './stepedit.js';
+import { pruneGroups } from './playlistops.js';
+import { loadProjectData } from './projectload.js';
 import { defaultParams } from './audio/instruments.js';
 
 export const STEPS_PER_BEAT = 4;
 export const STEPS_PER_BAR = 16; // in 4/4; a project's bar length is barSteps(project)
-export const MIXER_TRACKS = 126; // 0 = master, 1..125 inserts
-export const PLAYLIST_TRACKS = 125;
+export { MIXER_TRACKS, PLAYLIST_TRACKS };
+const slotTarget = (t) => t.kind === 'fx' || t.kind === 'slotMix';
 const UNDO_BUDGET = 96 * 1024 * 1024; // characters kept in the undo history (~190 MB of UTF-16)
 
 const makeMixer = () =>
@@ -26,7 +33,7 @@ export const validTimeSig = (ts) => Array.isArray(ts) && Number.isInteger(ts[0])
 export const beatSteps = (proj) => 16 / (validTimeSig(proj?.timeSig) ? proj.timeSig[1] : 4);
 export const barSteps = (proj) => (validTimeSig(proj?.timeSig) ? proj.timeSig[0] : 4) * beatSteps(proj);
 
-const makeTracks = () => Array.from({ length: PLAYLIST_TRACKS }, (_, i) => ({ name: `Track ${i + 1}`, color: null, mute: false, mixer: 0 }));
+const makeTracks = () => Array.from({ length: PLAYLIST_TRACKS }, (_, i) => ({ name: `Track ${i + 1}`, color: null, mute: false, solo: false, mixer: 0 }));
 
 export function blankProject() {
   const p = {
@@ -49,6 +56,12 @@ export function blankProject() {
     selected: { channel: null, pattern: null, mixer: 0 },
   };
   return p;
+}
+
+function sameFrame(a, b) {
+  if (a.text !== b.text || a.samples.size !== b.samples.size) return false;
+  for (const [id, sample] of a.samples) if (sample !== b.samples.get(id)) return false;
+  return true;
 }
 
 export class Store extends Emitter {
@@ -74,6 +87,7 @@ export class Store extends Emitter {
 
   // ---------- project lifecycle ----------
   resetToDefault() {
+    this.filePath = null;
     this.project = blankProject();
     this.samples.clear();
     const kit = [
@@ -106,45 +120,80 @@ export class Store extends Emitter {
     copy.project = structuredClone(this.project);
     copy.project.mode = mode;
     copy.project.selected.pattern = pattern;
-    if (solo != null) for (const c of copy.project.channels) c.solo = c.id === solo;
+    if (solo != null) {
+      for (const c of copy.project.channels) c.solo = c.id === solo;
+      for (const clip of copy.project.playlist.clips) if (clip.type === 'audio') clip.mute = true;
+    }
     copy.samples = new Map(this.samples);
     return copy;
   }
 
-  checkpoint() {
-    const snap = this.snapshot();
-    // clicks that end up changing nothing (or double-clicks) would otherwise leave no-op undo steps
-    if (this.undoStack[this.undoStack.length - 1] !== snap) this.undoStack.push(snap);
-    // at most 200 steps, and at most UNDO_BUDGET characters: a big project's snapshot is several MB
+  // Each snapshot owns only the membership of the sample bank. Audio bytes and
+  // decoded buffers are immutable and shared with the live session and renders.
+  _frame() { return { text: this.snapshot(), samples: new Map(this.samples) }; }
+
+  _restore(frame) {
+    this.project = JSON.parse(frame.text);
+    this.samples = frame.samples;
+    this.emit('project', { history: true });
+  }
+
+  _remember(frame) {
+    const top = this.undoStack.at(-1);
+    if (!top || !sameFrame(top, frame)) this.undoStack.push(frame);
     let total = 0;
-    for (const x of this.undoStack) total += x.length;
-    while (this.undoStack.length > 200 || (total > UNDO_BUDGET && this.undoStack.length > 10)) total -= this.undoStack.shift().length;
+    for (const x of this.undoStack) total += x.text.length;
+    while (this.undoStack.length > 200 || (total > UNDO_BUDGET && this.undoStack.length > 10)) total -= this.undoStack.shift().text.length;
     this.redoStack = [];
     this.dirty = true;
   }
 
+  checkpoint() {
+    if (!this.editing) this._remember(this._frame());
+  }
+
+  /** One synchronous edit, including any nested model actions. Stage asynchronous work first. */
+  transaction(fn) {
+    if (this.editing) return fn();
+    const before = this._frame();
+    const dirty = this.dirty;
+    this.editing = true;
+    this.dirty = true;
+    try {
+      const result = fn();
+      checkTimeline(this);
+      if (sameFrame(before, this._frame())) this.dirty = dirty;
+      else this._remember(before);
+      return result;
+    } catch (err) {
+      this.dirty = dirty;
+      if (!sameFrame(before, this._frame())) this._restore(before);
+      throw err;
+    } finally {
+      this.editing = false;
+    }
+  }
+
   undo() {
-    if (!this.undoStack.length) return false;
-    this.redoStack.push(this.snapshot());
-    this.project = JSON.parse(this.undoStack.pop());
-    this.dirty = true; // no longer what was last saved
-    this.emit('project', { history: true });
+    if (!this.undoStack.length || this.editing) return false;
+    this.redoStack.push(this._frame());
+    this.dirty = true;
+    this._restore(this.undoStack.pop());
     return true;
   }
 
   redo() {
-    if (!this.redoStack.length) return false;
-    this.undoStack.push(this.snapshot());
-    this.project = JSON.parse(this.redoStack.pop());
+    if (!this.redoStack.length || this.editing) return false;
+    this.undoStack.push(this._frame());
     this.dirty = true;
-    this.emit('project', { history: true });
+    this._restore(this.redoStack.pop());
     return true;
   }
 
-  serialize() {
+  serialize(name = this.project.name) {
     const samples = {};
     for (const [id, s] of this.samples) samples[id] = { name: s.name, data: arrayBufferToBase64(s.data) };
-    return JSON.stringify({ ...this.project, samples });
+    return JSON.stringify({ ...this.project, name, samples });
   }
 
   /**
@@ -154,86 +203,14 @@ export class Store extends Emitter {
   load(text, filePath = null, opts = {}) {
     const raw = JSON.parse(text);
     if (!raw || !Array.isArray(raw.channels) || !Array.isArray(raw.patterns)) throw new Error('Not an OpenStudio project');
-    const { samples = {}, ...project } = raw;
-    const list = opts.samples
-      ? opts.samples.map((s) => [Number(s.id), s.name, s.data])
-      : Object.entries(samples).map(([id, s]) => [Number(id), s.name, base64ToArrayBuffer(s.data)]);
-    const base = blankProject();
-    this.project = { ...base, ...project, mixer: this._mergeMixer(base.mixer, project.mixer) };
-    this._normalizeLoaded(base, list.map(([id]) => id));
-    this.samples.clear();
-    for (const [id, name, data] of list) this.samples.set(id, { name, data, buffer: null });
+    // Normalize off to the side. A failure must leave the current session and its undo history intact.
+    const next = new Store();
+    if (!validTimeSig(raw.timeSig)) raw.timeSig = [4, 4];
+    loadProjectData(next, blankProject(), raw, opts.samples);
+    this.project = next.project;
+    this.samples = next.samples;
     this.filePath = filePath;
     this.finishLoad();
-  }
-
-  /** Fill in anything an older or hand-edited file is missing so the rest of the app can rely on it. */
-  _normalizeLoaded(base, sampleIds = []) {
-    const p = this.project;
-    p.selected = { ...base.selected, ...(p.selected || {}) };
-    p.automations = Array.isArray(p.automations) ? p.automations : [];
-    p.controllerLinks = (Array.isArray(p.controllerLinks) ? p.controllerLinks : []).filter((l) => l && Number.isInteger(l.cc) && l.target && typeof l.target.kind === 'string');
-    p.markers = (Array.isArray(p.markers) ? p.markers : []).filter((m) => m && Number.isFinite(m.step) && m.step >= 0)
-      .map((m) => ({ id: m.id, step: m.step, name: String(m.name ?? 'Marker') }));
-    const pl = p.playlist && typeof p.playlist === 'object' ? p.playlist : {};
-    const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
-    p.playlist = {
-      tracks: base.playlist.tracks.map((t, i) => ({ ...t, ...(tracks[i] || {}), mixer: tracks[i]?.mixer ?? 0 })),
-      clips: (Array.isArray(pl.clips) ? pl.clips : []).filter((c) => c && Number.isFinite(c.start) && Number.isFinite(c.len) && c.len > 0),
-    };
-    for (const c of p.playlist.clips) {
-      c.type ||= 'pattern';
-      c.offset ??= 0;
-      c.track = Math.min(Math.max(0, c.track | 0), PLAYLIST_TRACKS - 1);
-    }
-    for (const pat of p.patterns) {
-      pat.notes ||= {};
-      pat.bars = Math.max(1, pat.bars | 0);
-    }
-    for (const ch of p.channels) {
-      ch.params = { ...defaultParams(ch.type, ch.voice), ...(ch.params || {}) };
-      if (!Number.isFinite(ch.vol)) ch.vol = 0.78;
-      if (!Number.isFinite(ch.pan)) ch.pan = 0;
-      ch.color ||= COLORS[(ch.id * 5) % COLORS.length];
-      ch.rootPitch ??= ROOT_NOTE;
-      if (!(ch.mixer >= 0 && ch.mixer < MIXER_TRACKS)) ch.mixer = 0;
-      // sampler slices: sorted fractions starting at 0
-      if (ch.zones !== undefined && !(validZones(ch.zones) && ch.zones.every((z) => sampleIds.includes(z.sampleId)))) delete ch.zones;
-      if (ch.slices !== undefined && !(Array.isArray(ch.slices) && ch.slices.length && ch.slices.every((x, i) => Number.isFinite(x) && x >= 0 && x < 1 && (i === 0 || x > ch.slices[i - 1])))) delete ch.slices;
-    }
-    if (!p.patterns.length) this._addPattern();
-    if (!this.pattern(p.selected.pattern)) p.selected.pattern = p.patterns[0].id;
-    if (!this.channel(p.selected.channel)) p.selected.channel = p.channels[0]?.id ?? null;
-    if (!(p.selected.mixer >= 0 && p.selected.mixer < MIXER_TRACKS)) p.selected.mixer = 0;
-    // ids must stay unique even if nextId was lost
-    let maxId = 0;
-    const seen = (id) => { if (Number.isFinite(id)) maxId = Math.max(maxId, id); };
-    p.channels.forEach((c) => seen(c.id));
-    p.patterns.forEach((x) => seen(x.id));
-    p.playlist.clips.forEach((c) => {
-      seen(c.id);
-      if (/^g[0-9]{1,15}$/.test(c.group)) seen(Number(c.group.slice(1)));
-    });
-    p.automations.forEach((a) => seen(a.id));
-    p.markers.forEach((m) => seen(m.id));
-    sampleIds.forEach(seen);
-    p.nextId = Math.max(p.nextId || 1, maxId + 1);
-    for (const m of p.markers) if (!Number.isFinite(m.id)) m.id = p.nextId++;
-    if (!Number.isFinite(p.bpm) || p.bpm <= 0) p.bpm = base.bpm;
-    if (!validTimeSig(p.timeSig)) p.timeSig = [4, 4];
-  }
-
-  _mergeMixer(base, saved) {
-    if (!Array.isArray(saved)) return base;
-    return base.map((b, i) => {
-      const m = saved[i];
-      if (!m) return b;
-      const out = { ...b, ...m, fx: b.fx.map((_, k) => m.fx?.[k] ?? null), sends: m.sends ?? {} };
-      if (!Number.isFinite(out.vol)) out.vol = b.vol;
-      if (!Number.isFinite(out.pan)) out.pan = b.pan;
-      if (out.group !== undefined && !(i > 0 && Number.isInteger(out.group) && out.group >= 1 && out.group <= 8)) delete out.group;
-      return out;
-    });
   }
 
   // ---------- accessors ----------
@@ -266,7 +243,7 @@ export class Store extends Emitter {
   }
 
   // ---------- channels ----------
-  _addChannel({ name, type, voice = null, preset = null, mixer = 0, sampleId = null, color = null, bank = 0, program = 0, fixedKey = null, rootPitch = ROOT_NOTE }) {
+  _addChannel({ name, type, voice = null, preset = null, mixer = 0, sampleId = null, color = null, bank = 0, program = 0, fixedKey = null, rootPitch = ROOT_NOTE, emptyPads = false }) {
     const id = this.uid();
     const ch = {
       id,
@@ -283,6 +260,10 @@ export class Store extends Emitter {
       sampleId,
       rootPitch,
     };
+    if (type === 'pads') {
+      ch.pads = makePads(emptyPads);
+      ch.rootPitch = defaultPadKey(ch.pads);
+    }
     if (type === 'sf') Object.assign(ch, { bank, program, fixedKey });
     this.project.channels.push(ch);
     return ch;
@@ -297,11 +278,23 @@ export class Store extends Emitter {
     return ch;
   }
 
-  removeChannel(id) {
+  setPads(id, pads) {
+    const ch = this.channel(id);
+    if (ch?.type !== 'pads') throw new RangeError('Choose a drum pad channel.');
+    checkPads(this, pads);
+    if (JSON.stringify(pads) === JSON.stringify(ch.pads)) return;
     this.checkpoint();
+    ch.pads = pads;
+    ch.rootPitch = defaultPadKey(pads);
+    this.emit('pads', id);
+  }
+
+  removeChannel(id) {
     const i = this.project.channels.findIndex((c) => c.id === id);
     if (i < 0) return;
+    this.checkpoint();
     this.project.channels.splice(i, 1);
+    this.removeBindings((t) => (t.kind === 'channel' || t.kind === 'chparam') && t.id === id);
     for (const p of this.project.patterns) delete p.notes[id];
     if (this.project.selected.channel === id) this.project.selected.channel = this.project.channels[Math.max(0, i - 1)]?.id ?? null;
     this.emit('channels');
@@ -338,14 +331,39 @@ export class Store extends Emitter {
     return true;
   }
 
-  /** Lowest-numbered insert track that no channel or playlist track is routed to (null when all are used). */
-  freeMixerTrack() {
-    const used = new Set(this.project.channels.map((c) => c.mixer));
-    for (const t of this.project.playlist.tracks) used.add(t.mixer);
-    for (let i = 1; i < MIXER_TRACKS; i++) {
-      const m = this.project.mixer[i];
-      if (!used.has(i) && !m.fx.some(Boolean) && !Object.keys(m.sends).length) return i;
+  /** Include reserved inserts and routing destinations even if they have no channel of their own. */
+  usedMixerTracks() {
+    const p = this.project;
+    const used = new Set([0]);
+    for (const ch of p.channels) {
+      used.add(ch.mixer);
+      for (const pad of ch.pads ?? []) if (pad.mixer != null) used.add(pad.mixer);
     }
+    for (const t of p.playlist.tracks) used.add(t.mixer);
+    for (const c of p.playlist.clips) if (c.type === 'audio' && c.mixer != null) used.add(c.mixer);
+    for (const { target } of [...p.automations, ...p.controllerLinks]) {
+      if (target.kind === 'mixer' || slotTarget(target) || target.kind === 'send') {
+        if (Number.isInteger(target.track) && p.mixer[target.track]) used.add(target.track);
+        if (target.kind === 'send' && Number.isInteger(target.to) && p.mixer[target.to]) used.add(target.to);
+      }
+    }
+    p.mixer.forEach((m, i) => {
+      const sends = Object.keys(m.sends);
+      if (m.name !== `Insert ${i}` || m.vol !== 0.8 || m.pan !== 0 || m.mute || m.solo || m.color ||
+          m.master === false || m.bypass || m.group || m.bus || m.fx.some(Boolean) || sends.length) used.add(i);
+      for (const to of sends) used.add(Number(to));
+      for (const fx of m.fx) {
+        if (fx?.type !== 'sidechain' && fx?.type !== 'vocoder') continue;
+        const source = Math.round(fx.params.source);
+        if (source > 0 && p.mixer[source]) used.add(source);
+      }
+    });
+    return used;
+  }
+
+  freeMixerTrack() {
+    const used = this.usedMixerTracks();
+    for (let i = 1; i < MIXER_TRACKS; i++) if (!used.has(i)) return i;
     return null;
   }
 
@@ -389,11 +407,12 @@ export class Store extends Emitter {
 
   removePattern(id) {
     if (this.project.patterns.length <= 1) return false;
-    this.checkpoint();
     const i = this.project.patterns.findIndex((p) => p.id === id);
     if (i < 0) return false;
+    this.checkpoint();
     this.project.patterns.splice(i, 1);
     this.project.playlist.clips = this.project.playlist.clips.filter((c) => c.type !== 'pattern' || c.pat !== id);
+    pruneGroups(this);
     if (this.project.selected.pattern === id) this.project.selected.pattern = this.project.patterns[Math.max(0, i - 1)].id;
     this.emit('patterns');
     this.emit('playlist');
@@ -430,24 +449,111 @@ export class Store extends Emitter {
     return n;
   }
 
-  toggleStep(pat, chId, step, on) {
-    const list = this.notesOf(pat, chId);
-    const hits = list.filter((n) => n.s >= step - 1e-6 && n.s < step + 1 - 1e-6);
-    if (on === undefined) on = hits.length === 0;
-    if (on && hits.length === 0) {
-      list.push({ p: this.channel(chId)?.rootPitch ?? ROOT_NOTE, s: step, l: 1, v: 0.78 });
-      this.normalizePattern(pat);
-    } else if (!on && hits.length) {
-      pat.notes[chId] = list.filter((n) => !hits.includes(n));
+  /** Sequence the sampler in the target meter, including non-power-of-two loops of a known length. */
+  slicesToPattern(chId, bars) {
+    const ch = this.channel(chId);
+    const sample = ch && this.samples.get(ch.sampleId);
+    if (!ch?.slices?.length || !sample || ch.slices.length + (ch.rootPitch ?? 60) > 128) return null;
+    if (bars == null) {
+      if (!sample.buffer?.duration) return null;
+      bars = guessBars(sample.buffer.duration, this.project.bpm, this.barSteps / 4);
     }
+    if (!Number.isInteger(bars) || bars < 1) return null;
+    const pat = this.currentPattern;
+    const notes = slicesToNotes(ch.slices, bars * this.barSteps, ch.rootPitch ?? 60);
+    this.checkpoint();
+    pat.notes[chId] = notes;
+    pat.bars = Math.max(pat.bars, bars);
+    this.normalizePattern(pat);
+    this.selectChannel(chId);
     this.emit('notes');
+    this.emit('patterns');
+    return pat;
+  }
+
+  toggleStep(pat, chId, step, on) {
+    return this.paintSteps(pat, chId, step, step, on);
+  }
+
+  paintSteps(pat, chId, from, to, on, { remember, beforeChange } = {}) {
+    const root = this.channel(chId)?.rootPitch ?? ROOT_NOTE;
+    const list = paintSteps(pat.notes[chId] || [], from, to, on, root, remember);
+    if (!list) return false;
+    beforeChange?.();
+    pat.notes[chId] = list;
+    this.normalizePattern(pat);
+    this.emit('notes');
+    return true;
   }
 
   // ---------- playlist ----------
+  /** Available lanes for [start, start + len). Automatic audio placement must not insert extra effects. */
+  freePlaylistTracks(start, len, { audio = false, muted = false, solo = null } = {}) {
+    const { clips, tracks } = this.project.playlist;
+    const busy = new Set();
+    for (const c of clips) {
+      if (c.start < start + len && c.start + c.len > start) busy.add(c.track);
+      // A split or render can enable solo on an empty destination, never
+      // on a track that would also unmute unrelated material elsewhere.
+      if (solo && !tracks[c.track]?.solo) busy.add(c.track);
+    }
+    const free = [];
+    tracks.forEach((t, i) => {
+      if (solo === false && t.solo) return;
+      if (!busy.has(i) && !!t.mute === muted && (!audio || t.mixer === 0)) free.push(i);
+    });
+    return free;
+  }
+
   addClip(clip) {
+    checkClipTime(clip);
+    if (!Number.isInteger(clip.track) || !this.project.playlist.tracks[clip.track]) throw new RangeError('Invalid playlist track');
+    if (clip.mixer != null && (clip.type !== 'audio' || !Number.isInteger(clip.mixer) || !this.project.mixer[clip.mixer])) {
+      throw new RangeError('Invalid audio clip output');
+    }
     const c = { type: 'pattern', offset: 0, mute: false, ...clip, id: this.uid() };
     this.project.playlist.clips.push(c);
     return c;
+  }
+
+  /** Remove controls with their target so a replacement cannot inherit unrelated automation. */
+  removeBindings(matches) {
+    const p = this.project;
+    const removed = new Set(p.automations.filter((a) => matches(a.target)).map((a) => a.id));
+    if (removed.size) {
+      p.automations = p.automations.filter((a) => !removed.has(a.id));
+      p.playlist.clips = p.playlist.clips.filter((c) => c.type !== 'auto' || !removed.has(c.autoId));
+      pruneGroups(this);
+      this.emit('playlist');
+    }
+    const links = p.controllerLinks.filter((l) => !matches(l.target));
+    if (links.length !== p.controllerLinks.length) {
+      p.controllerLinks = links;
+      this.emit('controllers');
+    }
+  }
+
+  /** Restore one insert or the whole mixer, keeping names, colors and instrument assignments. */
+  resetMixer(track = null) {
+    this.checkpoint();
+    this.removeBindings((t) => (slotTarget(t) || t.kind === 'send') && (track == null || t.track === track));
+    this.project.mixer.forEach((m, i) => {
+      if (track != null && track !== i) return;
+      Object.assign(m, { vol: 0.8, pan: 0, mute: false, solo: false, fx: m.fx.map(() => null), sends: {} });
+      delete m.master;
+      delete m.bypass;
+      delete m.group;
+      delete m.bus;
+      delete m.autoMix;
+    });
+  }
+
+  replaceEffect(track, slot, effect) {
+    const fx = this.project.mixer[track].fx;
+    if (fx[slot]?.type !== effect?.type) {
+      this.removeBindings((t) => slotTarget(t) && t.track === track && t.slot === slot);
+    }
+    fx[slot] = effect;
   }
 
   /** Swap two effects and keep their MIDI controls and automation attached. */
@@ -457,12 +563,27 @@ export class Store extends Emitter {
     // A MIDI link and an automation lane can reference the very same target object.
     const targets = new Set([...this.project.automations, ...this.project.controllerLinks].map((binding) => binding.target));
     for (const t of targets) {
-      if (t.kind !== 'fx' || t.track !== i) continue;
+      if (!slotTarget(t) || t.track !== i) continue;
       if (t.slot === k) t.slot = j; else if (t.slot === j) t.slot = k;
     }
   }
 
   // ---------- mixer routing ----------
+  /** Update an auxiliary level inside the caller's edit. Deleting the
+   * route also retires its controls, just like replacing an effect. */
+  setSend(from, to, level) {
+    const { mixer } = this.project;
+    if (![from, to].every((i) => Number.isInteger(i) && i > 0 && i < mixer.length)) throw new RangeError('Choose two mixer inserts.');
+    if (level === null) {
+      delete mixer[from].sends[to];
+      this.removeBindings((t) => t.kind === 'send' && t.track === from && t.to === to);
+    } else {
+      if (!Number.isFinite(level) || level < 0 || level > 1) throw new RangeError('Send level must be between 0 and 1.');
+      if (mixer[from].sends[to] == null && feedbackSources(mixer, to).has(from)) throw new RangeError('That send would create a feedback loop.');
+      mixer[from].sends[to] = level;
+    }
+  }
+
   /** Would sending `from` -> `to` create a feedback loop? */
   wouldCycle(from, to) {
     if (from === to) return true;
@@ -481,10 +602,21 @@ export class Store extends Emitter {
   // ---------- automation ----------
   automation(id) { return this.project.automations.find((a) => a.id === id) || null; }
 
-  addAutomation({ name, target, value, len = 16 }) {
+  addAutomation({ name, target, value, len = this.barSteps }) {
     const a = { id: this.uid(), name, color: '#c9a04f', target, len, points: [{ x: 0, y: value }, { x: len, y: value }] };
     this.project.automations.push(a);
     return a;
+  }
+
+  removeAutomation(id) {
+    if (!this.automation(id)) return;
+    this.transaction(() => {
+      const p = this.project;
+      p.automations = p.automations.filter((a) => a.id !== id);
+      p.playlist.clips = p.playlist.clips.filter((c) => c.type !== 'auto' || c.autoId !== id);
+      pruneGroups(this);
+    });
+    this.emit('playlist');
   }
 
   playlistEndStep() {
@@ -494,9 +626,9 @@ export class Store extends Emitter {
   }
 
   // ---------- samples ----------
-  addSample(name, data) {
+  addSample(name, data, buffer = null) {
     const id = this.uid();
-    this.samples.set(id, { name, data, buffer: null });
+    this.samples.set(id, { name, data, buffer });
     return id;
   }
 }

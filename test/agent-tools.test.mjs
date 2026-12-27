@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { valueToNorm } from '../src/automation.js';
 import { makeApp, call, callFails } from './agent-fixture.mjs';
 
 const ids = (app) => Object.fromEntries(app.store.project.channels.map((c) => [c.name, c.id]));
@@ -285,10 +286,11 @@ test('slice_sample slices a sampler channel and writes the slices as notes', asy
   const app = makeApp();
   const id = app.store.addSample('loop.wav', new ArrayBuffer(8));
   const ch = app.store._addChannel({ name: 'Loop', type: 'sampler', sampleId: id });
-  app.actions.slicesToPattern = (chId) => { app.calls.push(['slicesToPattern', chId]); return app.store.currentPattern; };
+  app.store.samples.get(id).buffer = { duration: 2 };
   let r = await call(app, 'slice_sample', { channel: ch.id, mode: 'equal', count: 4, toPattern: true });
   assert.deepEqual(r.slices, [0, 0.25, 0.5, 0.75]);
-  assert.ok(app.calls.some((c) => c[0] === 'slicesToPattern' && c[1] === ch.id));
+  assert.deepEqual(app.store.currentPattern.notes[ch.id].map((n) => n.p), [60, 61, 62, 63]);
+  assert.equal(r.pattern, app.store.currentPattern.id);
   r = await call(app, 'slice_sample', { channel: ch.id, mode: 'set', slices: [0.5, 0.25] });
   assert.deepEqual(r.slices, [0, 0.25, 0.5]);
   await call(app, 'slice_sample', { channel: ch.id, mode: 'clear' });
@@ -341,8 +343,29 @@ test('audio clips take their length from the sample', async () => {
   const id = app.store.addSample('loop.wav', new ArrayBuffer(8));
   const r = await call(app, 'add_clips', { clips: [{ type: 'audio', sample: id, track: 2, start: 8, gain: 0.5 }] });
   // fake sample is 2 s long at 130 bpm: 2 / (60/130/4) steps
-  assert.equal(r.added[0].length, Math.round(2 / app.transport.stepDur));
+  assert.ok(Math.abs(r.added[0].length * app.transport.stepDur - 2) < 1e-6, 'the last fraction of a step is audible');
   assert.deepEqual([r.added[0].sample, r.added[0].gain], [id, 0.5]);
+});
+
+test('adding tempo automation and offset audio uses the resulting song clock while previewing a pattern', async () => {
+  const app = makeApp();
+  const store = app.store;
+  store.project.bpm = 120;
+  store.project.mode = 'pattern';
+  const target = { kind: 'tempo' };
+  const auto = store.addAutomation({ name: 'Tempo', target, value: valueToNorm(store, target, 60), len: 32 });
+  const id = store.addSample('loop.wav', new ArrayBuffer(8));
+  const result = await call(app, 'add_clips', { clips: [
+    { type: 'audio', sample: id, track: 0, start: 4, offset: 4 },
+    { type: 'automation', automation: auto.id, track: 1, start: 2 },
+    { type: 'audio', sample: id, track: 0, start: 20 },
+  ] });
+  // The first four steps consume 0.75 s. The 1.25 s remaining at 60 BPM needs five steps.
+  assert.deepEqual(result.added.map((c) => c.length), [5, 32, 8]);
+  assert.equal(app.transport.tempo.bpm(4), 120);
+  assert.equal(app.transport.songTempo.bpm(4), 60);
+  store.undo();
+  assert.equal(store.project.playlist.clips.length, 0);
 });
 
 test('automation: create with real values, read back, update, remove', async () => {
@@ -451,7 +474,8 @@ test('catalog lookups', async () => {
   assert.ok(fx.effects.find((e) => e.type === 'reverb').params.some((p) => p.key === 'mix'));
   assert.ok((await call(app, 'list_catalog', { kind: 'channel_params' })).synth.some((p) => p.key === 'cutoff' && p.logarithmic));
   assert.ok((await call(app, 'list_catalog', { kind: 'drum_voices' })).voices.length >= 8);
-  assert.ok((await call(app, 'list_catalog', { kind: 'automation_targets' })).formats.length === 5);
+  const automation = await call(app, 'list_catalog', { kind: 'automation_targets' });
+  assert.deepEqual(new Set(automation.formats.map((f) => f.kind)), new Set(['channel', 'mixer', 'send', 'slotMix', 'fx', 'chparam', 'tempo']));
 });
 
 test('ui tools: selection and windows', async () => {
@@ -525,4 +549,117 @@ test('transform_notes joins same-pitch notes and mirrors the resulting pitches',
   assert.deepEqual(joined.notes.map((n) => [n.pitch, n.length]), [[60, 2], [67, 1]]);
   const flipped = await call(app, 'transform_notes', { channel, op: 'flip_vertical' });
   assert.deepEqual(flipped.notes.map((n) => [n.pitch, n.length]), [[67, 2], [60, 1]]);
+});
+
+test('edit_clips moves, trims, slips and slices with fractional steps and one undo for the batch', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const clip = store.addClip({ pat: store.currentPattern.id, track: 2, start: 8, len: 16, offset: 1 });
+  const before = store.snapshot();
+  const args = (action, fields) => ({ tool: 'edit_clips', arguments: { action, ids: [clip.id], ...fields } });
+  const edits = [
+    args('move', { steps: -2, tracks: -1 }),
+    args('trim_left', { steps: 0.5 }),
+    args('trim_right', { steps: -4 }),
+    args('slip', { steps: -2 }),
+    args('slice', { at: 7.25 }),
+  ];
+  await call(app, 'apply_edits', { edits, dryRun: true });
+  assert.equal(store.snapshot(), before);
+  await call(app, 'apply_edits', { edits });
+  const [a, b] = store.project.playlist.clips;
+  assert.deepEqual([a.id, a.start, a.track, a.len, a.offset], [clip.id, 6.5, 1, 0.75, 15.5]);
+  assert.deepEqual([b.start, b.track, b.len, b.offset], [7.25, 1, 10.75, 0.25]);
+  const { added } = await call(app, 'edit_clips', { action: 'slice', track: 1, at: 7.25 });
+  assert.equal(added.length, 0);
+  store.undo();
+  assert.equal(store.snapshot(), before);
+});
+
+test('edit_clips rejects an ambiguous or out-of-range move before modifying any clips', async () => {
+  const app = makeApp();
+  const { store } = app;
+  const pair = [0, 499].map((track) => store.addClip({ track, pat: store.currentPattern.id, start: 0, len: 3.125 }));
+  const ids = pair.map((c) => c.id);
+  const before = store.snapshot();
+  for (const args of [
+    { action: 'move', tracks: 1 }, { action: 'move', steps: -1 }, { action: 'move' }, { action: 'slip' },
+    { action: 'duplicate', steps: 0 }, { action: 'remove', steps: 1 }, { action: 'slice' }, { action: 'slice', at: 1, tracks: 2 },
+  ]) await callFails(app, 'edit_clips', { ...args, ids });
+  assert.equal(store.snapshot(), before);
+  const result = await call(app, 'edit_clips', { ids, action: 'duplicate' });
+  assert.deepEqual(result.added.map((c) => c.start), [3.125, 3.125]);
+});
+
+test('playlist solo and mute survive save, reload, undo and the compact project index', async () => {
+  const app = makeApp();
+  const track = 37;
+  const result = await call(app, 'update_playlist_track', { track, solo: true, mute: false });
+  assert.equal(result.solo, true);
+  const list = await call(app, 'get_playlist');
+  assert.equal(list.tracks.find((t) => t.track === track).solo, true);
+  const project = await call(app, 'get_project', { detail: 'index' });
+  assert.equal(project.playlist.tracks.find((t) => t.track === track).solo, true);
+  const raw = app.store.snapshot();
+  app.store.undo();
+  assert.equal(app.store.project.playlist.tracks[track].solo, false);
+  app.store.load(raw);
+  assert.equal(app.store.project.playlist.tracks[track].solo, true);
+});
+
+test('an empty filter cannot wipe the piano roll and a missed delete is a no-op', async () => {
+  const app = makeApp(), channel = 'Kick';
+  await call(app, 'set_steps', { channel, grid: 'x.x.' });
+  const before = app.store.snapshot();
+  const count = app.store.undoStack.length;
+  assert.match(await callFails(app, 'remove_notes', { channel, filter: {} }), /filter/);
+  assert.match(await callFails(app, 'remove_notes', { channel, filter: { from: 0 }, expectedCount: 1 }), /matched 2/i);
+  assert.match(await callFails(app, 'remove_notes', { channel, all: true, filter: { from: 1 } }), /either/i);
+  assert.equal((await call(app, 'remove_notes', { channel: 'Hat', filter: { from: 1 } })).removed, 0);
+  assert.equal(app.store.snapshot(), before);
+  assert.equal(app.store.undoStack.length, count);
+});
+
+test('MCP can edit one chord voice at an exact onset without replacing a phrase or rounding values', async () => {
+  const app = makeApp(), channel = 'Kick';
+  const note = { pitch: 60, start: 1 / 24, length: 1 / 24, fine: 2.5, modX: -0.2, pan: -0.25, velocity: 1 / 127 };
+  const notes = [note, { ...note, pitch: 64 }, { ...note, pitch: 64, muted: true }, { ...note, start: 0.1 }];
+  await call(app, 'set_notes', { channel, notes });
+  const before = app.store.snapshot();
+  const list = () => app.store.currentPattern.notes[app.store.selectedChannel.id];
+  const patch = { channel, op: 'properties', set: { slide: true, modY: 0.25, pan: 0, pitch: 'D5' }, expectedCount: 1 };
+  assert.match(await callFails(app, 'transform_notes', { ...patch, filter: { at: note.start, pitch: 64 } }), /matched 2/i);
+  assert.equal(app.store.snapshot(), before);
+  const result = await call(app, 'transform_notes', { ...patch, filter: { at: note.start, pitch: 64, muted: false } });
+  assert.equal(result.changed, 1);
+  assert.equal(result.notes[0].start, 1 / 24);
+  assert.deepEqual(list()[1], { p: 62, s: 1 / 24, l: 1 / 24, v: 1 / 127, mx: -0.2, fine: 2.5, my: 0.25, sl: true });
+  assert.equal(list()[2].m, true);
+  assert.equal(list()[2].pan, -0.25);
+  app.store.undo();
+  assert.equal(app.store.snapshot(), before);
+  for (const args of [{ set: {} }, { set: { length: 0 } }, { set: { v: 0.7 } },
+    { filter: { pitch: 64, pitchMax: 72 } }, { filter: { from: 3, to: 2 } }]) {
+    await callFails(app, 'transform_notes', { channel, op: 'properties', set: { pitch: 'E5' }, ...args });
+    assert.equal(app.store.snapshot(), before);
+  }
+});
+
+test('MCP timing edits share partial swing, short-gate and per-bar semantics with the roll', async () => {
+  const app = makeApp(), channel = 'Clap';
+  app.store.project.timeSig = [6, 8];
+  const notes = [{ start: 1.25, pitch: 61, length: 2 }, { start: 12, pitch: 64, length: 0.1 }];
+  await call(app, 'set_notes', { channel, notes });
+  const edit = (op, rest) => call(app, 'transform_notes', { op, channel, ...rest });
+  const q = await edit('quantize', { swing: 0.5, strength: 0.5, startsOnly: true });
+  assert.deepEqual(q.notes.map((n) => [n.start, n.length]), [[1.375, 2], [12, 0.1]]);
+  const rotated = await edit('rotate', { steps: -0.5 });
+  assert.deepEqual(rotated.notes.map((n) => n.start), [0.875, 23.5]);
+  const cut = await edit('discard_lengths', { grid: 0.25 });
+  assert.deepEqual(cut.notes.map((n) => n.length), [0.25, 0.1]);
+  const opts = { seed: 8217, humanize: { pan: 0.4, velocity: 0, timing: 0 } };
+  const changed = await edit('humanize', opts);
+  assert.ok(changed.notes.every((n) => n.pan && Math.abs(n.pan) <= 0.4));
+  app.store.undo();
+  assert.deepEqual((await edit('humanize', opts)).notes, changed.notes);
 });

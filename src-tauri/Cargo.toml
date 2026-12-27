@@ -1,6 +1,6 @@
 [package]
 name = "openstudio"
-version = "2.1.0"
+version = "2.2.0"
 description = "OpenStudio — an open-source, pattern-based digital audio workstation"
 authors = ["Olen Thompson and OpenStudio contributors"]
 license = "MIT"
@@ -28,6 +28,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "sync", "time"] }
 tokio-util = "0.7"
 url = "2"
@@ -46,9 +47,6 @@ objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfigura
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
-
-[dev-dependencies]
-tempfile = "3"
 
 [profile.dev]
 debug = 0 # the interesting code is JavaScript; this keeps debug builds small and quick to link

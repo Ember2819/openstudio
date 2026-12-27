@@ -73,12 +73,12 @@ test('loading a damaged or old project fills in defaults and keeps ids unique', 
   s.load(JSON.stringify({
     channels: [{ id: 7, type: 'synth', name: 'Lead' }],
     patterns: [{ id: 2, name: 'P' }],
-    playlist: { clips: [{ id: 9, pat: 2, track: 400, start: 0, len: 16 }, { id: 10, start: 0, len: 0 }] },
+    playlist: { clips: [{ id: 9, pat: 2, track: 900, start: 0, len: 16 }, { id: 10, start: 0, len: 0 }] },
   }));
   const p = s.project;
-  assert.equal(p.playlist.tracks.length, 125);
+  assert.equal(p.playlist.tracks.length, 500);
   assert.equal(p.playlist.clips.length, 1, 'zero-length clips are dropped');
-  assert.equal(p.playlist.clips[0].track, 124);
+  assert.equal(p.playlist.clips[0].track, 499);
   assert.equal(p.playlist.clips[0].type, 'pattern');
   assert.equal(p.channels[0].vol, 0.78);
   assert.ok(p.channels[0].params.cutoff > 0);
@@ -101,7 +101,7 @@ test('undo history stays within its memory budget on big projects', () => {
   // ~4 MB snapshots
   pat.notes[ch] = Array.from({ length: 120000 }, (_, i) => ({ p: 60, s: i % 64, l: 1, v: 0.8 }));
   for (let k = 0; k < 60; k++) { store.checkpoint(); pat.notes[ch][0].v = k / 100; }
-  const total = store.undoStack.reduce((a, x) => a + x.length, 0);
+  const total = store.undoStack.reduce((a, x) => a + x.text.length, 0);
   assert.ok(total <= 96 * 1024 * 1024 + 5e6, String(total));
   assert.ok(store.undoStack.length >= 10 && store.undoStack.length < 60);
   assert.ok(store.undo());
@@ -176,4 +176,52 @@ test('render copies isolate playback, selection, solo and later edits without co
   s.resetToDefault();
   assert.equal(copy.samples.get(sample).data.byteLength, 40);
   assert.equal(copy.currentPattern.name, 'Bass');
+});
+
+test('undo and redo restore sample membership without copying recorded audio', () => {
+  const s = new Store();
+  const bytes = new ArrayBuffer(2048);
+  const old = s.addSample('Old', bytes);
+  s.checkpoint();
+  const take = s.addSample('Take', bytes);
+  const audio = s.samples.get(take);
+  s.addClip({ type: 'audio', sampleId: take, track: 0, start: 0, len: 4 });
+  s.undo();
+  assert.deepEqual([...s.samples.keys()], [old]);
+  assert.deepEqual(Object.keys(JSON.parse(s.serialize()).samples), [String(old)]);
+  s.redo();
+  assert.equal(s.samples.get(take), audio);
+  assert.equal(s.samples.get(take).data, bytes);
+});
+
+test('a compound edit has one undo point and failures restore history, samples and dirty flag', () => {
+  const s = new Store();
+  s.transaction(() => {
+    s.addPattern('First');
+    s.addChannel({ type: 'sampler', name: 'Clip', sampleId: s.addSample('Clip', new ArrayBuffer(64)) });
+  });
+  assert.equal(s.undoStack.length, 1);
+  assert.ok(s.undo());
+  s.dirty = false;
+  const before = s.serialize();
+  assert.throws(() => s.transaction(() => {
+    s.addSample('Abandoned', new ArrayBuffer(64));
+    s.addPattern('Later');
+    throw new Error('rejected');
+  }), /rejected/);
+  assert.equal(s.serialize(), before);
+  assert.equal(s.dirty, false);
+  assert.equal(s.undoStack.length, 0);
+  assert.ok(s.redo());
+  assert.equal(s.currentPattern.name, 'First');
+  assert.equal(s.samples.get(s.selectedChannel.sampleId).name, 'Clip');
+});
+
+test('invalid channel and pattern deletions do not change undo or dirty state', () => {
+  const s = new Store();
+  s._addPattern('Second');
+  s.removeChannel(-1);
+  s.removePattern(-1);
+  assert.equal(s.undoStack.length, 0);
+  assert.equal(s.dirty, false);
 });

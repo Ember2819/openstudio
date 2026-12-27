@@ -1,6 +1,6 @@
 {
   "name": "openstudio",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "OpenStudio — an open-source, pattern-based digital audio workstation (Tauri + Web Audio)",
   "scripts": {
     "start": "tauri dev",
@@ -46,5 +46,8 @@
   "bugs": {
     "url": "https://github.com/Ember2819/openstudio/issues"
   },
-  "homepage": "https://github.com/Ember2819/openstudio#readme"
+  "homepage": "https://github.com/Ember2819/openstudio#readme",
+  "dependencies": {
+    "@zip.js/zip.js": "2.29.0"
+  }
 }

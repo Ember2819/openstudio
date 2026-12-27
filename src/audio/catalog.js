@@ -35,4 +35,4 @@ export function kitKeyNames(catalog, program) {
   return new Map((kit?.pieces ?? []).map((p) => [p.key, p.name]));
 }
 
-export const isKitChannel = (ch) => ch.type === 'sf' && ch.bank === 128 && ch.fixedKey == null;
+export const isKitChannel = (ch) => ch.type === 'pads' || (ch.type === 'sf' && ch.bank === 128 && ch.fixedKey == null);

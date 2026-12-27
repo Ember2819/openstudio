@@ -1,11 +1,9 @@
+import { clipMixer } from '../timeline.js';
+
 // The parts of the mixer window (src/ui/mixer.js) that need no DOM: undo gating, which tracks carry sound, fader drag
 // maths and meter ballistics. Kept apart so the Node tests can cover them.
 
-/** Fader position (0..1) for a dB value — the inverse of faderToGain. */
-export function dbToFader(db) {
-  const g = Math.pow(10, db / 20);
-  return g >= 1 ? 0.8 + (db / 6) * 0.2 : 0.8 * Math.pow(g, 1 / 2.5);
-}
+export { dbToFader } from '../util.js';
 
 const lastStep = new WeakMap(); // store -> { gate, top }: the newest step a gate took (one snapshot kept alive, not one per gate)
 
@@ -51,9 +49,11 @@ export function fedTracks(project, extra = []) {
     fed.add(i);
     todo.push(i);
   };
-  for (const c of project.channels) add(c.mixer);
-  const tracks = project.playlist?.tracks;
-  if (tracks) for (const c of project.playlist.clips) if (c.type === 'audio') add(tracks[c.track]?.mixer);
+  for (const c of project.channels) {
+    add(c.mixer);
+    for (const pad of c.pads ?? []) if (pad.layers.length) add(pad.mixer);
+  }
+  for (const c of project.playlist?.clips ?? []) if (c.type === 'audio') add(clipMixer(project, c));
   for (const i of extra) add(i);
   while (todo.length) {
     const sends = project.mixer[todo.pop()].sends;
@@ -72,23 +72,9 @@ export function faderDrag(anchor, y, fine, vol) {
   return { anchor, vol: anchor.vol + ((anchor.y - y) / anchor.h) * (fine ? 0.2 : 1) };
 }
 
-/**
- * The "Add send" menu: every free destination (items carry their track as `d`). A long list is split into submenus of
- * 25, so inserts past the first screenful stay reachable.
- */
-export function sendMenu(items, { flat = 30, size = 25 } = {}) {
-  if (items.length <= flat) return items;
-  const out = [];
-  for (let k = 0; k < items.length; k += size) {
-    const part = items.slice(k, k + size);
-    out.push({ label: `Inserts ${part[0].d}–${part[part.length - 1].d}`, submenu: part });
-  }
-  return out;
-}
-
 // ------------------------------------------------------------------ meters
 export const METER_HOLD_MS = 1500;
-export const meterState = () => ({ level: [0, 0], hold: [0, 0], holdAt: [0, 0], clip: false });
+export const meterState = () => ({ level: [0, 0], hold: [0, 0], holdAt: [0, 0], clip: false, peak: 0 });
 /** Height (0..1) a linear level reaches on the meter's -60..+6 dB scale. */
 export const meterFraction = (v) => Math.min(1, Math.max(0, (20 * Math.log10(Math.max(v, 0.00001)) + 60) / 66));
 
@@ -99,6 +85,7 @@ export function stepMeter(st, levels, now) {
     const target = Math.min(1.25, lin);
     st.level[c] = target > st.level[c] ? target : st.level[c] * 0.88;
     if (lin >= st.hold[c]) { st.hold[c] = lin; st.holdAt[c] = now; } else if (now - st.holdAt[c] > METER_HOLD_MS) st.hold[c] *= 0.94;
+    if (lin > st.peak) st.peak = lin;
     if (lin > 1) st.clip = true;
   }
 }

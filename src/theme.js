@@ -222,15 +222,43 @@ export const DEFAULT_APPEARANCE = {
   wallpaper: { kind: 'none', value: null, fit: 'cover', dim: 0.25, blur: 0 },
 };
 
+// A partially readable profile should still reach the desktop and Settings.
+// Keep each usable color even if another value is missing or malformed.
+export function restoreAppearance(saved) {
+  const state = structuredClone(DEFAULT_APPEARANCE);
+  const id = saved?.theme;
+  if (typeof id === 'string' && Object.hasOwn(THEMES, id)) {
+    state.theme = id;
+    state.base = { ...THEMES[id] };
+  } else if (id === 'custom') {
+    state.theme = id;
+    delete state.base.name;
+  }
+  for (const key of ['surface', 'bg', 'text', 'accent', 'grid', 'red', 'green', 'mute', 'solo']) {
+    const color = saved?.base?.[key];
+    if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) state.base[key] = color;
+    else if (typeof color === 'string' && /^#[0-9a-f]{3}$/i.test(color)) state.base[key] = hex(parse(color));
+  }
+  const w = saved?.wallpaper;
+  const dest = state.wallpaper;
+  if (w?.kind === 'custom') dest.kind = 'custom';
+  if (['solid', 'preset', 'gradient'].includes(w?.kind) && typeof w.value === 'string') {
+    dest.kind = w.kind;
+    dest.value = w.value;
+  }
+  if (['cover', 'contain', 'tile', 'center'].includes(w?.fit)) dest.fit = w.fit;
+  if (Number.isFinite(w?.dim)) dest.dim = clamp(w.dim, 0, 0.85);
+  if (Number.isFinite(w?.blur)) dest.blur = clamp(w.blur, 0, 24);
+  if (typeof w?.autoTheme === 'boolean') dest.autoTheme = w.autoTheme;
+  return state;
+}
+
 class Appearance extends Emitter {
   constructor() {
     super();
     let saved;
     try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
-    this.state = structuredClone(DEFAULT_APPEARANCE);
-    if (saved?.base) this.state.base = { ...this.state.base, ...saved.base };
-    if (saved?.theme) this.state.theme = saved.theme;
-    if (saved?.wallpaper) this.state.wallpaper = { ...this.state.wallpaper, ...saved.wallpaper };
+    this.state = restoreAppearance(saved);
   }
 
   get base() { return this.state.base; }

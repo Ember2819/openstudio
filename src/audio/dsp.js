@@ -1,6 +1,9 @@
 // Shared building blocks for the synthesized voices: noise, band-limited custom waveforms, envelopes, saturation.
 // Everything here works on a plain BaseAudioContext, so it is the same code live and in offline renders.
 
+import { hashSeed, rng } from '../random.js';
+import { voiceRandom } from './variation.js';
+
 // ---------------------------------------------------------------------------
 // Noise. One buffer per (kind, sample rate), shared by every voice. Each voice starts it at a random
 // offset, otherwise every hat and snare would be the identical burst ("machine gun" repeats).
@@ -9,15 +12,16 @@ const noiseBuffers = new Map();
 
 function makeNoise(ctx, kind) {
   const sr = ctx.sampleRate;
+  const random = rng(hashSeed('noise:' + kind + ':' + sr)).next;
   const buf = ctx.createBuffer(1, sr * 4, sr);
   const d = buf.getChannelData(0);
   if (kind === 'white') {
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    for (let i = 0; i < d.length; i++) d[i] = random() * 2 - 1;
   } else if (kind === 'pink') {
     // Paul Kellet's economy pink filter
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
     for (let i = 0; i < d.length; i++) {
-      const w = Math.random() * 2 - 1;
+      const w = random() * 2 - 1;
       b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
       b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
       d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
@@ -26,7 +30,7 @@ function makeNoise(ctx, kind) {
   } else {
     let last = 0; // brown: integrated white noise, leaky so it never drifts away
     for (let i = 0; i < d.length; i++) {
-      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      last = (last + 0.02 * (random() * 2 - 1)) / 1.02;
       d[i] = last * 3.5;
     }
   }
@@ -42,7 +46,8 @@ export function noise(ctx, kind = 'white') {
   src.buffer = buf;
   src.loop = true;
   const start = src.start.bind(src);
-  src.start = (t = 0) => start(t, Math.random() * (buf.duration - 0.5));
+  const random = voiceRandom(ctx);
+  src.start = (t = 0) => start(t, random() * (buf.duration - 0.5));
   return src;
 }
 
@@ -77,14 +82,19 @@ function cachedWave(ctx, key, build) {
   return w;
 }
 
-/** A PeriodicWave for a named recipe (see CUSTOM_WAVES). */
+/** Use the same harmonic coefficients for the oscillator and its editor. */
+export function waveCoefficients(name) {
+  const f = WAVE_RECIPES[name];
+  const real = new Float32Array(HARMONICS + 1);
+  const imag = new Float32Array(HARMONICS + 1);
+  const target = COSINE_PHASE.has(name) ? real : imag;
+  for (let n = 1; n <= HARMONICS; n++) target[n] = f(n);
+  return { real, imag };
+}
+
 export function customWave(ctx, name) {
   return cachedWave(ctx, name, () => {
-    const f = WAVE_RECIPES[name];
-    const real = new Float32Array(HARMONICS + 1);
-    const imag = new Float32Array(HARMONICS + 1);
-    const target = COSINE_PHASE.has(name) ? real : imag;
-    for (let n = 1; n <= HARMONICS; n++) target[n] = f(n);
+    const { real, imag } = waveCoefficients(name);
     return ctx.createPeriodicWave(real, imag);
   });
 }

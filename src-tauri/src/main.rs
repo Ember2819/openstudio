@@ -12,6 +12,7 @@ mod snapshot;
 mod updater;
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::{Color, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse};
@@ -88,6 +89,32 @@ fn window_title(window: WebviewWindow, title: String) -> Result<(), String> {
     window.set_title(&title).map_err(|e| e.to_string())
 }
 
+/// Once the editor is ready it must finish pending recordings and ask about unsaved work.
+/// Until registration (or if the page went away) leave native close behaviour alone.
+#[derive(Default)]
+struct CloseGuard(Mutex<Option<tauri::ipc::Channel<()>>>);
+
+impl CloseGuard {
+    fn requested(&self) -> bool {
+        self.0.lock().unwrap().as_ref().is_some_and(|handler| handler.send(()).is_ok())
+    }
+}
+
+#[tauri::command]
+fn window_watch_close(guard: tauri::State<'_, CloseGuard>, on_request: tauri::ipc::Channel<()>) {
+    *guard.0.lock().unwrap() = Some(on_request);
+}
+
+#[tauri::command]
+fn window_request_close(window: WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_exit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 /// The app's own pages: tauri://localhost, http://tauri.localhost on Windows, and the dev server of `npm start`.
 fn is_own_page(url: &Url, dev: bool) -> bool {
     match url.scheme() {
@@ -134,6 +161,7 @@ fn create_window(app: &App, args: &Args, data_dir: Option<PathBuf>) -> tauri::Re
         })
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
+                window.state::<CloseGuard>().0.lock().unwrap().take();
                 window.state::<bridge::Agents>().page_loading();
             }
         });
@@ -179,6 +207,14 @@ fn main() {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Deny,
         })
+        .manage(CloseGuard::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<CloseGuard>().requested() {
+                    api.prevent_close();
+                }
+            }
+        })
         .manage(args.clone())
         .manage(bridge::Agents::default())
         .manage(midi::Midi::default())
@@ -190,6 +226,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             clipboard_write,
             window_title,
+            window_watch_close,
+            window_request_close,
+            window_exit,
             files::project_open,
             files::project_save,
             files::recent_list,
@@ -201,6 +240,8 @@ fn main() {
             files::file_write,
             files::dir_pick,
             files::dir_write,
+            files::export_begin,
+            files::export_end,
             files::lib_folders,
             files::lib_add,
             files::lib_remove,
@@ -214,6 +255,7 @@ fn main() {
             updater::update_restart,
             updater::update_open_release,
             bridge::agent_info,
+            bridge::agent_set_access,
             bridge::agent_register,
             bridge::agent_result,
             bridge::agent_read_file,
@@ -238,8 +280,17 @@ fn main() {
             tauri::async_runtime::spawn(harness::run(app.handle().clone(), args.clone()));
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("OpenStudio could not start");
+        .build(tauri::generate_context!())
+        .expect("OpenStudio could not start")
+        .run(|app, event| {
+            // macOS Quit can bypass the window close event. Explicit exits (confirmed
+            // close, updater restart or the debug harness) already have an exit code.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                if app.get_webview_window("main").is_some() && app.state::<CloseGuard>().requested() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

@@ -9,26 +9,32 @@ export async function initMidi(app, api = window.studioAPI) {
   app.midi = state;
   state.devices = () => state.list.map((d) => ({ id: d.id, name: d.name || 'MIDI device', on: state.enabled.get(d.id) }));
   // keys held on a device that is switched off or unplugged would sound forever: their note-off never gets here
-  state.toggle = (id) => { state.enabled.set(id, !state.enabled.get(id)); app.input.allOff(); app.emit('midi'); };
+  const releaseDevice = (id) => { for (let ch = 0; ch < 16; ch++) app.input.allOff(`midi:${id}:${ch}`); };
+  state.toggle = (id) => {
+    state.enabled.set(id, !state.enabled.get(id));
+    if (!state.enabled.get(id)) releaseDevice(id);
+    app.emit('midi');
+  };
   if (!api?.openMidi) { state.error = 'MIDI is not available'; return; }
 
   const setDevices = (list) => {
-    if (state.list.some((d) => !list.some((x) => x.id === d.id))) app.input.allOff();
+    for (const d of state.list) if (!list.some((x) => x.id === d.id)) releaseDevice(d.id);
     state.list = list;
     for (const d of list) if (!state.enabled.has(d.id)) state.enabled.set(d.id, true);
     app.emit('midi');
   };
 
   const onMessage = (id, [status, a, b]) => {
-    if (!state.enabled.get(id)) return;
+    if (!state.enabled.get(id) || a == null || b == null) return;
     const cmd = status & 0xf0;
     // a CC that is linked to a control (or being learned) drives that control
     if (cmd === 0xb0 && handleCC(app, status & 0x0f, a, b)) return;
-    const key = `midi:${id}:${a}`;
-    if (cmd === 0x90 && b > 0) app.input.noteOn(key, a, b / 127);
+    const source = `midi:${id}:${status & 0x0f}`;
+    const key = `${source}:${a}`;
+    if (cmd === 0x90 && b > 0) app.input.noteOn(key, a, b / 127, source);
     else if (cmd === 0x80 || (cmd === 0x90 && b === 0)) app.input.noteOff(key);
-    else if (cmd === 0xb0 && a === 64) app.input.setSustain(b >= 64);
-    else if (cmd === 0xb0 && (a === 120 || a === 123)) app.input.allOff();
+    else if (cmd === 0xb0 && a === 64) app.input.setSustain(b >= 64, source);
+    else if (cmd === 0xb0 && (a === 120 || a === 123)) app.input.allOff(source);
   };
 
   try {

@@ -1,10 +1,14 @@
 import './native.js'; // first: defines window.studioAPI
 import { Emitter } from './util.js';
 import { Store } from './state.js';
+import { EffectPresets } from './effectpresets.js';
+import { InstrumentPresets } from './presets.js';
 import { Engine, loadSoundfont } from './audio/engine.js';
+import { snapSize } from './ui/snap.js';
 import { Transport } from './audio/transport.js';
 import { WindowManager } from './ui/windows.js';
 import { installWorkspace } from './ui/workspace.js';
+import { createFollow } from './ui/follow.js';
 import { createToolbar } from './ui/toolbar.js';
 import { createChannelRack } from './ui/channelrack.js';
 import { createPianoRoll } from './ui/pianoroll.js';
@@ -13,7 +17,7 @@ import { createMixer } from './ui/mixer.js';
 import { createEffectWindow } from './ui/fxwindow.js';
 import { showToast } from './ui/toast.js';
 import { linkFor, unlink, describeLink } from './controllers.js';
-import { describeTarget } from './automation.js';
+import { automationName, describeTarget, sameTarget } from './automation.js';
 import { createBrowser } from './ui/browser.js';
 import { createUpdater } from './ui/updater.js';
 import { createSettings } from './ui/settings.js';
@@ -60,16 +64,25 @@ splashSay('Building the interface…');
 
 const app = new Emitter();
 app.store = new Store();
+app.presets = new InstrumentPresets();
+app.effectPresets = new EffectPresets();
+window.addEventListener('storage', (e) => {
+  for (const library of [app.presets, app.effectPresets]) {
+    if (e.key == null || e.key === library.key) library.reload();
+  }
+});
 app.engine = new Engine(app.store);
 app.transport = new Transport(app.store, app.engine);
 app.wm = new WindowManager(document.getElementById('desktop'));
 app.ui = { snap: 'line' };
+app.transport.recordGrid = () => app.ui.snap === 'line' ? 0 : snapSize(app.ui.snap, 0, app.store.beatSteps, app.store.barSteps);
 app.browserVisible = () => !document.getElementById('browser').classList.contains('collapsed');
 app.actions = createActions(app);
 app.input = createInput(app);
 app.appearance = appearance;
 
 // the toolbar must exist first so windows are laid out against the real desktop size
+app.follow = createFollow(app.transport);
 app.toolbar = createToolbar(app);
 const updater = createUpdater(app);
 app.actions.checkForUpdates = () => updater.check();
@@ -79,26 +92,40 @@ const settings = createSettings(app);
 app.actions.openChannelSettings = settings.open;
 app.browser = createBrowser(app);
 const rack = createChannelRack(app);
+app.rackSelection = rack.selection;
 const playlist = createPlaylist(app);
+app.actions.revealClip = playlist.reveal;
 const autoEditor = createAutomationEditor(app);
 app.actions.openAutomation = autoEditor.open;
-setAutomationHandler((target) => app.actions.createAutomation(target));
+setAutomationHandler({
+  create: app.actions.createAutomation,
+  existing: (target) => app.store.project.automations.filter((a) => sameTarget(a.target, target)).map((a) => ({
+    label: automationName(app.store, a), swatch: a.color, action: () => autoEditor.open(a.id),
+  })),
+});
 // MIDI controller links: learn binds the next CC that moves (src/controllers.js)
 app.controllers = { pending: null, lastMove: 0 };
+app.store.on('project', () => app.controllers.cancelLearn?.());
 setControllerHandler({
   learn(target) {
     if (!app.midi?.access) { messageDialog('Link to controller', app.midi?.error ? `MIDI is not available: ${app.midi.error}` : 'No MIDI input is available yet.'); return; }
+    app.controllers.cancelLearn?.();
     app.controllers.pending = target;
     const toast = showToast(`Move a knob, fader or slider on your MIDI controller to link it to ${describeTarget(app.store, target)}…`, {
-      action: 'Cancel', timeout: 0, onAction: () => { app.controllers.pending = null; },
+      action: 'Cancel', timeout: 0, onAction: () => app.controllers.cancelLearn?.(),
     });
-    app.controllers.onLearned = (l) => { toast.close(); showToast(`Linked: ${describeLink(app.store, l)}`); };
+    app.controllers.cancelLearn = () => {
+      toast.close();
+      app.controllers.pending = app.controllers.onLearned = app.controllers.cancelLearn = null;
+    };
+    app.controllers.onLearned = (l) => { app.controllers.cancelLearn(); showToast(`Linked: ${describeLink(app.store, l)}`); };
   },
   linked: (target) => { const l = linkFor(app.store, target); return l ? `CC ${l.cc}` : null; },
   unlink(target) { app.store.checkpoint(); unlink(app.store, target); app.store.emit('controllers'); },
 });
 const piano = createPianoRoll(app);
 const mixer = createMixer(app);
+app.editors = { rack, playlist, piano, mixer, settings, automation: autoEditor };
 app.effectWindow = createEffectWindow(app);
 app.actions.openEffect = (track, slot) => app.effectWindow.open(track, slot);
 installShortcuts(app);
@@ -118,6 +145,7 @@ app.actions.togglePreferences = prefs.toggle;
 initMidi(app);
 app.toolbar.refreshProject();
 app.autosave = installAutosave(app);
+window.studioAPI?.watchClose(() => app.actions.exit(window.studioAPI.exit));
 const welcome = createWelcome(app);
 
 splashSay('Loading instruments…');
@@ -133,7 +161,7 @@ loadSoundfont().then(() => {
   splashDone();
 });
 
-const panels = [rack, playlist, piano, mixer, settings, app.effectWindow];
+const panels = [rack, playlist, piano, mixer, settings, app.effectWindow, autoEditor];
 
 let lastDirty = app.store.dirty;
 function frame() {

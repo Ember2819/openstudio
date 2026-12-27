@@ -8,18 +8,28 @@ export const COMMANDS = [
   ['play', 'Play / pause', 'Transport', ['Space']],
   ['to-start', 'Jump to the start', 'Transport', ['Home']],
   ['toggle-mode', 'Switch pattern / song mode', 'Transport', ['Ctrl+L']],
+  ['follow', 'Follow playback', 'Transport', ['ScrollLock']],
+  ['tap-tempo', 'Tap tempo', 'Transport', []],
   ['metronome', 'Metronome', 'Transport', ['Ctrl+M']],
+  ['typing-piano', 'Typing keyboard to piano', 'Transport', ['Ctrl+T']],
   ['record', 'Record', 'Transport', []],
-  ['loop', 'Loop the loop region', 'Transport', []],
+  ['audio-input', 'Set up audio input', 'Transport', []],
+  ['score-log', 'Recover played notes', 'Tools', []],
+  ['count-in', 'Count in before recording', 'Transport', ['Ctrl+P']],
+  ['wait-input', 'Wait for first note', 'Transport', ['Ctrl+I']],
+  ['loop', 'Loop playback', 'Transport', []],
   ['undo', 'Undo', 'Edit', ['Ctrl+Z']],
   ['redo', 'Redo', 'Edit', ['Ctrl+Y', 'Ctrl+Shift+Z']],
   ['new', 'New project', 'File', ['Ctrl+N']],
   ['open', 'Open project', 'File', ['Ctrl+O']],
   ['save', 'Save', 'File', ['Ctrl+S']],
   ['save-as', 'Save as', 'File', ['Ctrl+Shift+S']],
+  ['backups', 'Project backups', 'File', []],
+  ['export-options', 'Export audio with settings', 'File', ['Ctrl+Alt+R']],
   ['export-wav', 'Export audio (WAV)', 'File', ['Ctrl+R']],
   ['export-mp3', 'Export audio (MP3, 320 kbps)', 'File', []],
   ['export-stems', 'Export stems', 'File', ['Ctrl+Shift+R']],
+  ['find-command', 'Find a command or project item', 'Windows', ['Ctrl+K']],
   ['playlist', 'Playlist', 'Windows', ['F5']],
   ['rack', 'Channel rack', 'Windows', ['F6']],
   ['piano', 'Piano roll', 'Windows', ['F7']],
@@ -94,7 +104,13 @@ class Keymap extends Emitter {
   }
 
   _save() {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(this.overrides));
+    try {
+      globalThis.localStorage?.setItem(KEY, JSON.stringify(this.overrides));
+      this.unsaved = false;
+    } catch {
+      // Keep the new shortcuts usable if the profile is full or read-only.
+      this.unsaved = true;
+    }
     this.emit('change');
   }
 }

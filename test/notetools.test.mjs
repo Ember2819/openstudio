@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chords, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, glue, flipHorizontal, flipVertical, clampVelocity, normalizeVelocities, MIN_VEL } from '../src/notetools.js';
+import { chords, quantizeNotes, rotateNotes, discardLengths, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, glue, flipHorizontal, flipVertical, clampVelocity, normalizeVelocities, MIN_VEL } from '../src/notetools.js';
 
 const n = (p, s, l, v = 0.8, extra = {}) => ({ p, s, l, v, ...extra });
 const triad = [n(64, 0, 8), n(60, 0, 8), n(67, 0, 8)];
@@ -113,4 +113,51 @@ test('glue preserves muted and slide notes and leaves unrelated precise timing i
   assert.equal(glued.find((note) => note.p === 64).s, 1 / 3);
   assert.ok(glued.some((note) => note.sl) && glued.some((note) => note.m));
   assert.equal(notes[0].l, 1);
+});
+
+test('scale snapping and octave extensions respect the limits of the MIDI keyboard', () => {
+  const snapped = snapToScale([n(0, 0, 1), n(127, 0, 1)], 0, [1, 8, 11]);
+  assert.deepEqual(snapped.map((x) => x.p), [1, 121]);
+  const tones = arpeggiate([n(116, 0, 4)], { octaves: 3 });
+  assert.ok(tones.every((x) => x.p === 116));
+});
+
+test('editing sub-step and dotted notes never creates a zero duration or overshoots a short note', () => {
+  const short = [n(60, 0, 0.01), n(65, 0, 0.02)];
+  for (const list of [arpeggiate(short), strum(short, { spread: 3 })]) {
+    assert.ok(list.length);
+    for (const note of list) assert.ok(note.l > 0 && note.s + note.l <= 0.020001);
+  }
+  const split = chop([n(62, 0, 1.00003)]);
+  assert.ok(split.every((x) => x.l > 0));
+  assert.ok(Math.abs(split.reduce((s, x) => s + x.l, 0) - 1.00003) < 1e-6);
+  const arp = arpeggiate([n(62, 0, 1.25)]);
+  assert.equal(arp.length, 2);
+  assert.equal(arp[1].l, 0.25);
+  assert.throws(() => flam(short, { offset: -0.1 }), /positive/);
+});
+
+test('partial quantization keeps fractional gates and finds the closest swung subdivision', () => {
+  const list = [n(60, 0.25, 0.125), n(64, 0.68, 2.25), n(69, 1.28, 0.1), n(72, 3.85, 0.25)];
+  const original = structuredClone(list);
+  quantizeNotes(list, 1, { strength: 0 });
+  assert.deepEqual(list, original);
+  quantizeNotes(list, 1, { startsOnly: true, strength: 0.5 });
+  assert.deepEqual(list.map((note) => note.l), [0.125, 2.25, 0.1, 0.25]);
+  assert.ok(Math.abs(list[1].s - 0.84) < 1e-8);
+  quantizeNotes(original, 1, { swing: 0.5 });
+  assert.deepEqual(original.map((note) => [note.s, note.l]), [[0, 1], [0, 2], [1.5, 1], [4, 1]]);
+  assert.throws(() => quantizeNotes(list, 0));
+  assert.throws(() => quantizeNotes(list, 0.5, { swing: 1 }));
+});
+
+test('bar rotation wraps in both directions in 6/8 and retains expressive details and short notes', () => {
+  const notes = [n(60, 0.15, 1, 0.2, { fine: 17 }), n(67, 0.15, 0.125), n(62, 12, 2, 1, { sl: true }), n(64, 23.5, 0.25)];
+  const original = structuredClone(notes);
+  rotateNotes(notes, -0.5, 12);
+  assert.deepEqual(notes.map((x) => x.s), [11.65, 11.65, 23.5, 23]);
+  rotateNotes(notes, 12.5, 12);
+  assert.deepEqual(notes.map((x) => ({ ...x, s: Math.round(x.s * 100) / 100 })), original);
+  discardLengths(notes, 1 / 3);
+  assert.deepEqual(notes.map((x) => x.l), [1 / 3, 0.125, 1 / 3, 0.25]);
 });

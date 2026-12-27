@@ -1,0 +1,22 @@
+/* Played notes waiting for a destination in the project. */
+.score-dialog { width: 546px; }
+.score-dialog .modal-body { gap: 12px; }
+.score-dialog .modal-buttons { display: none; }
+.score-options { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; }
+.score-field { display: flex; flex-direction: column; min-width: 0; gap: 5px; font-size: 12px; color: var(--text-2); }
+.score-field select { min-width: 0; height: 29px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--inset); text-overflow: ellipsis; }
+.score-plot { position: relative; overflow: hidden; flex: none; cursor: pointer; }
+.score-plot canvas { display: block; border-radius: var(--radius); }
+.score-cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--green); pointer-events: none; }
+.score-controls, .score-actions { display: flex; align-items: center; gap: 8px; }
+.score-controls { color: var(--text-2); font-variant-numeric: tabular-nums; padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
+.score-controls .btn { height: 27px; padding: 0 9px; }
+.score-controls .ico { height: 14px; width: 14px; }
+.score-listen { min-width: 81px; gap: 6px; }
+.score-listen[aria-pressed=true] { color: var(--green); }
+.score-info { margin-left: auto; }
+.score-status { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.score-actions { padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.score-actions .btn { height: 29px; }
+.score-clear { margin-right: auto; }
+.score-clear:hover { color: var(--red); }

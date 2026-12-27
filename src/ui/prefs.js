@@ -1,11 +1,12 @@
 // Settings drawer (gear button, Ctrl+,): themes, accent palettes, custom colours and wallpaper.
 // Everything applies live and is remembered between sessions (src/theme.js).
 import { h } from '../util.js';
+import { shortcutRecorder, shortcutFilter } from './shortcuteditor.js';
 import { icon } from './icons.js';
 import { appearance, THEMES, ACCENTS } from '../theme.js';
 import { SOLIDS, GRADIENTS, IMAGES, gradientCss, importImageFile, themeFromWallpaper } from '../wallpapers.js';
 import { messageDialog } from './dialog.js';
-import { claudePrompt, opencodePrompt, codexPrompt, antigravityPrompt, piPrompt } from './agentprompts.js';
+import { renderAgentPanel } from './agentpanel.js';
 import { PROFILES, ACTIONS, MODIFIERS, comboOf, resolveCombo } from './tiling.js';
 import { keymap, COMMANDS, comboLabel } from '../keymap.js';
 
@@ -21,24 +22,58 @@ const COLOR_FIELDS = [
 
 export function createPreferences(app) {
   let tab = 'theme';
-  const body = h('div', { class: 'prefs-body' });
+  let returnFocus;
+  const recorder = shortcutRecorder(app.tiler);
+  const filter = shortcutFilter();
+  const body = h('div', { class: 'prefs-body', id: 'prefs-page', role: 'tabpanel' });
   const TAB_NAMES = { theme: 'Theme', wallpaper: 'Wallpaper', keys: 'Keys', windows: 'Windows', agents: 'Agents' };
-  const tabs = Object.keys(TAB_NAMES).map((id) => {
-    const b = h('button', { class: 'prefs-tab', onClick: () => { tab = id; render(); body.scrollTop = 0; } }, TAB_NAMES[id]);
-    b.dataset.tab = id;
-    return b;
-  });
+  const tabs = Object.entries(TAB_NAMES).map(([id, label]) => h('button', {
+    class: 'prefs-tab', role: 'tab', id: 'prefs-' + id, 'aria-controls': body.id, dataset: { tab: id },
+    onClick: () => choose(id),
+  }, label));
+  function choose(id) {
+    tab = id;
+    render();
+    body.scrollTop = 0;
+    tabs.find((button) => button.dataset.tab === tab).focus({ preventScroll: true });
+  }
   const closeBtn = h('button', { class: 'win-btn', 'data-hint': 'Close (Esc)', onClick: () => close() }, icon('close'));
-  const el = h('aside', { class: 'prefs hidden', tabIndex: -1 },
+  const el = h('aside', { class: 'prefs hidden', 'aria-label': 'Settings', tabIndex: -1, inert: true },
     h('div', { class: 'prefs-head' }, h('span', { class: 'prefs-head-ico' }, icon('gear')), h('span', { class: 'prefs-title' }, 'Settings'), h('span', { class: 'tb-flex' }), closeBtn),
-    h('div', { class: 'prefs-tabs' }, tabs),
+    h('div', { class: 'prefs-tabs', role: 'tablist', 'aria-label': 'Settings pages' }, tabs),
     body);
   document.getElementById('overlay-root').append(el);
 
   el.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
-    // keep typing in fields (hex values) from triggering app shortcuts
-    if (e.target.tagName === 'INPUT') e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      return;
+    }
+    const i = tabs.indexOf(e.target);
+    if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next != null) {
+        e.preventDefault();
+        e.stopPropagation();
+        choose(tabs[(next + tabs.length) % tabs.length].dataset.tab);
+        return;
+      }
+    }
+    if (tab === 'keys' && (e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+      e.preventDefault();
+      filter.field.focus();
+      filter.field.select();
+    }
+    // Preserve the Settings toggle. Space activates the focused control here.
+    const combo = comboOf(e);
+    const prefsKeys = keymap.binds('preferences');
+    if (combo && (prefsKeys.includes(combo) || prefsKeys.includes(combo.replace('Super', 'Ctrl')))) {
+      e.preventDefault();
+      if (!e.repeat) close();
+    }
+    e.stopPropagation();
   });
 
   const section = (title, ...children) => h('section', { class: 'prefs-sec' }, h('div', { class: 'prefs-sec-title' }, title), ...children);
@@ -49,7 +84,7 @@ export function createPreferences(app) {
   // ------------------------------------------------------------ theme tab
   function themeCard(id, t) {
     const on = appearance.state.theme === id;
-    const card = h('button', { class: `prefs-theme${on ? ' on' : ''}`, 'data-hint': `${t.name} theme`, onClick: () => { appearance.setTheme(id); } },
+    const card = h('button', { class: `prefs-theme${on ? ' on' : ''}`, 'aria-pressed': String(on), dataset: { theme: id }, 'data-hint': `${t.name} theme`, onClick: () => { appearance.setTheme(id); } },
       h('span', { class: 'pt-preview', style: { background: t.bg } },
         h('span', { class: 'pt-win', style: { background: t.surface } },
           h('span', { class: 'pt-bar', style: { background: t.text, opacity: 0.55 } }),
@@ -67,7 +102,7 @@ export function createPreferences(app) {
 
     const accents = h('div', { class: 'prefs-swatches accents' }, ACCENTS.map((a) => h('button', {
       class: `prefs-swatch round${st.base.accent.toLowerCase() === a.accent ? ' on' : ''}`,
-      style: { background: a.accent }, 'data-hint': a.name, title: a.name,
+      style: { background: a.accent }, 'data-hint': a.name, title: a.name, 'aria-pressed': String(st.base.accent.toLowerCase() === a.accent),
       onClick: () => appearance.setBase({ accent: a.accent, green: a.green }),
     })));
 
@@ -83,8 +118,8 @@ export function createPreferences(app) {
 
   /** Swatch that opens the system colour picker + editable hex value. Live while dragging. */
   function colorRow(label, sub, value, onChange) {
-    const picker = h('input', { type: 'color', value, class: 'prefs-color-input' });
-    const hexIn = h('input', { type: 'text', value, class: 'prefs-hex', spellcheck: false, maxLength: 7 });
+    const picker = h('input', { type: 'color', value, 'aria-label': label, class: 'prefs-color-input' });
+    const hexIn = h('input', { type: 'text', value, 'aria-label': label + ' hex value', class: 'prefs-hex', spellcheck: false, maxLength: 7 });
     let raf = 0, pending = null;
     picker.addEventListener('input', () => {
       pending = picker.value; hexIn.value = pending;
@@ -208,7 +243,7 @@ export function createPreferences(app) {
 
   // ------------------------------------------------------------ windows tab
   const seg = (options, value, onPick) => h('div', { class: 'prefs-seg' }, options.map(([id, label, hint]) =>
-    h('button', { class: value === id ? 'on' : '', 'data-hint': hint || null, onClick: () => onPick(id) }, label)));
+    h('button', { class: value === id ? 'on' : '', 'aria-pressed': String(value === id), 'data-hint': hint || null, onClick: () => onPick(id) }, label)));
   const check = (label, value, onChange) => {
     const input = h('input', { type: 'checkbox', checked: value });
     input.addEventListener('change', () => onChange(input.checked));
@@ -217,28 +252,8 @@ export function createPreferences(app) {
   /** "Mod+Shift+[" → key caps in the current modifier. */
   const bindCaps = (bind, mod) => resolveCombo(bind, mod).split(/\+(?=.)/).map((k) => h('kbd', {}, k === 'Super' ? 'Super' : k));
 
-  let capture = null; // action id waiting for a key press
-  function startCapture(id) {
-    capture = id;
-    app.tiler.capturing = true;
-    render();
-  }
-  // ------------------------------------------------------------ keys tab (app-wide shortcuts)
-  let keyCapture = null; // command id waiting for a key press
+  // ------------------------------------------------------------ keys tab
   const PIANO_KEYS = new Set('ZSXDCVGBHNJMQ2W3ER5T6Y7UI9O0P,L.;/'.split(''));
-  const setKeyCapture = (id) => { keyCapture = id; keymap.capturing = !!id; app.tiler.capturing = !!id; render(); };
-  window.addEventListener('keydown', (e) => {
-    if (!keyCapture) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === 'Escape') { setKeyCapture(null); return; }
-    const combo = comboOf(e);
-    if (!combo) return; // waiting for a non-modifier key
-    const list = keymap.binds(keyCapture);
-    if (!list.includes(combo)) keymap.set(keyCapture, [...list, combo]);
-    setKeyCapture(null);
-  }, true);
-
   function renderKeys() {
     const conflicts = keymap.conflicts();
     const tiling = app.tiler.active ? app.tiler.bindingMap() : new Map();
@@ -247,7 +262,8 @@ export function createPreferences(app) {
       ?? (PIANO_KEYS.has(c) ? 'No longer plays a note on the computer keyboard' : null);
     const groups = [...new Set(COMMANDS.map((c) => c[2]))];
     body.replaceChildren(
-      h('p', { class: 'prefs-note' }, 'App-wide shortcuts. Click a key to remove it, + to add one (then press the keys; Esc cancels). Keys inside the editors (piano roll, playlist …) are listed under Help → Keyboard shortcuts.'),
+      keymap.unsaved ? h('p', { class: 'prefs-note', role: 'alert' }, 'Shortcuts changed for this session. The app could not save them to your profile.') : null,
+      h('p', { class: 'prefs-note' }, 'Click + and press a shortcut to add it. Click an assigned key to remove it. For editor shortcuts, use Help → Keyboard shortcuts.'),
       ...groups.map((g) => section(g, h('div', { class: 'prefs-binds' }, COMMANDS.filter((c) => c[2] === g).map(([id, label]) => {
         const list = keymap.binds(id);
         const warn = list.map((c) => warnOf(id, c)).filter(Boolean);
@@ -256,36 +272,14 @@ export function createPreferences(app) {
             h('span', { class: 'prefs-bind-title' }, label, !keymap.isDefault(id) ? h('button', { class: 'prefs-link', 'data-hint': 'Back to the default keys', onClick: () => keymap.reset(id) }, 'reset') : null),
             warn.length ? h('span', { class: 'prefs-bind-warn' }, warn.join(' · ')) : null),
           h('span', { class: 'prefs-bind-keys' },
-            list.map((c) => h('button', { class: `prefs-chip${warnOf(id, c) && conflicts.has(`${id}|${c}`) ? ' warn' : ''}`, 'aria-label': `Remove ${comboLabel(c)}`, 'data-hint': 'Click to remove this key', onClick: () => keymap.set(id, list.filter((x) => x !== c)) },
+            list.map((c) => h('button', { class: `prefs-chip${warnOf(id, c) && conflicts.has(`${id}|${c}`) ? ' warn' : ''}`, 'aria-label': `Remove ${comboLabel(c)} from ${label}`, 'data-hint': 'Click to remove this key', onClick: () => keymap.set(id, list.filter((x) => x !== c)) },
               comboLabel(c).split(/\+(?=.)/).map((k) => h('kbd', {}, k)))),
-            keyCapture === id
-              ? h('span', { class: 'prefs-chip listening' }, 'Press keys… (Esc cancels)')
-              : h('button', { class: 'prefs-chip add', 'aria-label': `Add a key for ${label}`, 'data-hint': 'Add a key', onClick: () => setKeyCapture(id) }, icon('plus'))));
+            recorder.add(id, label)));
       })))),
       h('div', { class: 'prefs-match' }, h('button', { class: 'btn', onClick: () => keymap.reset() }, 'Reset all to defaults')));
+    filter.attach(body);
   }
   keymap.on('change', () => { if (tab === 'keys' && !el.classList.contains('hidden')) render(); });
-
-  window.addEventListener('keydown', (e) => {
-    if (!capture) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === 'Escape') { capture = null; app.tiler.capturing = false; render(); return; }
-    const combo = comboOf(e);
-    if (!combo) return; // waiting for a non-modifier key
-    // store it relative to the modifier when it uses it, so changing the modifier carries it along
-    const mod = app.tiler.cfg.mod.split('+');
-    const parts = combo.split('+');
-    const key = parts.pop();
-    const usesMod = mod.every((m) => parts.includes(m));
-    const rest = usesMod ? parts.filter((p) => !mod.includes(p)) : parts;
-    const bind = [usesMod ? 'Mod' : null, ...rest, key].filter(Boolean).join('+');
-    const list = app.tiler.cfg.binds[capture] || [];
-    if (!list.includes(bind)) app.tiler.setBinds(capture, [...list, bind]);
-    capture = null;
-    app.tiler.capturing = false;
-    render();
-  }, true);
 
   function renderWindows() {
     const t = app.tiler;
@@ -303,10 +297,8 @@ export function createPreferences(app) {
       return h('div', { class: 'prefs-bind' },
         h('span', { class: 'prefs-bind-label' }, label, warn.length ? h('span', { class: 'prefs-bind-warn' }, warn.join(' · ')) : null),
         h('span', { class: 'prefs-bind-keys' },
-          list.map((b) => h('button', { class: `prefs-chip${conflicts.has(`${id}|${b}`) ? ' warn' : ''}`, 'data-hint': 'Click to remove this binding', onClick: () => t.setBinds(id, list.filter((x) => x !== b)) }, bindCaps(b, cfg.mod))),
-          capture === id
-            ? h('span', { class: 'prefs-chip listening' }, 'Press keys… (Esc cancels)')
-            : h('button', { class: 'prefs-chip add', 'data-hint': 'Add a key binding', onClick: () => startCapture(id) }, icon('plus'))));
+          list.map((b) => h('button', { class: `prefs-chip${conflicts.has(`${id}|${b}`) ? ' warn' : ''}`, 'aria-label': `Remove ${resolveCombo(b, cfg.mod)} from ${label}`, 'data-hint': 'Click to remove this binding', onClick: () => t.setBinds(id, list.filter((x) => x !== b)) }, bindCaps(b, cfg.mod))),
+          recorder.add(id, label, true)));
     }));
 
     body.replaceChildren(
@@ -341,40 +333,35 @@ export function createPreferences(app) {
       sectionWith('Key bindings', h('button', { class: 'prefs-link', onClick: () => t.resetBinds() }, 'Reset to defaults'), binds));
   }
 
-  // ------------------------------------------------------------ agents tab
-  function renderAgents() {
-    const url = app.agent?.url;
-    const copy = (btn, label, text) => {
-      (window.studioAPI?.copyText ? window.studioAPI.copyText(text) : navigator.clipboard.writeText(text)).then(() => {
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = label; }, 1600);
-      }, () => messageDialog('Copy failed', 'Could not reach the clipboard. Select the prompt text manually instead:\n\n' + text));
-    };
-    const quick = (label, desc, makePrompt) => {
-      const btn = h('button', { class: 'btn primary prefs-copy', disabled: !url, 'data-hint': 'Copies a prompt — paste it into the agent and it sets itself up' }, label);
-      btn.addEventListener('click', () => copy(btn, label, makePrompt(url)));
-      return h('div', { class: 'prefs-agent' }, btn, h('p', { class: 'prefs-note' }, desc));
-    };
-    body.replaceChildren(
-      section('Connect an AI agent',
-        h('p', { class: 'prefs-note' }, url
-          ? 'OpenStudio runs an MCP server so AI agents can write notes, build the arrangement, mix and render. Copy a quickstart, paste it into your agent, and it will connect itself — every edit it makes is on your undo stack.'
-          : 'The MCP server is off. Start OpenStudio without --no-mcp (and without OPENSTUDIO_MCP=0), and make sure its port is free, to let AI agents work on your projects.'),
-        quick('Copy quickstart for Claude Code', 'Tells Claude Code to run claude mcp add for you.', claudePrompt),
-        quick('Copy quickstart for OpenCode', 'Tells OpenCode to add the server to its opencode.json config.', opencodePrompt),
-        quick('Copy quickstart for Codex', 'Tells Codex to run codex mcp add for you.', codexPrompt),
-        quick('Copy quickstart for Antigravity', 'Tells Antigravity\'s agent to add the server to its mcp_config.json.', antigravityPrompt),
-        quick('Copy quickstart for Pi', 'Tells Pi to run pi mcp add for you.', piPrompt)),
-      section('Endpoint',
-        h('p', { class: 'prefs-note' }, url ? `${url}  (this computer only)` : 'Not running'),
-        h('p', { class: 'prefs-note' }, 'Other clients: add it as a Streamable HTTP MCP server with this URL, or use node scripts/mcp-stdio.mjs for stdio-only clients. Details: docs/AGENTS.md')));
-  }
+  let cleanupAgentPanel;
+  app.on('agent', () => {
+    if (tab === 'agents' && isOpen()) render();
+  });
 
   function render() {
-    tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    recorder.cancel();
+    const active = document.activeElement;
+    const focused = body.contains(active);
+    const previousPage = body.getAttribute('aria-labelledby');
+    const bind = active?.closest?.('.prefs-bind')?.querySelector('[data-bind]')?.dataset.bind;
+    const theme = active?.dataset?.theme;
+    cleanupAgentPanel?.();
+    cleanupAgentPanel = null;
+    tabs.forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    body.setAttribute('aria-labelledby', 'prefs-' + tab);
     const top = body.scrollTop;
-    if (tab === 'theme') renderTheme(); else if (tab === 'wallpaper') renderWallpaper(); else if (tab === 'agents') renderAgents(); else if (tab === 'keys') renderKeys(); else renderWindows();
+    if (tab === 'theme') renderTheme(); else if (tab === 'wallpaper') renderWallpaper(); else if (tab === 'agents') cleanupAgentPanel = renderAgentPanel(app.agent, body, section, sectionWith); else if (tab === 'keys') renderKeys(); else renderWindows();
     body.scrollTop = top;
+    if (focused && previousPage === 'prefs-' + tab) {
+      const next = bind ? body.querySelector(`[data-bind="${bind}"]`)
+        : theme ? body.querySelector(`[data-theme="${theme}"]`) : active.isConnected ? active : null;
+      (next?.offsetWidth ? next : tab === 'keys' ? filter.field : tabs.find((b) => b.dataset.tab === tab)).focus({ preventScroll: true });
+    }
   }
 
   // re-render on change, but never while the user is dragging a colour picker or slider in the drawer
@@ -394,8 +381,24 @@ export function createPreferences(app) {
   };
   app.tiler.on('config', refreshWindows);
   app.tiler.on('mode', refreshWindows);
-  function open(which) { if (TAB_NAMES[which]) tab = which; render(); el.classList.remove('hidden'); el.focus({ preventScroll: true }); }
-  function close() { el.classList.add('hidden'); }
+  function open(which) {
+    if (!isOpen()) returnFocus = document.activeElement;
+    if (TAB_NAMES[which]) { tab = which; body.scrollTop = 0; }
+    render();
+    el.inert = false;
+    el.classList.remove('hidden');
+    tabs.find((b) => b.dataset.tab === tab).focus({ preventScroll: true });
+  }
+  function close() {
+    const restore = el.contains(document.activeElement) || document.activeElement === document.body;
+    recorder.cancel();
+    el.inert = true;
+    el.classList.add('hidden');
+    cleanupAgentPanel?.();
+    cleanupAgentPanel = null;
+    if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    returnFocus = null;
+  }
   const isOpen = () => !el.classList.contains('hidden');
   return { open, close, toggle: () => (isOpen() ? close() : open()), isOpen };
 }

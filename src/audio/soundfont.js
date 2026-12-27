@@ -1,3 +1,5 @@
+import { loopPosition, regionEnvelope } from './voice-envelope.js';
+
 // Plays SoundFont regions with native Web Audio nodes: buffer source -> lowpass -> amp envelope (-> pan).
 const dbGain = (db) => Math.pow(10, db / 20);
 // SoundFont banks are mastered quiet; bring them up to the level of the built-in synth voices
@@ -10,7 +12,7 @@ const absHz = (cents) => 8.176 * Math.pow(2, cents / 1200);
  * p: channel params { tune, attack, release, cutoff }
  * exclusive: Map used to choke exclusive classes (hi-hats) per channel
  */
-export function playSoundfont(ctx, dest, sf, preset, key, vel, t, dur, p, exclusive, chId) {
+export function playSoundfont(ctx, dest, sf, preset, key, vel, t, dur, p, exclusive, chId, elapsed = 0) {
   const vel127 = Math.max(1, Math.min(127, Math.round(vel * 127)));
   const regions = sf.match(preset, key, vel127);
   if (!regions.length) return null;
@@ -22,21 +24,33 @@ export function playSoundfont(ctx, dest, sf, preset, key, vel, t, dur, p, exclus
   const parts = [];
   const nodes = [];
   const exclusiveKeys = new Set();
-  let end = 0;
-  let sustained = false;
+  const blockEnds = new Map();
+  const pitchParams = [];
+  const stop = (node, time) => {
+    if ((blockEnds.get(node) ?? Infinity) <= time) return;
+    node.stop(time);
+    blockEnds.set(node, time);
+  };
 
   for (const r of regions) {
     const buf = sf.audioBuffer(r);
+    const cents = (key - r.rootKey) * r.scale + r.tuneCents + (p.tune || 0) * 100;
+    const rate = Math.pow(2, cents / 1200);
+    const first = r.bufferStart ?? r.start;
+    const loopStart = (r.loopStart - first) / r.rate;
+    const loopEnd = Math.min(buf.duration, (r.loopEnd - first) / r.rate);
+    const offset = (r.start - first) / r.rate + elapsed * rate;
+    const from = r.loop ? loopPosition(offset, loopStart, loopEnd) : offset;
+    if (from >= buf.duration) continue;
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    const cents = (key - r.rootKey) * (r.scale / 100) * 100 + r.tuneCents + (p.tune || 0) * 100;
-    const rate = Math.pow(2, cents / 1200);
     src.playbackRate.value = rate;
     if (r.loop) {
       src.loop = true;
-      src.loopStart = (r.loopStart - r.start) / r.rate;
-      src.loopEnd = Math.min(buf.duration, (r.loopEnd - r.start) / r.rate);
+      src.loopStart = loopStart;
+      src.loopEnd = loopEnd;
     }
+    pitchParams.push(src.detune);
     nodes.push(src);
 
     // --- filter
@@ -59,15 +73,10 @@ export function playSoundfont(ctx, dest, sf, preset, key, vel, t, dur, p, exclus
     // --- amplitude envelope
     const level = dbGain(-r.attenDb) * velGain * SAMPLER_GAIN;
     const amp = ctx.createGain();
-    const t0 = t + r.delay;
     const attack = Math.max(r.attack + (p.attack || 0), 0.002);
-    amp.gain.setValueAtTime(0, t);
-    amp.gain.setValueAtTime(0, t0);
-    amp.gain.linearRampToValueAtTime(level, t0 + attack);
-    const holdEnd = t0 + attack + r.hold;
-    amp.gain.setValueAtTime(level, holdEnd);
     const sus = level * dbGain(-r.sustainDb);
-    amp.gain.setTargetAtTime(sus, holdEnd, Math.max(r.decay, 0.002) / 11.5);
+    const vol = { delay: r.delay, attack, hold: r.hold };
+    regionEnvelope(amp.gain, t, elapsed, 0, level, sus, vol, Math.max(r.decay, 0.002) / 11.5);
     chain.connect(amp);
     let tail = amp;
     if (Math.abs(r.pan) > 0.01) {
@@ -83,25 +92,22 @@ export function playSoundfont(ctx, dest, sf, preset, key, vel, t, dur, p, exclus
       const me = r.modEnv;
       const f0 = fcHz;
       const peak = Math.max(30, Math.min(fcHz * Math.pow(2, me.toFc / 1200), ctx.sampleRate * 0.45));
-      const mt = t + me.delay;
       filter.frequency.cancelScheduledValues(t);
-      filter.frequency.setValueAtTime(f0, mt);
-      filter.frequency.exponentialRampToValueAtTime(peak, mt + Math.max(me.attack, 0.002));
-      const mh = mt + Math.max(me.attack, 0.002) + me.hold;
-      filter.frequency.setValueAtTime(peak, mh);
       const susF = Math.max(30, f0 * Math.pow(peak / f0, me.sustain));
-      filter.frequency.setTargetAtTime(susF, mh, Math.max(me.decay, 0.002) / 4);
+      regionEnvelope(filter.frequency, t, elapsed, f0, peak, susF,
+        { ...me, attack: Math.max(me.attack, 0.002) }, Math.max(me.decay, 0.002) / 4, true);
     }
 
     // --- LFOs (vibrato / modulation)
-    const lfos = [];
+    const lfos = [], pitchLfos = [];
     const addLfo = (cfg, target, amount) => {
       if (!amount) return;
       const lfo = ctx.createOscillator();
       lfo.frequency.value = cfg.freq || 8.176;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0, t);
-      g.gain.setValueAtTime(amount, t + cfg.delay);
+      g.gain.setValueAtTime(amount, t + Math.max(0, cfg.delay - elapsed));
+      if (target === src.detune) pitchLfos.push(g);
       lfo.connect(g).connect(target);
       lfo.start(t);
       lfos.push(lfo);
@@ -111,60 +117,95 @@ export function playSoundfont(ctx, dest, sf, preset, key, vel, t, dur, p, exclus
     addLfo(r.mod, src.detune, r.mod.toPitch);
     if (filter) addLfo(r.mod, filter.detune, r.mod.toFc);
 
-    const offset = 0;
-    src.start(t, offset);
-    const natural = buf.duration / rate;
-    const partEnd = r.loop ? Infinity : t0 + natural + 0.05;
-    if (r.loop) sustained = true;
-    else lfos.forEach((l) => l.stop(partEnd));
-    end = Math.max(end, partEnd);
+    src.start(t, from);
+    // Ordinary kit hits ignore key-up. A decaying loop still needs a finite
+    // end, or every strike occupies a voice long after it falls silent.
+    // A sustaining sound effect in a percussion bank *does* need key-up.
+    const oneShot = isDrum && (!r.loop || r.sustainDb >= 90);
+    const decayEnd = r.delay + attack + r.hold + Math.max(r.decay, 0.002);
+    const end = !r.loop ? t + (buf.duration - from) / rate + 0.05 :
+      oneShot ? t + Math.max(0, decayEnd - elapsed) + 0.01 : Infinity;
+    if (Number.isFinite(end)) {
+      if (r.loop) {
+        amp.gain.setTargetAtTime(0, end - 0.01, 0.002);
+        stop(src, end);
+      }
+      lfos.forEach((l) => stop(l, end));
+    }
 
     const part = {
-      src, amp, lfos, r, dead: false,
-      release(rt, scale = 1) {
-        if (part.dead) return;
-        part.dead = true;
+      src, amp, lfos, r, end, oneShot,
+      release(rt, scale) {
+        if (oneShot || rt >= part.end) return;
         amp.gain.cancelAndHoldAtTime(rt);
         const rel = Math.min(Math.max(r.release * scale, 0.012), 8);
         amp.gain.setTargetAtTime(0, rt, rel / 6);
-        if (r.loopUntilRelease) src.loop = false;
-        const stopAt = rt + rel * 1.6 + 0.05;
-        try { src.stop(stopAt); lfos.forEach((l) => l.stop(stopAt)); } catch { /* already stopped */ }
-        part.end = stopAt;
+        part.end = Math.min(part.end, rt + rel * 1.6 + 0.05);
+        if (r.loopUntilRelease) {
+          // AudioBufferSourceNode.loop isn't automatable. Clearing it here
+          // would disable looping from the start of a scheduled note.
+          // At the first loop exit after key-up, play the remaining PCM once.
+          const cycle = (loopEnd - loopStart) / rate;
+          const firstExit = t + (loopEnd - from) / rate;
+          const exit = firstExit + Math.max(0, Math.ceil((rt - firstExit) / cycle - 1e-9)) * cycle;
+          if (exit < part.end) {
+            stop(src, exit);
+            if (loopEnd < buf.duration) {
+              const tail = ctx.createBufferSource();
+              tail.buffer = buf;
+              tail.playbackRate.value = rate;
+              pitchParams.push(tail.detune);
+              for (const lfo of pitchLfos) lfo.connect(tail.detune);
+              tail.connect(filter ?? amp);
+              tail.start(exit, loopEnd);
+              stop(tail, part.end);
+              nodes.push(tail);
+            }
+            part.end = Math.min(part.end, exit + (buf.duration - loopEnd) / rate + 0.05);
+          }
+        }
+        stop(src, part.end);
+        lfos.forEach((l) => stop(l, part.end));
       },
     };
     parts.push(part);
-
     if (r.exclusive) exclusiveKeys.add(`${chId}:${r.exclusive}`);
   }
 
-  const voice = { nodes, out: top, end: sustained ? Infinity : end, parts, released: false, pitchParams: parts.map((x) => x.src.detune) };
+  if (!parts.length) return null;
+  const latest = () => Math.max(...parts.map((part) => part.end));
+  const voice = { nodes, t0: t, out: top, end: latest(), parts, released: false, pitchParams, blockEnds };
   voice.release = (when) => {
-    if (voice.released || isDrum) return; // GM percussion ignores note-off
+    if (voice.released) return;
     voice.released = true;
-    const rel = p.release ?? 1;
-    let latest = 0;
-    for (const part of parts) { part.release(Math.max(when, t + 0.002), rel); latest = Math.max(latest, part.end || 0); }
-    voice.end = latest;
+    for (const part of parts) part.release(Math.max(when, t + 0.002), p.release ?? 1);
+    voice.end = latest();
   };
   voice.kill = (when) => {
+    if (voice.end <= when || voice.cutAt <= when) return;
+    voice.cutAt = when;
     voice.released = true;
-    let latest = 0;
-    for (const part of parts) {
-      if (part.dead) continue;
-      part.dead = true;
-      part.amp.gain.cancelAndHoldAtTime(when);
-      part.amp.gain.setTargetAtTime(0, when, 0.004);
-      try { part.src.stop(when + 0.04); part.lfos.forEach((l) => l.stop(when + 0.04)); } catch { /* stopped */ }
-      latest = when + 0.05;
-    }
-    voice.end = Math.max(latest, 0);
+    top.gain.cancelAndHoldAtTime(when);
+    if (when <= t) top.gain.setValueAtTime(0, when);
+    else top.gain.setTargetAtTime(0, when, 0.004);
+    voice.end = Math.min(voice.end, when + 0.04);
+    for (const node of nodes) stop(node, voice.end);
   };
   // exclusive classes (e.g. a closed hat chokes an open hat on the same channel)
   for (const k of exclusiveKeys) {
-    const prev = exclusive.get(k);
-    if (prev) prev.kill(t);
-    exclusive.set(k, voice);
+    // A later lane can schedule an earlier strike in the same lookahead.
+    // Retain future starts and at most one sounding predecessor.
+    const group = exclusive.get(k) ?? [];
+    let stale = 0;
+    while (stale < group.length && (group[stale].end <= ctx.currentTime ||
+      group[stale + 1]?.t0 <= ctx.currentTime)) stale++;
+    if (stale) group.splice(0, stale);
+    let i = group.length;
+    while (i && group[i - 1].t0 > t) i--;
+    group[i - 1]?.kill(t);
+    if (group[i]) voice.kill(group[i].t0);
+    group.splice(i, 0, voice);
+    exclusive.set(k, group);
   }
   if (Number.isFinite(dur)) voice.release(t + dur);
   return voice;

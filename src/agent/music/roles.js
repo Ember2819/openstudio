@@ -33,6 +33,7 @@ function programRole(p) {
 /** The role of a channel: its own `role`, else a guess from what it plays. */
 export function roleOf(ch) {
   if (ch.role && ROLES.includes(ch.role)) return ch.role;
+  if (ch.type === 'pads') return 'drums';
   if (ch.type === 'drum') return VOICE_LANE[ch.voice] ?? 'perc';
   if (ch.type === 'sf' && ch.bank === 128) return ch.fixedKey != null ? (KEY_LANE[ch.fixedKey] ?? 'perc') : 'drums';
   if (ch.type === 'sfx') return 'fx';

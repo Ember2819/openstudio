@@ -39,3 +39,32 @@ test('every default key is bound to one command only', () => {
   assert.equal(keymap.conflicts().size, 0);
   assert.equal(new Set(COMMANDS.map((c) => c[0])).size, COMMANDS.length);
 });
+
+test('tiling bindings preserve the numeric keypad plus and the movable modifier', async () => {
+  const { relativeCombo, resolveCombo, comboOf } = await import('../src/ui/tiling.js');
+  for (const code of ['NumpadAdd', 'NumpadSubtract', 'KeyT', 'ScrollLock', 'F3']) {
+    const combo = comboOf({ code, ctrlKey: true, altKey: true, shiftKey: true });
+    const bind = relativeCombo(combo, 'Ctrl+Alt');
+    assert.equal(resolveCombo(bind, 'Ctrl+Alt'), combo);
+    assert.equal(resolveCombo(bind, 'Super'), combo.replace('Ctrl+Alt+Shift', 'Shift+Super'));
+  }
+  assert.equal(resolveCombo('Mod+Num+', 'Alt'), 'Alt+Num+');
+  assert.equal(relativeCombo('Shift+Num+', 'Alt'), 'Shift+Num+');
+});
+
+test('an unavailable settings store keeps keyboard edits live and marks them unsaved', () => {
+  const write = localStorage.setItem;
+  const changes = [];
+  const stop = keymap.on('change', () => changes.push(keymap.unsaved));
+  try {
+    localStorage.setItem = () => { throw new Error('Quota exceeded'); };
+    keymap.set('record', ['F12']);
+    assert.equal(keymap.map().get('F12'), 'record');
+    assert.equal(keymap.unsaved, true);
+  } finally {
+    localStorage.setItem = write;
+    keymap.reset('record');
+    stop();
+  }
+  assert.deepEqual(changes, [true, false]);
+});

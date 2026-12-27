@@ -92,3 +92,91 @@ test('saving the demo does not overwrite the project that was open', () => {
   assert.equal(app.store.filePath, null);
   assert.equal(app.store.project.name, 'Demo beat');
 });
+
+test('a project picked while the current project changes does not overwrite the edit', async () => {
+  const app = setup();
+  const text = app.store.serialize();
+  globalThis.window.studioAPI.openProject = async () => {
+    app.store.addPattern('New work');
+    return { kind: 'osp', path: '/music/other.osp', text };
+  };
+  await app.actions.openProject();
+  assert.equal(app.store.currentPattern.name, 'New work');
+  assert.equal(app.store.dirty, true);
+  assert.match(dialogs.join(), /changed/);
+});
+
+test('a cancelled or overlapping save never gives permission to close the window', async () => {
+  let finish;
+  const app = setup({ saveProject: () => new Promise((resolve) => { finish = resolve; }) });
+  app.store.addPattern('Work');
+  const first = app.actions.saveProject();
+  assert.equal(await app.actions.saveProject(), false);
+  assert.match(dialogs.join(), /already in progress/);
+  finish(null);
+  assert.equal(await first, false);
+  assert.equal(app.store.dirty, true);
+  globalThis.window.studioAPI.saveProject = async () => '/music/Work.osp';
+  assert.equal(await app.actions.saveProject(), true);
+});
+
+test('a change of selection during a save leaves the file clean', async () => {
+  const app = setup({ saveProject: async () => {
+    app.store.selectChannel(app.store.project.channels[2].id);
+    return '/music/Work.osp';
+  } });
+  app.store.addPattern('Work');
+  assert.equal(await app.actions.saveProject(), true);
+  assert.equal(app.store.dirty, false);
+});
+
+test('library-only imports and rack drops each undo the whole batch, including sample bytes', async () => {
+  const files = ['take1.wav', 'take2.wav'].map((name) => new File([new Uint8Array(32)], name));
+  const app = setup({ openSamples: async () => files });
+  const { store } = app;
+  const before = store.serialize();
+  await app.actions.importSamples();
+  assert.equal(store.dirty, true);
+  assert.equal(store.samples.size, 2);
+  assert.equal(store.project.channels.length, 4);
+  assert.ok(store.undo());
+  assert.equal(store.serialize(), before);
+  await app.actions.dropFiles(files);
+  assert.equal(store.project.channels.length, 6);
+  assert.equal(store.selectedChannel.name, 'take2');
+  assert.equal(store.samples.size, 2);
+  assert.ok(store.undo());
+  assert.equal(store.serialize(), before);
+});
+
+test('a bad drop or a project switch during decoding leaves nothing in the sample bank', async () => {
+  const app = setup();
+  const { store } = app;
+  const files = ['ok.wav', 'bad.wav'].map((name) => new File([new Uint8Array(32)], name));
+  let count = 0;
+  app.engine.decodeSample = async () => (++count === 1 ? { duration: 1 } : null);
+  await app.actions.dropFiles(files);
+  assert.match(dialogs.join(), /bad.wav/);
+  assert.equal(store.samples.size, 0);
+  assert.equal(store.dirty, false);
+  app.engine.decodeSample = async () => { store.resetToDefault(); return { duration: 1 }; };
+  await app.actions.importSamples(files);
+  assert.equal(store.samples.size, 0);
+  assert.equal(store.dirty, false);
+});
+
+test('playlist drops keep fractional durations and refuse to place clips outside the playlist', async () => {
+  const app = setup();
+  const { store, actions, transport } = app;
+  const files = ['one.wav', 'two.wav'].map((name) => new File([new Uint8Array(32)], name));
+  await actions.importSamples(files, { start: 1, track: 499 });
+  assert.match(dialogs.join(), /tracks/);
+  assert.equal(store.samples.size, 0);
+  assert.equal(store.dirty, false);
+  const clips = await actions.importSamples(files, { start: 1, track: 498 });
+  assert.deepEqual(clips.map((c) => c.track), [498, 499]);
+  assert.ok(Math.abs(clips[0].len * transport.stepDur - 2) < 1e-6);
+  store.undo();
+  assert.equal(store.project.playlist.clips.length, 0);
+  assert.equal(store.samples.size, 0);
+});

@@ -3,6 +3,7 @@
 //   len   seconds the effect should last (sustained effects stretch to it; one-shots ignore it)
 //   k     pitch multiplier from the note and the channel's pitch parameter
 //   tone  0..1, how bright the effect is (scales filter cutoffs)
+import { voiceRandom } from './variation.js';
 import { noise, saturationCurve, clamp } from './dsp.js';
 
 const filt = (ctx, type, freq, q = 0.7) => {
@@ -203,11 +204,12 @@ export const SFX = {
     label: 'Vinyl Crackle', sustained: true, texture: true,
     play(ctx, dest, t, len, v, k, tone) {
       const sr = ctx.sampleRate;
+      const random = voiceRandom(ctx);
       const buf = ctx.createBuffer(1, sr * 3, sr);
       const d = buf.getChannelData(0);
       for (let i = 0; i < d.length; i++) {
-        d[i] = (Math.random() * 2 - 1) * 0.012; // surface hiss
-        if (Math.random() < 28 / sr) d[i] += (Math.random() < 0.5 ? -1 : 1) * (0.15 + Math.random() * 0.85) * 0.5; // pops
+        d[i] = (random() * 2 - 1) * 0.012; // surface hiss
+        if (random() < 28 / sr) d[i] += (random() < 0.5 ? -1 : 1) * (0.15 + random() * 0.85) * 0.5; // pops
       }
       const src = ctx.createBufferSource();
       src.buffer = buf;
@@ -221,19 +223,20 @@ export const SFX = {
   sparkle: {
     label: 'Sparkle', sustained: true,
     play(ctx, dest, t, len, v, k, tone) {
+      const random = voiceRandom(ctx);
       const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
       const count = Math.max(6, Math.round(len * 9));
       const nodes = [];
       const g = gainNode(ctx, 1);
       for (let i = 0; i < count; i++) {
-        const at = t + (i / count) * len * 0.95 + Math.random() * 0.03;
-        const semi = scale[Math.floor(Math.random() * scale.length)];
+        const at = t + (i / count) * len * 0.95 + random() * 0.03;
+        const semi = scale[Math.floor(random() * scale.length)];
         const f = 1318 * k * Math.pow(2, semi / 12 - 0.5) * (0.8 + tone * 0.4);
         const o = osc(ctx, 'sine', clamp(f, 200, 15000));
         const og = ctx.createGain();
         og.gain.setValueAtTime(0.0001, at);
-        og.gain.linearRampToValueAtTime((0.1 + Math.random() * 0.12) * v, at + 0.003);
-        expTo(og.gain, 0.0001, at + 0.35 + Math.random() * 0.35);
+        og.gain.linearRampToValueAtTime((0.1 + random() * 0.12) * v, at + 0.003);
+        expTo(og.gain, 0.0001, at + 0.35 + random() * 0.35);
         o.connect(og).connect(g);
         o.start(at); o.stop(at + 0.8);
         nodes.push(o);

@@ -1,13 +1,14 @@
-import { bool, choice, num, obj, str } from '../schema.js';
-import { edit, fail, pickByName, round } from '../helpers.js';
+import { bool, choice, int, num, obj, step, str } from '../schema.js';
+import { edit, fail, guardRecording, pickByName } from '../helpers.js';
 import { songContext, rememberSong } from '../music/session.js';
-import { roleOf, isDrumRole } from '../music/roles.js';
-import { critique, flattenSong } from '../music/critique.js';
-import { applyMixPlan, gainToFader } from '../music/mixing.js';
-import { STYLES, STYLE_IDS, MIX_ROLES, DRUM_LANES } from '../music/styles.js';
+import { isDrumRole } from '../music/roles.js';
+import { critique } from '../music/critique.js';
+import { applyMixPlan } from '../music/mixing.js';
+import { STYLES, STYLE_IDS, DRUM_LANES } from '../music/styles.js';
 import { ENGINE_PRESETS, DRUM_KIT, allEnginePresets } from '../../audio/instruments.js';
-import { busiestWindow, measure } from '../stems.js';
-import { faderToGain, COLORS } from '../../util.js';
+import { autoMix } from '../automix.js';
+import { COLORS } from '../../util.js';
+import { MIXER_TRACKS, Store, blankProject } from '../../state.js';
 import { SFX } from '../../audio/sfx.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -49,25 +50,23 @@ function specFromText(app, text, role) {
   return fail(`"${text}" is not a synth / FM / organ / plucked / sfx preset, and the General MIDI bank is not loaded yet — see list_catalog`);
 }
 
-const renderLevels = (app, opts) => measure(app, opts);
-
-/** Set a channel's loudness by `db`, through its own mixer fader (or the channel volume when the track is shared). */
-function nudge(store, ch, db) {
-  const shared = ch.mixer === 0 || store.project.channels.filter((c) => c.mixer === ch.mixer).length > 1;
-  if (shared) {
-    const g = Math.sqrt(Math.max(1e-4, (ch.vol * ch.vol * 1.15 * Math.pow(10, db / 20)) / 1.15));
-    ch.vol = Math.min(1, Math.max(0.02, round(g, 3)));
-  } else {
-    const m = store.project.mixer[ch.mixer];
-    m.vol = round(gainToFader(faderToGain(m.vol) * Math.pow(10, db / 20)), 3);
-  }
+// A different meter can resize the initial pattern. Reading it can also
+// create empty note lists. Ignore both when recognizing a fresh project.
+function needsClear(p) {
+  if (p.song || p.automations.length || p.controllerLinks.length || p.playlist.clips.length) return true;
+  if (p.patterns.length !== 1 || Object.values(p.patterns[0].notes).some((l) => l.length)) return true;
+  const initial = new Store().project;
+  const pat = p.patterns[0];
+  return pat.name !== initial.patterns[0].name || pat.color !== initial.patterns[0].color ||
+    JSON.stringify(p.channels) !== JSON.stringify(initial.channels) ||
+    JSON.stringify(p.mixer) !== JSON.stringify(initial.mixer);
 }
 
 export const tools = [
   {
     name: 'setup_song',
     title: 'Set up a song',
-    description: 'Start a song in a style: creates a well-chosen set of instruments (drums as separate kick / snare / hat … channels, bass, chords, pad, arpeggio, lead, riser and impact effects), routes each to its own mixer track with sensible levels, pan, high-pass, compression, shared reverb and delay buses and a master chain, sets tempo and swing, and remembers style and key for compose and build_song. A fresh project\'s four default drum channels are replaced; a project with notes needs clear: true. Swap any instrument afterwards with update_channel, or choose them up front with `instruments` (a name per role, e.g. { "bass": "Slap Bass 1", "lead": "Vocal Lead" }). Style list: music_theory kind "styles".',
+    description: 'Start a song in a style: creates a well-chosen set of instruments (drums as separate kick / snare / hat … channels, bass, chords, pad, arpeggio, lead, riser and impact effects), routes each to its own mixer track with sensible levels, pan, high-pass, compression, shared reverb and delay buses and a master chain, sets tempo and swing, and remembers style and key for compose and build_song. A fresh project\'s four default drum channels are replaced; an edited rack, mix, or arrangement needs clear: true. Swap any instrument afterwards with update_channel, or choose them up front with `instruments` (a name per role, e.g. { "bass": "Slap Bass 1", "lead": "Vocal Lead" }). Style list: music_theory kind "styles".',
     inputSchema: obj({
       style: choice(STYLE_IDS, 'Style'),
       key: str('Key, e.g. "A minor" (default: a typical key for the style)'),
@@ -76,16 +75,16 @@ export const tools = [
       name: str('Project name'),
       instruments: { type: 'object', description: 'Override instruments by role: { role: "instrument or preset name" }, e.g. { "bass": "Reese Bass", "chords": "Grand Piano" }', additionalProperties: true },
       mix: bool('Also apply the starting mix (default true)'),
-      clear: bool('Replace everything: remove all existing channels, notes and clips (required when the project has notes)'),
+      clear: bool('Start fresh with the same project name, meter and sample library. Clears the rack, patterns, playlist, markers, loop, automation, controller links and mix.'),
     }, ['style']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Set up a song' },
     run(a, app) {
       const { store, transport } = app;
       const proj = store.project;
       const style = STYLES[a.style];
-      const ctx = songContext(app, { style: a.style, key: a.key ?? DEFAULT_KEY[a.style], progression: a.progression });
-      const hasNotes = proj.patterns.some((p) => Object.values(p.notes).some((l) => l.length)) || proj.playlist.clips.length > 0;
-      if (hasNotes && !a.clear) fail('The project already has notes or clips. Pass clear: true to start over with a new set of instruments, or add channels with add_channel.');
+      guardRecording(app);
+      const ctx = songContext(app, { style: a.style, key: a.key ?? DEFAULT_KEY[a.style], progression: a.progression }, { fresh: true });
+      if (!a.clear && needsClear(proj)) fail('This project already contains edits. Pass clear: true to start over, or add channels with add_channel.');
 
       const cast = { ...style.cast };
       const overrides = {};
@@ -105,6 +104,13 @@ export const tools = [
 
       const made = [];
       edit(store, () => {
+        if (a.clear) {
+          const fresh = blankProject();
+          for (const key of ['playlist', 'automations', 'markers', 'controllerLinks', 'mixer', 'selected', 'masterPitch', 'loop']) {
+            proj[key] = fresh[key];
+          }
+          delete proj.song;
+        }
         proj.channels = [];
         proj.playlist.clips = [];
         proj.patterns = [];
@@ -122,8 +128,13 @@ export const tools = [
         if (a.name) proj.name = a.name.trim() || proj.name;
         rememberSong(app, ctx, { bpmSet: true });
         if (a.mix !== false) applyMixPlan(app, { style: a.style, bpm: proj.bpm });
-        store.emit('channels'); store.emit('patterns'); store.emit('notes'); store.emit('playlist'); store.emit('selection'); store.emit('mixer'); store.emit('mixerSelection');
       });
+      if (!app.staging) {
+        transport.stop();
+        transport.seek(0);
+        if (a.clear) transport.setLoop(false);
+      }
+      store.emit('project', { history: true });
       transport.emit('bpm');
       transport.emit('mode');
       return {
@@ -136,7 +147,7 @@ export const tools = [
   {
     name: 'analyze_song',
     title: 'Analyse the song',
-    description: 'A musical review that works from the notes (you cannot listen): the detected and intended key and how much of the music stays in it, the chord of every bar and whether the bass follows it, each channel\'s register and dynamics, the energy curve and sections, and warnings with a fix for each — flat velocities, muddy or out-of-range registers, notes out of key, empty channels, patterns never placed, a song with no build or a single repeated loop, no intro or ending. Run it after writing, fix the warnings, and run it again. Reviews the playlist in song mode, the selected pattern otherwise (scope overrides).',
+    description: 'A musical review that works from the notes: the detected and intended key and how much of the music stays in it, the chord of every bar and whether the bass follows it, each channel\'s register and dynamics, the energy curve and sections, and warnings with a fix for each — flat velocities, muddy or out-of-range registers, notes out of key, empty channels, patterns never placed, a song with no build or a single repeated loop, no intro or ending. Run it after writing, fix the warnings, and run it again. Reviews the playlist in song mode, the selected pattern otherwise (scope overrides).',
     inputSchema: obj({
       key: str('The key the song should be in (default: detect it)'),
       scope: choice(['auto', 'song', 'pattern'], 'What to review (default: follow the project mode)'),
@@ -152,75 +163,19 @@ export const tools = [
   {
     name: 'auto_mix',
     title: 'Automatic mix',
-    description: 'Mix the song like an engineer would: every channel on its own mixer track with level, pan, high-pass and compression chosen for its role (kick and bass centred and loud, hats and arps to the sides, pads wide and quiet), shared reverb and delay buses (delay in time with the tempo) fed by role-specific sends, and a master compressor and limiter. With calibrate (default) it then renders the busiest bars once per channel and corrects each fader so the balance matches a typical mix (kick / bass / lead forward, hats and pads back), re-checks the result, and pulls the master down if it would clip. Effects it adds are tagged so running it again replaces them; your own effects are left alone. Reports the levels it measured.',
+    description: 'Set a starting mix for dedicated instruments and balance levels from offline measurements. Protect shared inserts, manually adjusted effects, sends and linked controls. Include Playlist recordings and adjust their dedicated faders. Check headroom before the final safety limiter. Use dryRun to review the proposal first.',
     inputSchema: obj({
-      calibrate: bool('Measure stems and balance the faders (default true; needs notes to render)'),
-      plan: bool('Apply the role-based starting mix first (default true). false keeps the current faders, sends and effects and only calibrates'),
+      scope: choice(['song', 'pattern'], 'Measure the playlist or selected pattern without changing transport mode'),
+      calibrate: bool('Measure stems and balance the faders (default true)'),
+      plan: bool('Start with role-based routing, levels, pan and effects (default true). false only adjusts measured levels.'),
+      range: obj({ start: step('First absolute step'), end: step('Exclusive end step') }, ['start', 'end'], 'Measure up to 64 bars or 15 minutes. Default is the busiest four bars of the current song or pattern.'),
+      maxSources: int('Maximum measured instruments and audio tracks (default 24)', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
+      dryRun: bool('Preview without changing the project or playback'),
+      expectedRevision: str('Revision from get_project or a mix preview', { minLength: 1, maxLength: 128 }),
       style: choice(STYLE_IDS, 'Style, for the amount of reverb and delay (default: the song\'s)'),
       strength: num('0-1: how far calibration moves faders toward the target (default 0.7)', { minimum: 0.1, maximum: 1 }),
     }),
     annotations: { ...WRITE, destructiveHint: true, title: 'Automatic mix' },
-    async run(a, app) {
-      const { store } = app;
-      const proj = store.project;
-      const style = a.style ?? proj.song?.style ?? 'pop';
-      if (!proj.channels.length) fail('There are no channels to mix');
-      const report = {};
-      if (a.plan !== false) {
-        edit(store, () => { report.plan = applyMixPlan(app, { style, bpm: proj.bpm }); });
-      }
-      if (a.calibrate === false) return { ...report, calibrated: false, next: 'render_audio to check the levels.' };
-
-      const withNotes = flattenSong(store);
-      const stems = proj.channels.filter((c) => (withNotes.notes.get(c.id) ?? []).length);
-      if (!stems.length || withNotes.steps <= 0) return { ...report, calibrated: false, note: 'Nothing to render yet — write some notes (compose / build_song) and run auto_mix again to balance them.' };
-      const { from, to } = busiestWindow(store);
-      const strength = a.strength ?? 0.7;
-
-      // Full-mix renders are the expensive part (a stem is a fraction of the cost), so the mix is measured only
-      // twice: now, to know how loud everything is, and at the end, to set the master level with headroom.
-      // The safety limiter is bypassed for both: it hides how hot a mix really is.
-      const before = await renderLevels(app, { from, to, unlimited: true });
-      if (before.peakDb < -80) return { ...report, calibrated: false, note: 'The render is silent: check that channels are not muted and have notes in the section that plays.' };
-      const rows = new Map();
-      let todo = stems.slice(0, 24);
-      for (let pass = 0; pass < 2 && todo.length; pass++) {
-        const adjustments = [];
-        for (const ch of todo) {
-          const role = roleOf(ch);
-          const target = before.rmsDb + (MIX_ROLES[role] ?? MIX_ROLES.chords).rel;
-          const stem = await renderLevels(app, { from, to, only: ch });
-          const row = rows.get(ch.id) ?? rows.set(ch.id, { channel: ch.id, name: ch.name, role, changeDb: 0 }).get(ch.id);
-          if (stem.rmsDb < -70) { row.note = 'silent in the measured bars'; continue; }
-          row.rmsDb = round(stem.rmsDb, 1);
-          row.targetDb = round(target, 1);
-          const delta = Math.max(-8, Math.min(6, (target - stem.rmsDb) * strength));
-          if (Math.abs(delta) > (pass ? 1.5 : 0.4)) { adjustments.push({ ch, delta }); row.changeDb = round(row.changeDb + delta, 1); }
-        }
-        if (!adjustments.length) break;
-        edit(store, () => {
-          for (const { ch, delta } of adjustments) nudge(store, ch, delta);
-          store.emit('mixer'); store.emit('channels'); store.emit('mixerSelection');
-        });
-        // channels do not affect each other's solo level, so only the ones that moved a lot need a second look
-        todo = adjustments.filter(({ delta }) => Math.abs(delta) > 3).map(({ ch }) => ch);
-      }
-
-      const ceiling = -2;
-      const hot = await renderLevels(app, { from, to, unlimited: true });
-      let masterDb = 0;
-      if (hot.peakDb > ceiling || hot.peakDb < -14) {
-        masterDb = Math.max(-18, Math.min(6, ceiling - hot.peakDb));
-        edit(store, () => { proj.mixer[0].vol = round(gainToFader(faderToGain(proj.mixer[0].vol) * Math.pow(10, masterDb / 20)), 3); store.emit('mixer'); });
-      }
-      const rows_ = [...rows.values()];
-      return {
-        ...report, calibrated: true,
-        measuredBars: `${from / 16 + 1}-${to / 16}`,
-        stems: rows_,
-        master: { peakDb: round(hot.peakDb + masterDb, 1), rmsDb: round(hot.rmsDb + masterDb, 1), faderChangeDb: round(masterDb, 1), before: { peakDb: round(before.peakDb, 1), rmsDb: round(before.rmsDb, 1) }, note: 'levels before the final safety limiter' },
-        next: 'render_audio (stems: true) to confirm, and listen on the user\'s side: tell them what you changed.',
-      };
-    },
+    run: autoMix,
   },
 ];

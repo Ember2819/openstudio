@@ -32,6 +32,7 @@ export const PROFILES = {
   settings: {
     name: 'Channel settings', orient: 'square', min: [420, 220],
     ideal: (win) => {
+      if (win.body.querySelector('.dp-root')) return { w: 748, h: 490 };
       const b = win.body.querySelector('.cs-body') || win.body;
       const h = [...b.children].reduce((a, c) => a + c.offsetHeight, 0) + TITLE_H + 8;
       return { w: 640, h: Math.max(260, h) };
@@ -93,6 +94,12 @@ export const ACTIONS = [
 /** Shortcuts inside the editors (fixed), so the binding editor can flag clashes; the app-wide ones come from the keymap. */
 const WINDOW_SHORTCUTS = {
   'Alt+R': 'Piano roll: randomize velocity', 'Alt+A': 'Piano roll: arpeggiate', 'Alt+S': 'Piano roll: strum', 'Alt+U': 'Piano roll: chop',
+  'Alt+Q': 'Piano roll: quantize settings', 'Alt+K': 'Piano roll: limit to range', 'Alt+V': 'Piano roll: ghost notes',
+  'Ctrl+Alt+V': 'Piano roll: edit ghosts', 'Ctrl+Alt+Home': 'Piano roll: left resize', 'Shift+D': 'Shorten to grid',
+  'Ctrl+Shift+Left': 'Rotate left', 'Ctrl+Shift+Right': 'Rotate right', 'Shift+Q': 'Quantize start times',
+  'Shift+Enter': 'Piano roll: show event lane',
+  'Shift+Up': 'Transpose semitone', 'Shift+Down': 'Transpose semitone', 'Ctrl+G': 'Glue notes / group clips',
+  'Ctrl+L': 'Quick legato / assign mixer track', 'Ctrl+Shift+G': 'Ungroup clips',
   'Alt+Up': 'Channel rack: move channel up', 'Alt+Down': 'Channel rack: move channel down',
   'Ctrl+B': 'Duplicate', 'Ctrl+D': 'Deselect', 'Ctrl+A': 'Select all', 'Ctrl+C': 'Copy', 'Ctrl+X': 'Cut', 'Ctrl+V': 'Paste',
   'Ctrl+Q': 'Quantize', 'Ctrl+Up': 'Transpose octave', 'Ctrl+Down': 'Transpose octave',
@@ -107,7 +114,7 @@ export function appShortcut(combo) {
 const CODE_KEYS = {
   ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', BracketLeft: '[', BracketRight: ']',
   Comma: ',', Period: '.', Minus: '-', Equal: '=', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: '\'', Backquote: '`',
-  Space: 'Space', Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+  ScrollLock: 'ScrollLock', Space: 'Space', Enter: 'Enter', Tab: 'Tab', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
   Delete: 'Delete', Backspace: 'Backspace', Insert: 'Insert', NumpadAdd: 'Num+', NumpadSubtract: 'Num-', Escape: 'Escape',
 };
 /** Physical key name of an event ("H", "1", "[", "Left", "F5"), or null for bare modifiers. */
@@ -125,9 +132,21 @@ export function comboOf(e) {
   if (!k) return null;
   return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super', k].filter(Boolean).join('+');
 }
+// A trailing plus belongs to the physical Num+ key.
+const partsOf = (combo) => combo.split(/\+(?=.)/);
+
+/** Store bindings relative to the configured tiling modifier. */
+export function relativeCombo(combo, mod) {
+  const parts = partsOf(combo);
+  const key = parts.pop();
+  const prefix = partsOf(mod);
+  if (!prefix.every((m) => parts.includes(m))) return combo;
+  return ['Mod', ...parts.filter((m) => !prefix.includes(m)), key].join('+');
+}
+
 /** Resolve "Mod" and normalise modifier order. */
 export function resolveCombo(bind, mod) {
-  const parts = bind.replace(/^Mod(?=\+|$)/, mod).split('+');
+  const parts = partsOf(bind.replace(/^Mod(?=\+|$)/, mod));
   const key = parts.pop();
   const set = new Set(parts);
   return [set.has('Ctrl') && 'Ctrl', set.has('Alt') && 'Alt', set.has('Shift') && 'Shift', set.has('Super') && 'Super', key].filter(Boolean).join('+');
@@ -145,6 +164,42 @@ const DEFAULTS = {
   orient: {}, // id -> 'auto' | 'wide' | 'tall' | 'square'
 };
 
+// Rebuild a saved layout field by field. Broken dimensions and missing
+// columns should not prevent a user from reaching Reset window layout.
+export function restoreTiling(saved) {
+  const cfg = structuredClone(DEFAULTS), raw = saved?.cfg;
+  if (raw?.mode === 'tiling') cfg.mode = raw.mode;
+  if (typeof raw?.mod === 'string' && Object.hasOwn(MODIFIERS, raw.mod)) cfg.mod = raw.mod;
+  if (Number.isFinite(raw?.gaps)) cfg.gaps = clamp(raw.gaps, 0, 24);
+  if (Number.isFinite(raw?.animMs)) cfg.animMs = clamp(raw.animMs, 0, 600);
+  if (['never', 'overflow', 'always'].includes(raw?.center)) cfg.center = raw.center;
+  for (const key of ['grow', 'animate']) if (typeof raw?.[key] === 'boolean') cfg[key] = raw[key];
+  for (const [id] of ACTIONS) {
+    const binds = raw?.binds?.[id];
+    if (Array.isArray(binds) && binds.every((b) => typeof b === 'string' && b.length)) cfg.binds[id] = binds;
+  }
+  for (const id of ORDER) {
+    const orient = raw?.orient?.[id];
+    if (['auto', 'square', 'wide', 'tall'].includes(orient)) cfg.orient[id] = orient;
+  }
+  const columns = [], seen = new Set();
+  const width = (v) => Number.isFinite(v?.frac) && v.frac > 0 ? { frac: Math.min(v.frac, 1) } : null;
+  for (const col of Array.isArray(saved?.columns) ? saved.columns : []) {
+    if (!Array.isArray(col?.ids)) continue;
+    const ids = [], heights = {};
+    for (const id of col.ids) {
+      if (!ORDER.includes(id) || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+      const h = col.heights?.[id];
+      if (Number.isFinite(h) && h > 0) heights[id] = h;
+    }
+    if (ids.length) columns.push({ ids, heights, active: ids.includes(col.active) ? col.active : ids[0],
+      width: width(col.width), prevWidth: width(col.prevWidth) });
+  }
+  return { cfg, columns, focus: seen.has(saved?.focus) ? saved.focus : null, manual: !!columns.length && saved.manual === true };
+}
+
 // ------------------------------------------------------------------ the tiler
 export class Tiler extends Emitter {
   constructor(app) {
@@ -154,11 +209,7 @@ export class Tiler extends Emitter {
     this.desk = this.wm.desktop;
     let saved;
     try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
-    this.cfg = { ...structuredClone(DEFAULTS), ...(saved?.cfg || {}) };
-    this.cfg.binds = { ...structuredClone(DEFAULTS.binds), ...(saved?.cfg?.binds || {}) };
-    this.columns = saved?.columns || []; // [{ ids: [], active, width: null | { frac } , heights: { id: px } }]
-    this.focus = saved?.focus || null;
-    this.manual = !!saved?.manual; // the user has moved things themselves: stop re-arranging on open / close
+    Object.assign(this, restoreTiling(saved));
     this.fullscreen = null;
     this.view = 0;
     this.pointerDown = false;
@@ -203,7 +254,9 @@ export class Tiler extends Emitter {
     this.sanitize();
     this.layout();
     // enable transitions after the first placement so windows don't fly in from their floating spots
-    requestAnimationFrame(() => this.desk.classList.toggle('tile-anim', this.cfg.animate && animate !== null));
+    requestAnimationFrame(() => {
+      if (this.active) this.desk.classList.toggle('tile-anim', this.cfg.animate && animate !== null);
+    });
     this.save();
     this.emit('mode');
   }
@@ -213,7 +266,7 @@ export class Tiler extends Emitter {
     this.wm.tiling = false;
     this.fullscreen = null;
     this.desk.classList.remove('tiling', 'tile-anim');
-    for (const w of this.wm.windows.values()) { w.el.classList.remove('tile-fullscreen'); w._apply(); }
+    for (const w of this.wm.windows.values()) { w.el.classList.remove('tile-fullscreen', 'tile-focus'); w.clampToDesktop(); w._apply(); }
     this.minimap.replaceChildren();
     this.wm.emit('desktop-resize');
     this.save();
@@ -694,7 +747,7 @@ export class Tiler extends Emitter {
       if (e.repeat && !/focus|width|height/.test(this.bindingMap().get(comboOf(e)) || '')) return;
       if (this.capturing) return;
       const t = e.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (t?.closest?.('input, textarea, select, .prefs') || t?.isContentEditable) return;
       if (isMenuOpen() || document.querySelector('.modal-shade')) return;
       const combo = comboOf(e);
       if (!combo) return;

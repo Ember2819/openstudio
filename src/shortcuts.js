@@ -1,3 +1,4 @@
+import { commandPicker } from './ui/commands.js';
 import { isMenuOpen } from './ui/menu.js';
 import { isKitChannel } from './audio/catalog.js';
 import { keymap } from './keymap.js';
@@ -11,12 +12,28 @@ const isTyping = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' 
 export function installShortcuts(app) {
   const { store, transport, wm, actions } = app;
   const input = app.input;
+  const typingKey = 'openstudio.typing-piano';
+  app.ui.typingPiano = true;
+  try { app.ui.typingPiano = localStorage.getItem(typingKey) !== 'off'; } catch { /* temporary session */ }
+  actions.toggleTypingPiano = () => {
+    app.ui.typingPiano = !app.ui.typingPiano;
+    if (!app.ui.typingPiano) input.allOff('keyboard');
+    try { localStorage.setItem(typingKey, app.ui.typingPiano ? 'on' : 'off'); } catch { /* temporary session */ }
+    app.emit('typing-piano');
+  };
   const RUN = {
     play: () => transport.togglePlay(),
     'to-start': () => transport.seek(0),
     'toggle-mode': () => transport.toggleMode(),
     metronome: () => transport.setMetronome(!transport.metronome),
+    'typing-piano': () => actions.toggleTypingPiano(),
     record: () => transport.setRecording(!transport.recording),
+    'audio-input': actions.inputSetup,
+    follow: app.follow.toggle,
+    'tap-tempo': actions.tapTempo,
+    'score-log': actions.scoreLog,
+    'count-in': () => transport.toggleCountIn(),
+    'wait-input': () => transport.setWaitForInput(!transport.waitForInput),
     loop: () => transport.setLoop(!transport.loopEnabled),
     undo: () => actions.undo(),
     redo: () => actions.redo(),
@@ -24,9 +41,12 @@ export function installShortcuts(app) {
     open: () => actions.openProject(),
     save: () => actions.saveProject(false),
     'save-as': () => actions.saveProject(true),
+    backups: actions.projectBackups,
+    'export-options': () => actions.exportOptions(),
     'export-wav': () => actions.exportWav(),
     'export-mp3': () => actions.exportMp3(320),
     'export-stems': () => actions.exportStems(),
+    'find-command': () => actions.findCommand(),
     playlist: () => wm.get('playlist').toggle(),
     rack: () => wm.get('rack').toggle(),
     piano: () => wm.get('piano').toggle(),
@@ -41,6 +61,7 @@ export function installShortcuts(app) {
     'next-pattern': () => store.stepPattern(1),
     'prev-pattern': () => store.stepPattern(-1),
   };
+  actions.findCommand = commandPicker(app, RUN);
   const REPEATS = new Set(['next-pattern', 'prev-pattern', 'undo', 'redo']); // holding these keeps going
 
   window.addEventListener('keydown', (e) => {
@@ -63,7 +84,7 @@ export function installShortcuts(app) {
     if (e.ctrlKey || e.metaKey) return;
 
     // typing keyboard → piano
-    if (e.altKey || e.repeat) return;
+    if (e.altKey || e.repeat || !app.ui.typingPiano || e.defaultPrevented || e.isComposing) return;
     const semis = LOWER[e.code] ?? (UPPER[e.code] != null ? UPPER[e.code] + 12 : undefined);
     if (semis === undefined) return;
     const ch = store.selectedChannel;
@@ -71,7 +92,7 @@ export function installShortcuts(app) {
   });
 
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'Space' && !isTyping(e.target)) e.preventDefault();
+    if (e.code === 'Space' && !isTyping(e.target) && !e.target.closest?.('.prefs')) e.preventDefault();
     input.noteOff(e.code);
   });
 

@@ -10,32 +10,50 @@ class OpenStudioRecorder extends AudioWorkletProcessor {
     this.r = new Float32Array(BATCH);
     this.n = 0;
     this.t = 0;
-    this.port.onmessage = (e) => { if (e.data === 'close') this.alive = false; };
+    this.pending = [];
+    this.port.onmessage = ({ data }) => {
+      if (data === 'close') this.alive = false;
+      else {
+        this.pending.push(data);
+        this.acknowledge(currentTime);
+      }
+    };
   }
 
-  process(inputs) {
+  send() {
+    if (!this.n) return;
+    const l = this.l.subarray(0, this.n);
+    const r = this.r.subarray(0, this.n);
+    this.port.postMessage({ t: this.t, l, r }, [l.buffer, r.buffer]);
+    this.l = new Float32Array(BATCH);
+    this.r = new Float32Array(BATCH);
+    this.n = 0;
+  }
+
+  acknowledge(time) {
+    while (this.pending.length && this.pending[0].until <= time) {
+      this.send();
+      this.port.postMessage({ flushed: this.pending.shift().flush });
+    }
+  }
+
+  process(inputs, outputs) {
     const input = inputs[0];
-    if (input && input.length) {
-      const l = input[0];
-      const r = input[1] || input[0];
-      if (this.n === 0) this.t = currentTime;
-      const take = Math.min(l.length, BATCH - this.n);
-      this.l.set(l.subarray(0, take), this.n);
-      this.r.set(r.subarray(0, take), this.n);
-      this.n += take;
-      if (this.n >= BATCH) {
-        this.port.postMessage({ t: this.t, l: this.l, r: this.r }, [this.l.buffer, this.r.buffer]);
-        this.l = new Float32Array(BATCH);
-        this.r = new Float32Array(BATCH);
-        this.n = 0;
-        if (take < l.length) {
-          this.t = currentTime + take / sampleRate;
-          this.l.set(l.subarray(take));
-          this.r.set(r.subarray(take));
-          this.n = l.length - take;
-        }
+    const l = input?.[0];
+    const r = input?.[1] || l;
+    if (l) {
+      if (this.n && Math.abs((currentTime - this.t) * sampleRate - this.n) > 0.5) this.send();
+      for (let i = 0; i < l.length;) {
+        if (!this.n) this.t = currentTime + i / sampleRate;
+        const take = Math.min(l.length - i, BATCH - this.n);
+        this.l.set(l.subarray(i, i + take), this.n);
+        this.r.set(r.subarray(i, i + take), this.n);
+        this.n += take;
+        i += take;
+        if (this.n === BATCH) this.send();
       }
     }
+    if (this.pending.length) this.acknowledge(currentTime + (l?.length ?? outputs?.[0]?.length ?? 128) / sampleRate);
     return this.alive;
   }
 }

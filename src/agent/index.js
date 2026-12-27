@@ -1,12 +1,15 @@
 // MCP tool layer. The native side hosts the actual MCP server (src-tauri/src/mcp/); this module defines the tools it
 // exposes, runs them against the live project, and reports back. Every tool works through the same Store /
-// Transport / Engine the UI uses, so whatever an agent does shows up in the windows immediately and lands on
-// the undo stack.
-import { Emitter } from '../util.js';
-import { ToolError } from './helpers.js';
+// Transport / Engine the UI uses. The native bridge enforces the user's current access mode.
+import { arrayBufferToBase64 } from '../util.js';
+import { AgentSession } from './session.js';
+import { createEditTool } from './edits.js';
+import { AudioResult, ToolError } from './helpers.js';
 import { validate } from './schema.js';
 import { tools as projectTools } from './tools/project.js';
 import { tools as catalogTools } from './tools/catalog.js';
+import { tools as sampleTools } from './tools/samples.js';
+import { tools as padTools } from './tools/pads.js';
 import { tools as channelTools } from './tools/channels.js';
 import { tools as patternTools } from './tools/patterns.js';
 import { tools as playlistTools } from './tools/playlist.js';
@@ -19,7 +22,7 @@ import { tools as composeTools } from './tools/compose.js';
 import { tools as produceTools } from './tools/produce.js';
 
 export const TOOLS = [
-  ...theoryTools, ...produceTools, ...composeTools, ...projectTools, ...catalogTools, ...channelTools, ...patternTools, ...playlistTools, ...mixerTools, ...automationTools, ...renderTools, ...uiTools,
+  createEditTool(runTool), ...theoryTools, ...produceTools, ...composeTools, ...projectTools, ...catalogTools, ...channelTools, ...sampleTools, ...padTools, ...patternTools, ...playlistTools, ...mixerTools, ...automationTools, ...renderTools, ...uiTools,
 ];
 
 /** What clients see in tools/list. */
@@ -32,22 +35,37 @@ export const describeTools = (tools = TOOLS) => tools.map(({ name, title, descri
 export async function runTool(app, name, args = {}, tools = TOOLS) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) return { ok: false, error: `Unknown tool: ${name}` };
-  const problem = validate(tool.inputSchema, args);
-  if (problem) return { ok: false, error: `Invalid arguments for ${name}: ${problem}` };
   try {
-    const value = await tool.run(args, app);
-    // plain JSON only: results cross the bridge to the native side and become MCP text content
-    return { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+    app.signal?.throwIfAborted();
+    const problem = validate(tool.inputSchema, args);
+    if (problem) return { ok: false, error: `Invalid arguments for ${name}: ${problem}` };
+    const response = await tool.run(args, app);
+    const value = response instanceof AudioResult ? response.value : response;
+    // Only the tool can attach a WAV. Keep it out of the text result
+    // and structuredContent so clients receive the bytes just once.
+    const result = { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+    if (response instanceof AudioResult) result.wav = arrayBufferToBase64(response.wav);
+    return result;
   } catch (err) {
-    if (!(err instanceof ToolError)) console.error(`[agent] ${name} failed`, err);
+    if (app.signal?.aborted || err.name === 'AbortError') return { ok: false, error: 'Request cancelled' };
+    if (!(err instanceof ToolError || err instanceof RangeError)) console.error(`[agent] ${name} failed`, err);
     return { ok: false, error: err?.message || String(err) };
   }
 }
 
-function fileAccess(api) {
+function fileAccess(api, signal) {
   return {
-    read: (path) => api.readFile(path).catch((e) => { throw new ToolError(e.message); }),
-    write: (path, data) => api.writeFile(path, data).catch((e) => { throw new ToolError(e.message); }),
+    async read(path) {
+      signal?.throwIfAborted();
+      const data = await api.readFile(path).catch((e) => { throw new ToolError(e.message); });
+      signal?.throwIfAborted();
+      return data;
+    },
+    exportBatch: api.exportBatch,
+    write(path, data, batch) {
+      signal?.throwIfAborted();
+      return api.writeFile(path, data, batch).catch((e) => { throw new ToolError(e.message); });
+    },
   };
 }
 
@@ -61,21 +79,25 @@ export async function installAgent(app) {
   if (!info) return null;
 
   app.files = fileAccess(api);
-  const agent = Object.assign(new Emitter(), { url: info.url, port: info.port, calls: 0 });
+  const agent = new AgentSession(info, api);
 
   // one call at a time: tools edit shared state and some (render) are async
   let queue = Promise.resolve();
-  app.agent = agent;
-  await api.register(describeTools(), (name, args) => {
+  await api.register(describeTools(), (name, args, signal, access) => {
+    // A Run sent under the previous mode can still be in transit when
+    // Settings cancels the local queue. Never adopt it into the new one.
+    if (agent.saving || access !== agent.access) return { ok: false, error: 'Request cancelled because MCP access changed.' };
+    const session = app.store.session;
     const job = queue.then(async () => {
-      agent.emit('activity', { name, running: true });
-      const res = await runTool(app, name, args);
-      agent.calls++;
-      agent.emit('activity', { name, running: false, ok: res.ok });
-      return res;
+      if (signal?.aborted) return { ok: false, error: 'Request cancelled' };
+      if (session !== app.store.session) return { ok: false, error: 'The project changed while this request was queued. Read the current project and try again.' };
+      const context = Object.assign(Object.create(app), { signal, files: fileAccess(api, signal) });
+      return runTool(context, name, args);
     });
     queue = job.catch(() => {});
     return job;
-  });
+  }, (event) => agent.activity(event));
+  app.agent = agent;
+  app.emit?.('agent', agent);
   return agent;
 }

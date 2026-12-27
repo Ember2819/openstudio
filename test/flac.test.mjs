@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync, readFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { encodeWav } from '../src/audio/wav.js';
 import { encodeFlac } from '../src/audio/flac.js';
 
 class FakeBuffer {
@@ -32,19 +30,33 @@ test('FLAC stream has a valid header and compresses', async () => {
 
 const hasFlac = spawnSync('flac', ['--version']).status === 0;
 test('the reference decoder reads it back bit for bit', { skip: !hasFlac && 'flac is not installed' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'osflac-'));
   for (const [ch, sr] of [[2, 44100], [1, 48000]]) {
-    const b = signal(ch, sr * 3 + 1234, sr);
-    writeFileSync(join(dir, 'a.flac'), Buffer.from(await encodeFlac(b)));
-    const res = spawnSync('flac', ['-d', '-f', '--force-raw-format', '--endian=little', '--sign=signed', '-o', join(dir, 'a.raw'), join(dir, 'a.flac')]);
-    assert.equal(res.status, 0, res.stderr.toString());
-    const raw = readFileSync(join(dir, 'a.raw'));
-    assert.equal(raw.length, b.length * ch * 2);
-    for (let i = 0; i < b.length; i += 97) {
-      for (let c = 0; c < ch; c++) {
-        const s = Math.max(-1, Math.min(1, b.d[c][i]));
-        assert.equal(raw.readInt16LE((i * ch + c) * 2), Math.min(0x7fff, Math.round(s * 0x8000)));
+    for (const bits of [16, 24]) {
+      const b = signal(ch, sr * 3 + 1235, sr);
+      const raw = await decode(b, { bits });
+      assert.equal(raw.length, b.length * ch * bits / 8);
+      const scale = 2 ** (bits - 1);
+      for (let i = 0; i < b.length; i += 97) {
+        for (let c = 0; c < ch; c++) {
+          const s = Math.max(-1, Math.min(1, b.d[c][i]));
+          assert.equal(raw.readIntLE((i * ch + c) * bits / 8, bits / 8), Math.min(scale - 1, Math.round(s * scale)));
+        }
       }
     }
   }
+});
+
+async function decode(buffer, options) {
+  const input = Buffer.from(await encodeFlac(buffer, options));
+  const res = spawnSync('flac', ['-d', '--force-raw-format', '--endian=little', '--sign=signed', '-c', '-'], { input, maxBuffer: 2 ** 24 });
+  assert.equal(res.status, 0, res.stderr.toString());
+  return res.stdout;
+}
+
+test('24-bit FLAC keeps even the lowest bit of a dithered WAV across blocks', { skip: !hasFlac && 'flac is not installed' }, async () => {
+  const b = signal(2, 4096 * 3 + 1, 96000);
+  for (const c of b.d) for (let i = 0; i < 4096; i++) c[i] = Math.sin(i * i + 0.3); // hard to compress
+  const opts = { bits: 24, dither: true };
+  const raw = await decode(b, opts);
+  assert.deepEqual(raw, Buffer.from(encodeWav(b, opts)).subarray(44));
 });

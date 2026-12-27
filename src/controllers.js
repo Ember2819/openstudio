@@ -1,9 +1,7 @@
 // MIDI controller links (FL Studio's "Link to controller"): a hardware knob, fader or slider (a MIDI CC) drives any
 // automatable control. Links are saved with the project: project.controllerLinks = [{ cc, channel, target }], where
 // channel is the MIDI channel 0-15 or -1 for any. Learning binds the next CC that moves.
-import { normToValue, writeTarget, targetValid, describeTarget } from './automation.js';
-
-const sameTarget = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+import { normToValue, writeTarget, targetValid, describeTarget, sameTarget } from './automation.js';
 
 export function controllerLinks(store) {
   store.project.controllerLinks ??= [];
@@ -38,6 +36,11 @@ export function handleCC(app, channel, cc, value) {
   const { store } = app;
   const state = app.controllers;
   if (state?.pending) {
+    if (!targetValid(store, state.pending)) {
+      state.pending = null;
+      state.cancelLearn?.();
+      return false;
+    }
     store.checkpoint();
     const made = link(store, cc, -1, state.pending);
     state.pending = null;
@@ -45,19 +48,19 @@ export function handleCC(app, channel, cc, value) {
     store.emit('controllers');
     return true;
   }
-  const hits = controllerLinks(store).filter((l) => l.cc === cc && (l.channel === -1 || l.channel === channel));
+  const hits = controllerLinks(store).filter((l) => l.cc === cc && (l.channel === -1 || l.channel === channel) && targetValid(store, l.target));
   if (!hits.length) return false;
   const now = Date.now();
-  if (!state || now - (state.lastMove ?? 0) > 1000) store.checkpoint();
+  if (!state || state.lastRevision !== store.rev || now - (state.lastMove ?? 0) > 1000) store.checkpoint();
   if (state) state.lastMove = now;
   for (const l of hits) {
-    if (!targetValid(store, l.target)) continue;
     const v = normToValue(store, l.target, value / 127);
     const evt = writeTarget(store, app.engine, l.target, v);
     if (evt === 'tempo') app.transport?.setBpm(v);
     else if (evt === 'channelParams') store.emit('channelParams', l.target.id);
     else if (evt) store.emit(evt);
   }
+  if (state) state.lastRevision = store.rev;
   store.dirty = true;
   return true;
 }

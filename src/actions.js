@@ -1,20 +1,36 @@
-import { promptDialog, confirmDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
+import { promptDialog, confirmDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
+import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
+import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
+import { importPadFiles } from './padedit.js';
+import { linkRecordings } from './takegroups.js';
+import { clipBounds } from './clipedit.js';
+import { renderableClips } from './playlistops.js';
+import { MAX_STEP, playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
-import { renderSteps, renderStems } from './audio/render.js';
-import { encodeWav } from './audio/wav.js';
-import { encodeFlac } from './audio/flac.js';
-import { encodeMp3 } from './audio/mp3.js';
+import { renderSteps } from './audio/render.js';
+import { tempoDialog } from './ui/tempodialog.js';
+import { scoreDialog } from './ui/scorelog.js';
+import { inputSetup } from './ui/inputsetup.js';
+import { sampleEditor } from './ui/sampleeditor.js';
+import { autoMixDialog } from './ui/automix.js';
+import { exportDialog } from './ui/exportdialog.js';
+import { exportStemFiles } from './audio/stem-export.js';
+import { encodeWav, encodeWavAsync } from './audio/wav.js';
+import { exportPlan, exportStore, renderExport, encodeExport } from './audio/export.js';
 import { STEPS_PER_BAR, validTimeSig } from './state.js';
 import { ENGINES, ENGINE_PRESETS, SYNTH_PRESETS } from './audio/instruments.js';
 import { getSoundfont } from './audio/engine.js';
+import { defaultEffectParams } from './audio/effects.js';
 import { buildCatalog } from './audio/catalog.js';
 import { buildMidi } from './midifile.js';
-import { parseMidi, importMidi } from './midiimport.js';
-import { parseFlp, importFlp, flpSamplePaths } from './flp.js';
-import { guessBars, slicesToNotes } from './audio/slicing.js';
+import { parseMidi, importMidiClip } from './midiimport.js';
+import { importFlp, flpSamplePaths } from './flp.js';
+import { chooseArrangement, loadFlpSource, flpReport } from './ui/flpimport.js';
+import { locateFlpSamples } from './ui/flprelink.js';
+import { assignSlices } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
 import { STYLES } from './agent/music/styles.js';
-import { describeTarget, readTarget, valueToNorm } from './automation.js';
+import { automationName, describeTarget, targetValid, readTarget, valueToNorm } from './automation.js';
 import { ACTIONS, resolveCombo } from './ui/tiling.js';
 import { keymap, COMMANDS, comboLabel } from './keymap.js';
 
@@ -25,45 +41,140 @@ const SHORTCUTS = [
     ['Q 2 W 3 E R 5 T 6 Y 7 U', 'Upper octave'],
   ]],
   ['Piano roll', [
+    ['Double-click / Enter', 'Open a single note’s properties'],
+    ['Insert', 'Add a note at a precise position'],
+    ['Tab', 'Focus the notes to browse with arrow keys'],
+    ['Space / Escape', 'Select a focused note / return to playback'],
     ['Del', 'Delete selected notes'],
     ['Ctrl+A / Ctrl+D', 'Select all / deselect'],
     ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy / cut / paste'],
     ['Ctrl+B', 'Duplicate the selection or the whole phrase'],
-    ['Ctrl+Q', 'Quick quantize'],
+    ['Alt+Q', 'Preview quantization, strength and swing'],
+    ['Ctrl+Q / Shift+Q', 'Quantize notes / start times only'],
+    ['Ctrl+Shift+← / Ctrl+Shift+→', 'Rotate note starts within each bar'],
+    ['Shift+D', 'Shorten long notes to the grid'],
     ['Ctrl+L', 'Quick legato'],
     ['Ctrl+G', 'Glue same-pitch notes'],
-    ['↑ / ↓', 'Transpose a semitone'],
+    ['Shift+↑ / Shift+↓', 'Transpose a semitone'],
     ['Ctrl+↑ / Ctrl+↓', 'Transpose an octave'],
     ['Alt+R', 'Randomize velocity'],
     ['Alt+A', 'Arpeggiate…'],
     ['Alt+S', 'Strum…'],
     ['Alt+U', 'Chop…'],
+    ['Alt+K', 'Limit to range…'],
+    ['Alt+V / Ctrl+Alt+V', 'Show ghost notes / allow editing'],
+    ['Ctrl+Alt+Home', 'Enable resizing from the left edge'],
+    ['Shift+Drag', 'Clone notes with Draw, replace pitches with Paint'],
     ['Ctrl+Drag', 'Temporary select tool'],
-    ['Alt+Wheel', 'Row height'],
+    ['Alt+Wheel', 'Change velocity over a note, key height elsewhere'],
+    ['Ctrl+Shift+Wheel', 'Adjust key height'],
+    ['Shift+Enter', 'Show or hide the event lane'],
+    ['Right-drag', 'Draw a ramp in the event lane'],
+    ['Shift+Drag', 'Adjust one voice in the event lane'],
+  ]],
+  ['Automation', [
+    ['← / →', 'Visit points'],
+    ['Shift+← / Shift+→', 'Move selected points in time'],
+    ['↑ / ↓', 'Raise or lower levels (Shift for fine control)'],
+    ['Ctrl+← / Ctrl+→', 'Extend the point selection'],
+    ['Enter / Insert', 'Type a value / insert on the curve'],
+    ['Ctrl+C / Ctrl+V', 'Copy / paste a point value'],
+    ['Ctrl+Drag', 'Select a rectangle or lock a point’s time'],
+    ['Shift+Drag', 'Lock level or draw held steps'],
+    ['Alt+Drag', 'Bypass snap'],
+    ['Shift+Right-click', 'Add a point without changing the curve'],
+    ['Right-click', 'Open point menu or reset a diamond handle'],
+    ['Ctrl+Wheel / Ctrl+0', 'Zoom / fit the entire curve'],
   ]],
   ['Playlist', [
     ['Ctrl+B', 'Duplicate selected clips'],
     ['Ctrl+G / Ctrl+Shift+G', 'Group / ungroup selected clips'],
     ['Ctrl+D', 'Deselect clips'],
     ['Shift+Drag / Right-drag', 'Set the loop region (on the ruler)'],
-    ['Right-click', 'Ruler menu: markers, loops (on the ruler)'],
-    ['Click / Double-click', 'Jump to / rename a marker'],
+    ['Ctrl+Drag / Alt+Drag', 'Snap to the grid / bypass snap on the ruler'],
+    ['Ctrl+Shift+L', 'Enter a range in bars and steps'],
+    ['Ctrl+← / Ctrl+→', 'Move the range left / right by its length'],
+    ['Ctrl+Insert / Ctrl+Delete', 'Insert space / close a gap on all tracks'],
+    ['Ctrl+Shift+B', 'Duplicate the time range on all tracks'],
+    ['Right-click', 'Open range and marker commands on the ruler'],
+    ['Alt+T', 'Add a marker at the playhead'],
+    ['Click / Drag / Double-click', 'Jump to / move / rename a marker'],
     ['Double-click', 'Clear the loop region (on the ruler)'],
     ['Right-click', 'Clip menu (on a clip title)'],
+    ['Right-click', 'Add a point on automation or open the point menu'],
+    ['Shift+Right-click', 'Split on the automation curve'],
+    ['Paint', 'Draw steps on automation (Shift for holds)'],
+    ['Tab', 'Focus the clip list to browse without a mouse'],
+    ['← / → / ↑ / ↓', 'Visit clips by time or by track in the clip list'],
+    ['Space / Shift+Space', 'Select or clear a group / individual clip'],
+    ['Shift+Arrows', 'Nudge selected clips by one grid line or track'],
+    ['Alt+Shift+Wheel', 'Nudge clips by 1/16 of a step'],
+    ['Ctrl+↑ / Ctrl+↓', 'Select the neighboring track, add Alt to extend'],
+    ['Shift+F10', 'Open the current clip menu'],
+    ['Enter / Double-click', 'Open the clip source or audition audio'],
+    ['F2 / Insert', 'Edit clip placement / place a pattern'],
+    ['Escape', 'Leave clip navigation and return Space to playback'],
+    ['Shift+F', 'Show or hide audio clip fades and gain'],
+    ['Alt+Click', 'Reset a fade, curve or gain handle'],
+    ['Ctrl+Drag', 'Bend one side of a crossfade'],
+    ['Right-click', 'Set a fade or gain value on its handle'],
   ]],
   ['Channel rack', [
-    ['Alt+↑ / Alt+↓', 'Move the selected channel'],
-    ['Ctrl+L', 'Route to a free mixer track'],
+    ['Ctrl+Click / Shift+Click', 'Toggle a channel or select a range'],
+    ['Drag / Right-drag', 'Select rows or toggle them on the selector strips'],
+    ['Shift+↑ / Shift+↓', 'Extend the row selection'],
+    ['Ctrl+A / Escape', 'Select all or keep the active channel'],
+    ['Alt+↑ / Alt+↓', 'Move the selected channels'],
+    ['Shift+Wheel', 'Move a channel from its name button'],
+    ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut or replace selected rows in a pattern'],
+    ['Ctrl+L', 'Route each selected channel to a free mixer insert'],
+  ]],
+  ['Drum pads', [
+    ['↑ / ↓ / ← / →', 'Move between pads'],
+    ['PageUp / PageDown', 'Switch pad bank'],
+    ['Space / Enter', 'Play the focused pad'],
+    ['F2 / Del', 'Rename or clear the pad'],
+    ['Ctrl+C / Ctrl+V', 'Copy or paste a sound, keeping the destination key'],
+    ['Shift+Drop', 'Add sounds as layers on one pad'],
+    ['Escape', 'Cancel MIDI learn or return Space to playback'],
   ]],
   ['Browser', [
-    ['↑ / ↓', 'Move through results'],
-    ['Space', 'Preview a sound'],
+    ['↑ / ↓ / ← / →', 'Move through results or open and close folders'],
+    ['Home / End', 'Jump to the first or last row'],
+    ['Page Up / Page Down', 'Move one page'],
+    ['F3 / Shift+F3', 'Next or previous result'],
+    ['Space', 'Preview a sound or stop a sample'],
+    ['Alt+Click', 'Play a sample to the end'],
+    ['Shift+Click', 'Keep the sample playing while opening folders'],
     ['Enter', 'Open or add the selected item'],
     ['*', 'Star or unstar the selected sound or effect'],
+  ]],
+  ['Mixer', [
+    ['Ctrl+G', 'Find a track by number, name, input or effect'],
+    ['← / →', 'Select the previous or next insert from a track header'],
+    ['Shift+Click', 'Select a range of inserts'],
+    ['Ctrl+Click', 'Add or remove one insert from the selection'],
+    ['Ctrl+A / Escape', 'Select all visible inserts or just the current one'],
+    ['Alt+← / Alt+→', 'Move the selection with its routing'],
+    ['Shift+Wheel', 'Move a track from its header'],
+    ['Ctrl+L', 'Route selected channels here'],
+    ['Ctrl+Shift+L', 'Route one channel per insert starting here'],
+    ['Alt+L', 'Select the rack channels routed here'],
+    ['F2', 'Rename a track and color the selection'],
+    ['Enter', 'Type a fader level in dB'],
+    ['Alt+Drag', 'Move one linked fader independently'],
+    ['Shift+Click Send', 'Use only that destination'],
+    ['Right-click Send', 'Choose routing or add a sidechain'],
   ]],
   ['Mixer effect slots', [
     ['Alt+↑ / Alt+↓', 'Swap with the previous or next slot'],
     ['Drag', 'Swap two slots or add a browser effect to an empty slot'],
+  ]],
+  ['Timeline navigation', [
+    ['PageUp / PageDown', 'Zoom in / out'],
+    ['Shift+1 / Shift+2 / Shift+3', 'Wide / medium / close view'],
+    ['Shift+4', 'Return to previous zoom'],
+    ['Shift+5 / Shift+Z', 'Fit the selection or the whole arrangement'],
   ]],
   ['Mouse', [
     ['Ctrl+Wheel', 'Zoom piano roll / playlist'],
@@ -84,22 +195,71 @@ export function createActions(app) {
     try { return await fn(); } catch (err) { messageDialog(title, err.message); return undefined; }
   };
 
-  const confirmDiscard = async () => !store.dirty || confirmDialog('Unsaved changes', 'Discard the current project?', 'Discard');
+  const { mayLeave, exit } = createLeaveGuard(app, (name, reason, recording) => customDialog(
+    'Unsaved changes',
+    [`Save changes to “${name}” before ${reason}?`, recording ? 'Saving will stop recording and include the current take.' : null],
+    [
+      { label: 'Discard', value: 'discard' },
+      { label: 'Cancel', value: null },
+      { label: 'Save', value: 'save', primary: true },
+    ], 'modal-unsaved'), messageDialog);
 
-  /** First playlist track with nothing in [start, start + len). */
-  const firstFreeTrack = (start, len) => {
-    const clips = store.project.playlist.clips;
-    let track = 0;
-    while (clips.some((c) => c.track === track && c.start < start + len && c.start + c.len > start)) track++;
-    return track;
-  };
+  function canOpen(unchanged) {
+    if (unchanged()) return true;
+    messageDialog('Open project', 'The current project changed while opening the file. Your latest changes are still here. Try opening the file again.');
+    return false;
+  }
+
+  async function exportProgress(title, run, external) {
+    app.toolbar?.setBusy?.(title + '…');
+    const dlg = progressDialog(title, 'Preparing…');
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    dlg.done.then(cancel);
+    if (external?.aborted) cancel();
+    else external?.addEventListener('abort', cancel, { once: true });
+    const progress = (label, start = 0, share = 1) => (fraction) => {
+      dlg.set(start + fraction * share, `${label}… ${Math.round(fraction * 100)}%`);
+    };
+    try {
+      return await run(controller.signal, progress);
+    } catch (err) {
+      if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
+      return null;
+    } finally {
+      external?.removeEventListener('abort', cancel);
+      dlg.close();
+      app.toolbar?.setBusy?.(null);
+    }
+  }
+
+  let exportDefaults = {};
+  async function exportSnapshot(opts) {
+    const { session } = store;
+    transport.stop();
+    if (app.recorder?.capturing) await app.recorder.whenFinished();
+    if (store.session !== session) return null;
+    return tryFile('Cannot export', () => {
+      const plan = exportPlan(store, opts);
+      return { plan, snapshot: exportStore(store, plan) };
+    });
+  }
 
   const a = {
+    inputSetup: () => inputSetup(app),
+    scoreLog: () => scoreDialog(app),
+    tapTempo: () => tempoDialog(app),
+    async toggleScoreLog() {
+      const log = app.input.scoreLog;
+      if (log.enabled && log.snapshot().notes.length && !await confirmDialog('Turn off the score log?', 'This also clears the recent notes held in memory. Existing patterns stay unchanged.', 'Turn off')) return;
+      log.setEnabled(!log.enabled);
+    },
+    exit,
     undo() { store.undo(); },
     redo() { store.redo(); },
 
     async newProject() {
-      if (!(await confirmDiscard())) return;
+      if (!(await mayLeave())) return;
       transport.stop();
       store.resetToDefault();
       store.filePath = null;
@@ -111,7 +271,7 @@ export function createActions(app) {
      * the producer tools use for that style (agents' setup_song), with empty patterns.
      */
     async newFromTemplate(style) {
-      if (!(await confirmDiscard())) return false;
+      if (!(await mayLeave())) return false;
       if (!a.catalog()) { messageDialog('New from template', 'The instrument bank is still loading — try again in a moment.'); return false; }
       transport.stop();
       store.resetToDefault();
@@ -132,19 +292,40 @@ export function createActions(app) {
       return true;
     },
 
+    projectBackups: () => app.autosave.browse(),
+    async openBackup(rec) {
+      if (!await mayLeave('opening a backup')) return false;
+      transport.stop();
+      // Opening an older version must never make Ctrl+S overwrite its source.
+      if (rec.project) store.load(rec.project, null, { samples: rec.samples ?? [] });
+      else store.load(rec.text, null);
+      store.dirty = true;
+      store.emit('project');
+      app.autosave?.discard();
+      app.autosave?.flush();
+      return true;
+    },
+
     async openProject(recentPath = null) {
-      if (!(await confirmDiscard())) return;
+      if (!(await mayLeave())) return;
+      const unchanged = watchProject(store);
       const res = await tryFile('Could not open project', () => (recentPath ? window.studioAPI.recent.open(recentPath) : window.studioAPI.openProject()));
       if (!res) { if (res === null && recentPath) messageDialog('Could not open project', `${recentPath} is no longer there.`); return; }
+      if (!canOpen(unchanged)) return;
       if (res.kind === 'flp') await a.importFlpData(res.data, res.path);
       else a.loadProjectText(res.text, res.path);
     },
 
     /** Open a project dropped on the window. The page only gets its contents, not where it is: Save asks for a place. */
     async openDroppedProject(file) {
-      if (!(await confirmDiscard())) return;
-      if (/\.flp$/i.test(file.name)) await a.importFlpData(await file.arrayBuffer(), file.name, { dropped: true });
-      else a.loadProjectText(await file.text(), null, file.name);
+      if (!(await mayLeave())) return;
+      const unchanged = watchProject(store);
+      const zip = /\.zip$/i.test(file.name);
+      const flp = zip || /\.flp$/i.test(file.name);
+      const data = await tryFile('Could not open project', () => zip ? file : flp ? file.arrayBuffer() : file.text());
+      if (data === undefined || !canOpen(unchanged)) return;
+      if (flp) await a.importFlpData(data, file.name, { dropped: true });
+      else a.loadProjectText(data, null, file.name);
     },
 
     loadProjectText(text, path, fileName = path) {
@@ -163,55 +344,41 @@ export function createActions(app) {
 
     /** Open an FL Studio project: its patterns, playlist, channels and mixer, with stand-ins for FL-only plugins. */
     async importFlpData(data, path = '', { dropped = false } = {}) {
-      let flp;
-      try {
-        flp = parseFlp(data);
-      } catch (err) {
-        messageDialog('Could not open FL Studio project', err.message);
-        return null;
+      const unchanged = watchProject(store);
+      const title = 'Could not open FL Studio project';
+      const source = await tryFile(title, () => loadFlpSource(data, path));
+      if (!source || !canOpen(unchanged)) return null;
+      const { flp, name } = source;
+      const arrangement = await chooseArrangement(flp);
+      if (arrangement === null || !canOpen(unchanged)) return null;
+      let samples = source.samples;
+      if (!samples) {
+        // A plain drop has no source directory. Packages look outside
+        // the archive only when the user explicitly chooses to relink.
+        const refs = flpSamplePaths(flp);
+        const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
+        samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
       }
-      const refs = flpSamplePaths(flp);
-      // where a dropped project came from is unknown, so its samples can't be looked up
-      const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
-      const samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
+      if (!canOpen(unchanged)) return null;
+      if (!await locateFlpSamples(app, flp, samples, source.ambiguous) || !canOpen(unchanged)) return null;
       transport.stop();
-      const fileName = baseName(path).replace(/\.flp$/i, '');
-      const report = importFlp(store, flp, { name: fileName, samples });
+      let report;
+      try { report = importFlp(store, flp, { name, samples, arrangement }); }
+      catch (err) { messageDialog(title, err.message); return null; }
       store.filePath = null; // saving writes an .osp beside it, never over the .flp
       store.finishLoad();
       store.dirty = true;
       app.autosave?.discard();
-      const notes = [];
-      notes.push(`FL Studio ${flp.version || '(unknown version)'} project: ${report.channels} channels, ${report.patterns} patterns, ${report.clips} playlist clips, ${flp.bpm} BPM.`);
-      if (report.substituted.length) notes.push(`\nStand-ins for FL Studio plugins and missing samples:\n• ${report.substituted.slice(0, 14).join('\n• ')}${report.substituted.length > 14 ? `\n… and ${report.substituted.length - 14} more` : ''}`);
-      if (report.skipped.length) notes.push(`\nEffects with no equivalent (left out): ${report.skipped.slice(0, 10).join(', ')}${report.skipped.length > 10 ? '…' : ''}`);
-      if (report.missingSamples.length) notes.push(`\n${report.missingSamples.length} ${dropped ? 'sample file(s) are missing: samples are only found when the project is opened with File → Open.' : `sample file(s) were not found next to the project. Use FL Studio's "Export project data files" (or zip the project with its samples) to bring them along.`}`);
-      notes.push('\nPlugin settings, automation clips and mixer effect settings are not imported. Save to keep it as an OpenStudio project.');
-      if (!window.studioAPI.testRun) messageDialog('Imported FL Studio project', notes.join('\n'));
+      if (!window.studioAPI.testRun) flpReport(source, report, dropped);
       return report;
     },
 
-    async saveProject(forceDialog) {
+    async saveProject(forceDialog = false) {
       const { session } = store;
-      const saved = store.snapshot();
-      const path = await tryFile('The project was not saved', () => window.studioAPI.saveProject({
-        suggestedName: `${store.project.name}.osp`,
-        text: store.serialize(),
-        forceDialog,
-        knownPath: store.filePath,
-      }));
-      if (!path) return;
-      const base = baseName(path).replace(/\.osp$/i, '');
-      // another project may have been opened, or this one edited, while the dialog was up
-      if (store.session !== session) return;
-      const changed = store.snapshot() !== saved;
-      store.filePath = path;
-      store.project.name = base;
-      if (changed) { app.toolbar?.refreshProject?.(); return; }
-      store.dirty = false;
-      store.emit('project-saved');
-      store.emit('patterns'); // refresh toolbar title
-      window.studioAPI.setTitle(`${base} — OpenStudio`);
+      const path = await tryFile('The project was not saved', () => saveSnapshot(app, (text) => window.studioAPI.saveProject({
+        suggestedName: `${store.project.name}.osp`, text, forceDialog, knownPath: store.filePath,
+      })));
+      return !!path && store.session === session && !store.dirty;
     },
 
     /** Add a generator channel: 'drum' (preset = { name, voice }) or any engine in ENGINES (preset = { name, params }). */
@@ -234,6 +401,28 @@ export function createActions(app) {
       return a._catalog;
     },
 
+    async addPads(kind = 'starter', files) {
+      const ready = kind === 'files' ? await a.prepareSamples(files) : [];
+      if (kind === 'files' && !ready.length) return null;
+      const ch = await tryFile('Load drum kit', () => store.transaction(() => {
+        const ch = store.addChannel({ name: 'Drum pads', type: 'pads', emptyPads: kind !== 'starter', mixer: store.freeMixerTrack() ?? 0 });
+        if (ready.length) importPadFiles(store, ch, 0, ready, 'map');
+        return ch;
+      }));
+      if (ch && store.channel(ch.id) === ch) a.openChannelSettings?.(ch.id);
+      return ch;
+    },
+
+    async loadPads(ch, index, mode = 'map', files) {
+      const before = ch.pads;
+      const ready = await a.prepareSamples(files);
+      if (!ready.length) return [];
+      return await tryFile('Load drum pads', () => {
+        if (ch !== store.channel(ch.id) || ch.pads !== before) throw new Error('The kit changed during loading. Check the pads and try again.');
+        return importPadFiles(store, ch, index, ready, mode);
+      }) ?? [];
+    },
+
     /** Menu used by the toolbar (ADD) and the channel rack "+" button. */
     channelMenuItems() {
       const cat = a.catalog();
@@ -247,6 +436,11 @@ export function createActions(app) {
           ],
         })),
         { label: 'Sampler…', action: () => a.addSamplerFromFile() },
+        { label: 'Drum pads', submenu: [
+          { label: 'Starter kit', action: () => a.addPads() },
+          { label: 'Build kit from samples…', action: () => a.addPads('files') },
+          { label: 'Empty pads', action: () => a.addPads('empty') },
+        ] },
         { separator: true },
       ];
       if (!cat) return [...items, { label: 'Loading instruments…', disabled: true }];
@@ -271,25 +465,79 @@ export function createActions(app) {
       return items;
     },
 
-    /** Let the user choose audio files: [{ name, data }], empty when cancelled or unreadable. */
-    async pickSamples() { return await tryFile('Could not read the sample', () => window.studioAPI.openSamples()) ?? []; },
-
-    async addSamplerFromFile() {
-      const files = await a.pickSamples();
-      for (const f of files) {
-        const sampleId = store.addSample(f.name, f.data);
-        store.addChannel({ name: f.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId });
-      }
+    /** Decode outside the live project. A cancelled picker or failed batch imports nothing. */
+    async prepareSamples(files) {
+      const { project } = store;
+      return await tryFile('Could not import the audio', async () => {
+        const ready = [];
+        for (const file of files ?? await window.studioAPI.openSamples() ?? []) {
+          if (file.id != null) {
+            const sample = store.samples.get(file.id);
+            const buffer = await app.engine.ensureSample(file.id);
+            if (!sample || !buffer) throw new Error('The selected sample is unavailable.');
+            ready.push({ ...sample, id: file.id, buffer });
+          } else ready.push(await decodeImport(app.engine, file));
+          if (store.project !== project) return [];
+        }
+        return ready;
+      }) ?? [];
     },
 
-    /** Add audio files to the sample library (drag them onto the playlist from the browser). */
-    async importSamples() {
-      const files = await a.pickSamples();
-      for (const f of files) {
-        const id = store.addSample(f.name, f.data);
-        await app.engine.ensureSample(id);
+    editSample(id, target) {
+      return tryFile('Sample editor', () => sampleEditor(app, id, target));
+    },
+
+    async editSampleFile(file) {
+      const [source] = await a.prepareSamples([file]);
+      if (source) return tryFile('Sample editor', () => sampleEditor(app, null, { kind: 'library' }, source));
+    },
+
+    async addSamplerFromFile(files, target = null) {
+      const before = target?.type === 'sampler' ? JSON.stringify(target) : null;
+      const ready = await a.prepareSamples(files);
+      if (!ready.length || (target && store.channel(target.id) !== target)) return;
+      if (before && JSON.stringify(target) !== before) {
+        messageDialog('Load sample', 'Sampler changed during import. Check the channel and try again.');
+        return;
       }
-      store.emit('sampleReady');
+      store.transaction(() => {
+        ready.forEach((file, i) => {
+          const sampleId = file.id ?? store.addSample(file.name, file.data, file.buffer);
+          const name = sampleTitle(file.name);
+          if (!i && target?.type === 'sampler') {
+            Object.assign(target, { name, sampleId });
+            assignSlices(target, null);
+            delete target.zones;
+          } else {
+            const ch = store._addChannel({ name, type: 'sampler', sampleId });
+            store.project.selected.channel = ch.id;
+          }
+        });
+        store.emit('channels');
+        store.emit('selection');
+      });
+    },
+
+    /** Add audio files to the project library, or drop them onto consecutive playlist tracks. */
+    async importSamples(files, place = null) {
+      const ready = await a.prepareSamples(files);
+      if (!ready.length) return [];
+      if (place && place.track + ready.length > store.project.playlist.tracks.length) {
+        messageDialog('Not enough playlist tracks', 'Drop these files higher in the playlist so each one has a track.');
+        return [];
+      }
+      return store.transaction(() => {
+        const items = ready.map((file, i) => {
+          const sampleId = file.id ?? store.addSample(file.name, file.data, file.buffer);
+          if (!place) return sampleId;
+          const start = Math.max(0, place.start);
+          const len = transport.songTempo.stepsForDuration(start, file.buffer.duration);
+          return store.addClip({ type: 'audio', sampleId, track: place.track + i, start, len });
+        });
+        if (place) store.emit('playlist');
+        store.emit('sampleReady');
+        return items;
+      });
     },
 
     async renameChannel(id) {
@@ -311,9 +559,10 @@ export function createActions(app) {
       store.emit('notes');
     },
 
+    autoMix() { return autoMixDialog(app); },
+
     resetMixer() {
-      store.checkpoint();
-      for (const m of store.project.mixer) { m.vol = 0.8; m.pan = 0; m.mute = false; m.solo = false; m.fx = m.fx.map(() => null); m.sends = {}; }
+      store.resetMixer();
       app.engine.syncAll();
       store.emit('mixer');
       store.emit('mixerSelection');
@@ -375,49 +624,58 @@ export function createActions(app) {
     addAudioTake(buffer, step) { return a.addAudioTakes([{ buffer, step }])[0]; },
 
     /**
-     * Recorded takes -> samples and audio clips, one undo step. Several takes are the passes of a loop: each goes on
-     * the next free track and all but the last are muted, so the newest pass plays and the others are there to comp.
+     * Recordings become samples and clips together. The recorder supplies
+     * per-pass mutes so seeks and material before a loop remain audible.
      */
-    addAudioTakes(takes) {
+    addAudioTakes(takes, mixer = 0) {
       if (!takes.length) return [];
-      store.checkpoint();
-      const tempo = transport.tempo;
-      const clips = takes.map(({ buffer, step }, i) => {
-        const taken = [...store.samples.values()].filter((s) => /^Take \d+/.test(s.name)).length;
-        const id = store.addSample(`Take ${taken + 1}.wav`, encodeWav(buffer, { float: true }));
-        store.samples.get(id).buffer = buffer;
-        const start = Math.round(step * 1000) / 1000;
-        const len = Math.max(0.25, Math.round((tempo.stepAt(tempo.timeAt(start) + buffer.duration) - start) * 1000) / 1000);
-        const track = firstFreeTrack(start, len);
-        const t = store.project.playlist.tracks[track];
-        if (/^Track \d+$/.test(t.name)) t.name = 'Audio';
-        const clip = store.addClip({ type: 'audio', sampleId: id, track, start, len, offset: 0 });
-        if (i < takes.length - 1) clip.mute = true;
-        store.emit('sampleReady', id);
-        return clip;
+      const { tracks, clips: placed } = store.project.playlist;
+      const occupied = new Set(placed.map((c) => c.track));
+      const solo = playlistSolo(store.project);
+      let stacked = false;
+      const clips = store.transaction(() => {
+        const names = new Set([...store.samples.values()].map((s) => s.name));
+        let n = 1;
+        const made = takes.map(({ buffer, step, mute }, i) => {
+          while (names.has(`Take ${n}.wav`)) n++;
+          const id = store.addSample(`Take ${n++}.wav`, encodeWav(buffer, { float: true }), buffer);
+          const start = Math.max(0, Math.round(step * 1e6) / 1e6);
+          const len = transport.songTempo.stepsForDuration(start, buffer.duration);
+          const free = store.freePlaylistTracks(start, len, { solo });
+          // Reuse an existing input lane or route a fresh, untouched lane.
+          // A gap on a populated track is never permission to rewire it.
+          let track = free.find((i) => tracks[i].mixer === mixer);
+          if (track == null) {
+            track = free.find((i) => !occupied.has(i) && !tracks[i].mixer);
+            if (track != null) tracks[track].mixer = mixer;
+          }
+          if (track == null) {
+            stacked = true;
+            const audible = (t) => !t.mute && (!solo || t.solo);
+            track = tracks.findLastIndex((t) => audible(t) && t.mixer === mixer);
+            if (track === -1) track = free[0] ?? tracks.findLastIndex(audible);
+            if (track === -1) track = tracks.length - 1;
+          } else if (solo) tracks[track].solo = true;
+          occupied.add(track);
+          if (/^Track \d+$/.test(tracks[track].name)) tracks[track].name = 'Audio';
+          return store.addClip({ type: 'audio', sampleId: id, track, start, len, mute: mute ?? i < takes.length - 1 });
+        });
+        linkRecordings(store, takes, made);
+        return made;
       });
       store.emit('playlist');
+      for (const clip of clips) store.emit('sampleReady', clip.sampleId);
+      if (stacked && app.wm) messageDialog('Recording saved', 'No free lane with the requested mixer route was available. Check the recording for overlaps, routing and track mutes.');
       return clips;
     },
 
     /**
      * Write a sliced sampler's slices into the current pattern as notes that play the loop back in time (FL's Slicex
-     * "dump score"). The loop's length in bars is guessed from the sample's duration at the project tempo.
+     * "dump score"). Omit bars to estimate the loop length from duration and project tempo.
      */
-    slicesToPattern(chId) {
-      const ch = store.channel(chId);
-      const s = ch && store.samples.get(ch.sampleId);
-      if (!ch?.slices?.length || !s?.buffer) return null;
-      const beatsPerBar = store.barSteps / 4;
-      const bars = guessBars(s.buffer.duration, store.project.bpm, beatsPerBar);
-      const pat = store.currentPattern;
-      store.checkpoint();
-      pat.notes[ch.id] = slicesToNotes(ch.slices, bars * store.barSteps, ch.rootPitch ?? 60);
-      pat.bars = Math.max(pat.bars, bars);
-      store.normalizePattern(pat);
-      store.selectChannel(ch.id);
-      store.emit('notes');
-      store.emit('patterns');
+    slicesToPattern(chId, bars) {
+      const pat = store.slicesToPattern(chId, bars);
+      if (!pat) messageDialog('Slices to pattern', 'Check that the sample is ready and all slices fit on the keyboard.');
       return pat;
     },
 
@@ -425,87 +683,136 @@ export function createActions(app) {
      * Render playlist clips (pattern or audio) to one new audio clip, like FL Studio's "consolidate": it plays exactly
      * as before (through the mixer and master), the originals are muted, and it is one undo step.
      */
-    async renderClipsToAudio(ids) {
+    async renderClipsToAudio(ids, external) {
       const proj = store.project;
-      const sel = proj.playlist.clips.filter((c) => ids.includes(c.id) && c.type !== 'auto');
-      if (!sel.length) return null;
-      const start = Math.min(...sel.map((c) => c.start));
-      const end = Math.max(...sel.map((c) => c.start + c.len));
+      const sel = renderableClips(proj, ids);
+      const reject = (text) => {
+        if (external) throw new RangeError(text);
+        messageDialog('Render to audio', text);
+        return null;
+      };
+      if (!sel.length) return reject('Select an audible pattern or audio clip. Check the track mute and solo buttons.');
+      const { start, end } = clipBounds(sel);
       const tail = 2;
-      const renderStore = store.renderCopy({ mode: 'song' });
       transport.stop();
-      app.toolbar?.setBusy?.('Rendering to audio…');
-      let buf;
-      try {
-        // pre-master: the new clip goes through the master's effects, fader and limiter when it plays
-        const preMaster = (e) => {
-          const m = e.tracks[0];
-          m.input.disconnect();
-          m.input.connect(m.pan);
-          m.pan.pan.cancelScheduledValues(0);
-          m.pan.pan.value = 0;
-          m.fader.gain.cancelScheduledValues(0);
-          m.fader.gain.value = 1;
-          e.bypassLimiter(true);
-        };
-        buf = await renderSteps(renderStore, end, { from: start, tail, only: new Set(sel.map((c) => c.id)), configure: preMaster });
-      } finally {
-        app.toolbar?.setBusy?.(null);
+      const unchanged = watchProject(store);
+      const renderStore = store.renderCopy({ mode: 'song' });
+      const result = await exportProgress('Render to audio', async (signal, progress) => {
+        const buf = await renderSteps(renderStore, end, {
+          from: start, tail, limiter: false, only: new Set(sel.map((c) => c.id)), configure: (e) => e.bypassMaster(),
+          signal, onProgress: progress('Rendering', 0, 0.85),
+        });
+        const data = await encodeWavAsync(buf, { float: true, signal, onProgress: progress('Encoding WAV', 0.85, 0.15) });
+        return { buf, data };
+      }, external);
+      if (!result || external?.aborted) return null;
+      const { buf, data } = result;
+      if (store.project !== proj || !unchanged()) {
+        return reject('The arrangement changed during rendering. Your edits are safe. Render the clips again to include them.');
       }
-      if (store.project !== proj || sel.some((c) => !proj.playlist.clips.includes(c))) return null;
+      const live = new Set(proj.playlist.clips);
+      if (sel.some((c) => !live.has(c))) return reject('The selected clips have changed. Please try again.');
       const pat = sel.length === 1 && sel[0].type === 'pattern' ? store.pattern(sel[0].pat) : null;
       const name = `${pat ? pat.name : 'Clips'} (audio).wav`;
-      store.checkpoint();
-      const id = store.addSample(name, encodeWav(buf, { float: true }));
-      store.samples.get(id).buffer = buf;
-      for (const c of sel) c.mute = true;
-      const tempo = new TempoMap(renderStore);
-      const len = Math.round((tempo.stepAt(tempo.timeAt(start) + buf.duration) - start) * 1000) / 1000;
-      const track = firstFreeTrack(start, len);
-      const clip = store.addClip({ type: 'audio', sampleId: id, track, start, len, offset: 0 });
-      if (/^Track \d+$/.test(proj.playlist.tracks[track].name)) proj.playlist.tracks[track].name = 'Rendered';
+      const len = new TempoMap(renderStore).stepsForDuration(start, buf.duration);
+      const solo = playlistSolo(proj);
+      const [track] = store.freePlaylistTracks(start, len, { audio: true, solo });
+      if (track == null) return reject('Free an unmuted playlist track routed to the master for the rendered clip.');
+      let clip;
+      try {
+        clip = store.transaction(() => {
+          const sampleId = store.addSample(name, data, buf);
+          for (const c of sel) c.mute = true;
+          const dest = proj.playlist.tracks[track];
+          if (solo) dest.solo = true;
+          if (/^Track \d+$/.test(dest.name)) dest.name = 'Rendered';
+          return store.addClip({ type: 'audio', sampleId, track, start, len, offset: 0 });
+        });
+      } catch (err) { return reject(err.message); }
       store.emit('playlist');
-      store.emit('sampleReady', id);
+      store.emit('sampleReady', clip.sampleId);
       return clip;
     },
 
-    /** Create an automation clip for a knob/fader and open its editor. */
+    /** Create across the selected time range or the arrangement. For an
+     * empty song start with one bar at the playhead. */
     createAutomation(target) {
-      const norm = valueToNorm(store, target, readTarget(store, target));
-      store.checkpoint();
-      const bar = store.barSteps;
-      const auto = store.addAutomation({ name: describeTarget(store, target), target, value: norm, len: bar });
-      const start = Math.floor(transport.startStep / bar) * bar;
-      store.addClip({ type: 'auto', autoId: auto.id, track: firstFreeTrack(start, auto.len), start, len: auto.len });
+      if (!targetValid(store, target)) return;
+      const { loop } = store.project;
+      const bar = store.barSteps, end = store.playlistEndStep();
+      const range = loop && loop.end > loop.start;
+      const start = range ? loop.start : end ? 0 : Math.min(MAX_STEP - bar, Math.floor(transport.startStep / bar) * bar);
+      const len = range ? loop.end - loop.start : end || bar;
+      const [track] = store.freePlaylistTracks(start, len);
+      if (track == null) {
+        messageDialog('Create automation', 'Free a playlist track or select a shorter time range.');
+        return;
+      }
+      const value = valueToNorm(store, target, readTarget(store, target));
+      const clip = store.transaction(() => {
+        const auto = store.addAutomation({ name: describeTarget(store, target), target: { ...target }, value, len });
+        auto.followTarget = true;
+        return store.addClip({ type: 'auto', autoId: auto.id, track, start, len });
+      });
       store.emit('playlist');
-      app.wm.get('playlist').show();
-      a.openAutomation(auto.id);
+      a.revealClip(clip);
+      a.openAutomation(clip.autoId);
+      return clip;
+    },
+
+    placeAutomation(id, { start = transport.startStep, track } = {}) {
+      const auto = store.automation(id);
+      if (!auto) return;
+      const len = auto.len;
+      track ??= store.freePlaylistTracks(start, len)[0];
+      if (track == null || start < 0 || start + len > MAX_STEP) {
+        messageDialog('Place automation', 'Choose another location in the playlist with space for this curve.');
+        return;
+      }
+      const clip = store.transaction(() => store.addClip({ type: 'auto', autoId: id, start, track, len }));
+      store.emit('playlist');
+      a.revealClip(clip);
+      return clip;
+    },
+
+    async renameAutomation(id) {
+      const auto = store.automation(id);
+      if (!auto) return;
+      const name = await promptDialog('Rename automation', automationName(store, auto), 'Leave blank to follow the control name.');
+      if (name == null || store.automation(id) !== auto) return;
+      store.transaction(() => {
+        auto.name = name.trim() || describeTarget(store, auto.target);
+        if (name.trim()) delete auto.followTarget; else auto.followTarget = true;
+      });
+      store.emit('playlist');
+    },
+
+    async removeAutomation(id) {
+      const auto = store.automation(id);
+      if (!auto) return;
+      const current = watchProject(store);
+      const count = store.project.playlist.clips.filter((c) => c.type === 'auto' && c.autoId === id).length;
+      const uses = count ? ` and ${count} playlist clip${count === 1 ? '' : 's'}` : '';
+      const ok = await confirmDialog('Delete automation', `Delete “${automationName(store, auto)}”${uses}?`, 'Delete');
+      if (!ok) return;
+      if (!current()) { messageDialog('Delete automation', 'The project changed. Check the curve and its clips before deleting.'); return; }
+      store.removeAutomation(id);
     },
 
     /** Import a .mid file as a new pattern (with its own channels); optionally place it in the playlist. */
     async importMidiFile(file = null, place = null) {
+      const { session } = store;
       file ??= await pickFile('.mid,.midi,.rmi,audio/midi');
       if (!file) return null;
-      let midi;
-      try {
-        midi = parseMidi(await file.arrayBuffer());
-      } catch (err) {
-        messageDialog('Could not import MIDI file', err.message);
-        return null;
-      }
-      const wasEmpty = store.project.channels.every((c) => !store.project.patterns.some((p) => p.notes[c.id]?.length))
-        && !store.project.playlist.clips.length;
-      store.checkpoint();
       let pat;
       try {
-        pat = importMidi(store, midi, { name: file.name.replace(/\.(mid|midi|rmi)$/i, ''), setTempo: wasEmpty, start: place?.start, track: place?.track });
+        const midi = parseMidi(await file.arrayBuffer());
+        if (session !== store.session) return null;
+        pat = importMidiClip(store, midi, { name: file.name.replace(/\.(mid|midi|rmi)$/i, ''), ...place });
       } catch (err) {
-        store.undo();
         messageDialog('Could not import MIDI file', err.message);
         return null;
       }
-      const at = place ?? { track: firstFreeTrack(0, store.patternSteps(pat)), start: 0 };
-      store.addClip({ type: 'pattern', pat: pat.id, track: at.track, start: at.start, len: store.patternSteps(pat) });
       store.emit('channels');
       store.emit('patterns');
       store.emit('selection');
@@ -518,8 +825,9 @@ export function createActions(app) {
 
     async exportMidi() {
       const song = store.project.mode === 'song';
-      const bytes = buildMidi(store, { song });
-      await tryFile('Export failed', () => window.studioAPI.writeFile({ suggestedName: `${store.project.name}.mid`, data: bytes, filters: [{ name: 'MIDI file', extensions: ['mid'] }] }));
+      await tryFile('Export failed', () => window.studioAPI.writeFile({
+        suggestedName: `${store.project.name}.mid`, data: buildMidi(store, { song }), filters: [{ name: 'MIDI file', extensions: ['mid'] }],
+      }));
     },
 
     loadDemo() {
@@ -528,14 +836,17 @@ export function createActions(app) {
       app.autosave?.discard();
     },
 
-    async openDemo() { if (await confirmDiscard()) a.loadDemo(); },
+    async openDemo() { if (await mayLeave()) a.loadDemo(); },
 
     /** Mixer tracks worth a stem: anything a channel, a playlist track or a send feeds, or that has effects. */
-    stemTracks() {
-      const p = store.project;
+    stemTracks(p = store.project) {
       const used = new Set();
-      for (const c of p.channels) if (c.mixer > 0) used.add(c.mixer);
+      for (const c of p.channels) {
+        if (c.mixer > 0) used.add(c.mixer);
+        for (const pad of c.pads ?? []) if (pad.mixer > 0) used.add(pad.mixer);
+      }
       for (const t of p.playlist.tracks) if (t.mixer > 0) used.add(t.mixer);
+      for (const c of p.playlist.clips) if (c.type === 'audio' && c.mixer > 0) used.add(c.mixer);
       p.mixer.forEach((m, i) => {
         if (i === 0) return;
         for (const d of Object.keys(m.sends || {})) used.add(Number(d));
@@ -544,52 +855,58 @@ export function createActions(app) {
       return [...used].filter((i) => i > 0 && i < p.mixer.length).sort((x, y) => x - y);
     },
 
-    /** Export one WAV per used mixer track plus the master into a folder (FL Studio's "split mixer tracks"). */
-    async exportStems() {
-      const proj = store.project;
-      const steps = proj.mode === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
-      if (steps <= 0) { messageDialog('Nothing to export', 'The playlist is empty — switch to pattern mode or add clips first.'); return null; }
-      const tracks = a.stemTracks();
-      if (!tracks.length) { messageDialog('Export stems', 'Nothing is routed to a mixer insert, so there are no stems to export.\n\nRoute channels to their own mixer tracks first (channel rack → the track number box).'); return null; }
-      const dir = await window.studioAPI.pickFolder({ title: 'Export stems into…' });
-      if (!dir) return null;
-      transport.stop();
-      app.toolbar?.setBusy?.('Rendering stems…');
-      const dlg = progressDialog('Exporting stems', 'Preparing…');
-      const abort = new AbortController();
-      dlg.done.then(() => abort.abort());
-      let res;
-      try {
-        res = await renderStems(store.renderCopy(), steps, tracks, { signal: abort.signal, onProgress: (f) => dlg.set(f, `Rendering ${tracks.length} stems… ${Math.round(f * 100)}%`) });
-      } catch (err) {
-        if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
-        return null;
-      } finally {
-        dlg.close();
-        app.toolbar?.setBusy?.(null);
+    async exportOptions() {
+      const { session } = store;
+      if (app.recorder?.capturing) {
+        transport.stop();
+        await app.recorder.whenFinished();
+        if (store.session !== session) return;
       }
-      const safe = (s) => s.replace(/[\\/:*?"<>|]/g, '_');
-      return await tryFile('Export failed', async () => {
-        const files = [await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - Master.wav`, data: encodeWav(res.master) })];
-        for (const [i, buf] of res.stems) {
-          files.push(await window.studioAPI.writeInFolder({ dir, name: `${safe(proj.name)} - ${String(i).padStart(2, '0')} ${safe(proj.mixer[i].name)}.wav`, data: encodeWav(buf) }));
-        }
-        return files;
-      }) ?? null;
+      const unchanged = watchProject(store, { selection: true });
+      const choice = await exportDialog(store.renderCopy(), a.stemTracks(), transport.loopEnabled, exportDefaults);
+      if (!choice) return;
+      if (!unchanged()) {
+        messageDialog('Export audio', 'The project changed while you chose your settings. Reopen Export audio to review the new range.');
+        return;
+      }
+      const { format, sampleRate, bits, bitrate, dither, split } = choice;
+      exportDefaults = { format, sampleRate, bits, bitrate, dither };
+      return split ? a.exportStems(choice) : a.exportAudio(format, choice);
+    },
+
+    /** Export one file per used mixer track plus the master. */
+    async exportStems(opts = {}) {
+      const job = await exportSnapshot(opts);
+      if (!job) return null;
+      const { plan, snapshot } = job;
+      const proj = snapshot.project;
+      const tracks = a.stemTracks(proj);
+      if (!tracks.length) { messageDialog('Export stems', 'Nothing is routed to a mixer insert, so there are no stems to export.\n\nRoute channels to their own mixer tracks first (channel rack → the track number box).'); return null; }
+      const api = window.studioAPI;
+      const { session } = store;
+      const dir = await tryFile('Export failed', () => api.pickFolder({ title: 'Export stems into…' }));
+      if (!dir || store.session !== session) return null;
+      const result = await exportProgress('Exporting stems', (signal, progress) =>
+        exportStemFiles(snapshot, plan, tracks, {
+          signal, exportBatch: api.exportBatch,
+          write: (name, data, batch) => api.writeInFolder({ dir, name, data, batch }),
+          onProgress: (f, name) => progress(name ? 'Encoding ' + name : `Rendering ${tracks.length} stems`)(f),
+        }));
+      return result?.files ?? null;
     },
 
     /** Files dropped anywhere a window did not take them: projects open, MIDI imports, audio becomes samplers. */
     async dropFiles(files) {
       for (const file of files) {
-        if (/\.(osp|flp|json)$/i.test(file.name)) { await a.openDroppedProject(file); return; }
+        if (/\.(osp|flp|zip|json)$/i.test(file.name)) { await a.openDroppedProject(file); return; }
       }
+      const { session } = store;
       for (const file of files) {
         if (/\.(mid|midi|rmi)$/i.test(file.name)) await a.importMidiFile(file);
-        else if (/^audio\//.test(file.type) || /\.(wav|mp3|ogg|flac|aiff?|m4a|aac)$/i.test(file.name)) {
-          const id = store.addSample(file.name, await file.arrayBuffer());
-          store.addChannel({ name: file.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id });
-        }
+        if (session !== store.session) return;
       }
+      const audio = files.filter(isAudioFile);
+      if (audio.length) await a.addSamplerFromFile(audio);
     },
 
     async exportWav() { return a.exportAudio('wav'); },
@@ -598,36 +915,16 @@ export function createActions(app) {
 
     /** Render the song (or pattern) and save it as WAV, FLAC or MP3 (`opts.bitrate` in kbps). */
     async exportAudio(format = 'wav', opts = {}) {
-      const proj = store.project;
-      const steps = proj.mode === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
-      if (steps <= 0) { messageDialog('Nothing to export', 'The playlist is empty — switch to pattern mode or add clips first.'); return; }
-      transport.stop();
-      app.toolbar?.setBusy?.('Rendering…');
-      const dlg = progressDialog('Exporting audio', 'Preparing…');
-      const abort = new AbortController();
-      dlg.done.then(() => abort.abort());
-      let rendered;
-      try {
-        rendered = await renderSteps(store.renderCopy(), steps, {
-          signal: abort.signal,
-          onProgress: (f) => dlg.set(f, `Rendering… ${Math.round(f * 100)}%`),
-        });
-      } catch (err) {
-        if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
-        return;
-      } finally {
-        dlg.close();
-        app.toolbar?.setBusy?.(null);
-      }
-      let data;
-      if (format === 'flac' || format === 'mp3') {
-        const label = format === 'flac' ? 'FLAC' : `MP3 (${opts.bitrate ?? 320} kbps)`;
-        const enc = progressDialog('Exporting audio', `Encoding ${label}…`);
-        const onProgress = (f) => enc.set(f, `Encoding ${label}… ${Math.round(f * 100)}%`);
-        try {
-          data = format === 'flac' ? await encodeFlac(rendered, { onProgress }) : await encodeMp3(rendered, { bitrate: opts.bitrate ?? 320, onProgress });
-        } finally { enc.close(); }
-      } else data = encodeWav(rendered);
+      const job = await exportSnapshot({ ...opts, format });
+      if (!job) return;
+      const { plan, snapshot } = job;
+      const proj = snapshot.project;
+      const data = await exportProgress('Exporting audio', async (signal, progress) => {
+        const rendered = await renderExport(snapshot, plan, { signal, onProgress: progress('Rendering', 0, 0.8) });
+        const label = format === 'mp3' ? `MP3 (${plan.bitrate} kbps)` : format.toUpperCase();
+        return encodeExport(rendered, plan, { signal, onProgress: progress('Encoding ' + label, 0.8, 0.2) });
+      });
+      if (!data) return;
       const filters = {
         flac: [{ name: 'FLAC audio (lossless)', extensions: ['flac'] }],
         mp3: [{ name: 'MP3 audio', extensions: ['mp3'] }],
@@ -658,14 +955,15 @@ function loadDemo(store, transport) {
   const [kick, clap, hat, snare] = p.channels;
   const bass = store._addChannel({ name: 'Synth Bass', type: 'sf', bank: 0, program: 38, mixer: 5, color: '#c4824f' });
   const keys = store._addChannel({ name: 'Electric Piano', type: 'sf', bank: 0, program: 4, mixer: 6, color: '#5b8bc4' });
-  const lead = store._addChannel({ name: 'Vibraphone', type: 'sf', bank: 0, program: 11, mixer: 7, color: '#92a95c' });
+  const lead = store._addChannel({ name: 'Vibraphone', type: 'sf', bank: 0, program: 11, mixer: 7, color: '#ae89d3' });
   ['Kick', 'Clap', 'Hat', 'Snare', 'Bass', 'Keys', 'Lead'].forEach((n, i) => { p.mixer[i + 1].name = n; });
   p.mixer[3].vol = 0.7;
-  p.mixer[6].fx[0] = { type: 'reverb', params: { size: 2.6, damp: 0.5, mix: 0.28 }, on: true };
-  p.mixer[7].fx[0] = { type: 'delay', params: { time: 363, feedback: 0.42, tone: 4200, mix: 0.3 }, on: true };
+  p.mixer[6].fx[0] = { type: 'reverb', params: { ...defaultEffectParams('reverb'), size: 2.6, damp: 0.5, mix: 0.28 }, on: true };
+  p.mixer[7].fx[0] = { type: 'delay', params: { ...defaultEffectParams('delay'), time: 363, feedback: 0.42, tone: 4200, mix: 0.3 }, on: true };
 
   const drums = p.patterns[0];
   drums.name = 'Drums';
+  drums.color = '#4eae9e';
   const note = (s, pitch, l = 1, v = 0.8) => ({ p: pitch, s, l, v });
   drums.notes[kick.id] = [0, 4, 8, 12].map((s) => note(s, 60, 1, 0.95));
   drums.notes[clap.id] = [4, 12].map((s) => note(s, 60, 1, 0.85));
@@ -681,7 +979,7 @@ function loadDemo(store, transport) {
     ...chord(0, [57, 60, 64], 6), ...chord(8, [57, 60, 64], 4),
     ...chord(16, [53, 57, 60], 6), ...chord(24, [55, 59, 62], 8),
   ];
-  const leadP = mk('Lead melody', '#92a95c', 2);
+  const leadP = mk('Lead melody', '#ae89d3', 2);
   leadP.notes[lead.id] = [[0, 72, 2], [2, 71, 2], [4, 69, 4], [10, 67, 2], [12, 69, 3], [16, 65, 2], [18, 67, 2], [20, 69, 4], [26, 72, 2], [28, 71, 4]]
     .map(([s, pi, l]) => note(s, pi, l, 0.8));
 

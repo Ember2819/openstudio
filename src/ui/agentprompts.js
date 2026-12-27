@@ -7,7 +7,7 @@ const intro = (url) => `Set up OpenStudio (an open-source DAW running on this co
 
 OpenStudio's MCP server is already running at ${url} (Streamable HTTP, this computer only, no auth). Register it under the name "openstudio".`;
 
-const outro = `Then confirm the openstudio tools are available (call get_project) and tell me when it works. Read ${DOCS} for the tool list and conventions (time is in steps: 16 = 1 bar; MIDI 60 = C5; use render_audio to check the mix since you can't hear it). Don't overwrite my unsaved work. Once it works, ask me what I'd like to make.`;
+const outro = `Then confirm the openstudio tools are available by calling get_project. If access is paused, tell me where to resume it in Settings → Agents. Check the project's meter and bar length before editing (16 steps in 4/4, MIDI 60 = C5). Use render_audio for mix measurements. Respect the current access mode, keep unsaved work and ask before overwriting files. See ${DOCS} for tool details. Once connected, ask me what I'd like to make.`;
 
 export function claudePrompt(url) {
   return `${intro(url)}

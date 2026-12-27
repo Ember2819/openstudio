@@ -1,10 +1,11 @@
-// A musical critic that works from the notes alone (an agent cannot listen): key, harmony, register, dynamics,
+// A musical critic that works from the notes alone, checking key, harmony, register, dynamics,
 // repetition and arrangement problems, each with what to do about it. Pure functions over the project data.
+import { channelEvents, clipMuted, playlistSolo } from '../../timeline.js';
+import { TempoMap } from '../../tempo.js';
 import { noteName } from '../../util.js';
 import { pcName, parseKey, scalePcs, QUALITIES } from './theory.js';
 import { roleOf, isDrumRole } from './roles.js';
 
-const BAR = 16;
 const r2 = (x) => Math.round(x * 100) / 100;
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 const stdev = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
@@ -15,33 +16,21 @@ const stdev = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x 
  */
 export function flattenSong(store, song = store.project.mode === 'song') {
   const proj = store.project;
-  const notes = new Map(proj.channels.map((c) => [c.id, []]));
-  if (!song) {
-    const pat = store.currentPattern;
-    for (const [id, list] of Object.entries(pat.notes)) if (notes.has(Number(id))) notes.get(Number(id)).push(...list.filter((n) => !n.m).map((n) => ({ ...n })));
-    return { notes, steps: store.patternSteps(pat) };
-  }
-  for (const clip of proj.playlist.clips) {
-    if ((clip.type || 'pattern') !== 'pattern' || clip.mute || proj.playlist.tracks[clip.track]?.mute) continue;
-    const pat = store.pattern(clip.pat);
-    if (!pat) continue;
-    const len = store.patternSteps(pat);
-    const loops = Math.ceil((clip.len + clip.offset) / len) + 1;
-    for (const [id, list] of Object.entries(pat.notes)) {
-      const out = notes.get(Number(id));
-      if (!out) continue;
-      for (let k = 0; k < loops; k++) {
-        for (const n of list) {
-          if (n.m) continue;
-          const t = n.s - clip.offset + k * len;
-          if (t < 0 || t >= clip.len) continue;
-          out.push({ p: n.p, s: clip.start + t, l: Math.min(n.l, clip.len - t), v: n.v });
-        }
-      }
+  const notes = new Map();
+  const lengths = new Map();
+  let count = 0;
+  for (const ch of proj.channels) {
+    const list = [];
+    for (const { n, s } of channelEvents(store, ch, song, lengths)) {
+      if (++count > 1000000) throw new RangeError('Analysis exceeds one million notes. Select a shorter pattern or reduce the number of repetitions.');
+      list.push({ p: n.p, s, l: n.l, v: n.v });
     }
+    list.sort((a, b) => a.s - b.s || a.p - b.p);
+    notes.set(ch.id, list);
   }
-  for (const list of notes.values()) list.sort((a, b) => a.s - b.s || a.p - b.p);
-  const audible = proj.playlist.clips.filter((c) => !c.mute && !proj.playlist.tracks[c.track]?.mute);
+  if (!song) return { notes, steps: store.patternSteps(store.currentPattern) };
+  const solo = playlistSolo(proj);
+  const audible = proj.playlist.clips.filter((c) => !clipMuted(proj, c, solo));
   return { notes, steps: audible.reduce((end, c) => Math.max(end, c.start + c.len), 0) };
 }
 
@@ -91,11 +80,14 @@ const NAME_OF = (p) => noteName(p);
 /**
  * Analyse the project. Options: { key } the intended key (default: detected), { song } analyse song / pattern.
  */
-export function critique(store, bpm, { key: keyText, song } = {}) {
+export function critique(store, bpm, { key: keyText, song = store.project.mode === 'song' } = {}) {
   const proj = store.project;
+  const BAR = store.barSteps;
+  const mode = song ? 'song' : 'pattern';
   const { notes, steps } = flattenSong(store, song);
   const bars = Math.max(1, Math.ceil(steps / BAR - 1e-6));
-  const seconds = (steps * 60) / bpm / 4;
+  const timeline = proj.mode === mode ? store : store.renderCopy({ mode });
+  const seconds = new TempoMap(timeline).timeAt(steps);
   const warnings = [];
   const warn = (severity, area, message, fix) => warnings.push({ severity, area, message, ...(fix ? { fix } : {}) });
 
@@ -127,16 +119,25 @@ export function critique(store, bpm, { key: keyText, song } = {}) {
   const perChannel = chans.map(({ ch, role, list }) => {
     const info = { id: ch.id, name: ch.name, role, notes: list.length };
     if (!list.length) {
-      warn('warning', 'arrangement', `"${ch.name}" has no notes in the ${proj.mode === 'song' ? 'song' : 'pattern'}.`, 'Write a part for it (compose / add_notes) or remove the channel.');
+      if (ch.mute || (!ch.solo && proj.channels.some((c) => c.solo))) return { ...info, muted: true };
+      warn('warning', 'arrangement', `"${ch.name}" has no notes in the ${mode}.`, 'Write a part for it (compose / add_notes) or remove the channel.');
       return info;
     }
-    const pitchesSeen = list.map((n) => n.p);
-    const lowest = Math.min(...pitchesSeen), highest = Math.max(...pitchesSeen);
-    const vels = list.map((n) => n.v);
-    const activeBars = new Set();
-    for (const n of list) for (let b = Math.floor(n.s / BAR); b <= Math.floor((n.s + n.l - 0.01) / BAR); b++) activeBars.add(b);
+    let lowest = 127, highest = 0;
+    const vels = [];
+    let activeBars = 0, until = 0;
+    // Merge ranges in onset order, including short grace notes and held chords.
+    for (const n of list) {
+      lowest = Math.min(lowest, n.p);
+      highest = Math.max(highest, n.p);
+      vels.push(n.v);
+      const from = Math.floor(n.s / BAR);
+      const end = Math.min(bars, Math.ceil((n.s + n.l) / BAR - 1e-9));
+      activeBars += Math.max(0, end - Math.max(from, until));
+      until = Math.max(until, end);
+    }
     Object.assign(info, {
-      activeBars: activeBars.size, playsInPercentOfSong: Math.round((activeBars.size / bars) * 100),
+      activeBars, playsInPercentOfSong: Math.round((activeBars / bars) * 100),
       velocity: { mean: r2(mean(vels)), stdev: r2(stdev(vels)) },
       ...(isDrumRole(role) ? {} : { range: `${NAME_OF(lowest)}–${NAME_OF(highest)}`, lowest, highest }),
     });
@@ -151,7 +152,7 @@ export function critique(store, bpm, { key: keyText, song } = {}) {
       if (leaps > Math.max(2, list.length * 0.1)) warn('info', 'melody', `"${ch.name}" has ${leaps} leaps larger than an octave; melodies mostly move by step with a few small leaps.`);
     }
     if (role === 'kick' && !list.some((n) => n.s % BAR < 0.5)) warn('warning', 'rhythm', `Kick "${ch.name}" never hits on beat 1 of a bar.`);
-    if ((role === 'snare' || role === 'clap') && list.length >= 8) {
+    if (BAR === 16 && store.beatSteps === 4 && (role === 'snare' || role === 'clap') && list.length >= 8) {
       const hits = list.filter((n) => n.v >= 0.5); // ghost notes are meant to be off the backbeat
       const back = hits.length ? hits.filter((n) => Math.abs(n.s % BAR - 4) < 0.5 || Math.abs(n.s % BAR - 12) < 0.5 || Math.abs(n.s % BAR - 8) < 0.5).length / hits.length : 1;
       if (back < 0.4) warn('info', 'rhythm', `Only ${Math.round(back * 100)}% of "${ch.name}" lands on the backbeat (beats 2 and 4, or 3 in half-time).`);
@@ -160,25 +161,42 @@ export function critique(store, bpm, { key: keyText, song } = {}) {
   });
 
   // ---- energy over time and arrangement -----------------------------------------------------------------
-  const weight = new Array(bars).fill(0);
-  const active = new Array(bars).fill(0).map(() => new Set());
-  for (const { ch, list } of chans) for (const n of list) { const b = Math.min(bars - 1, Math.floor(n.s / BAR)); weight[b] += n.v * Math.min(1.5, 0.6 + n.l / 8); active[b].add(ch.id); }
-  const topWeight = Math.max(...weight, 1e-9);
-  // how much of the band is playing, and how hard: equal parts
-  const curve = weight.map((w, b) => r2(0.5 * (active[b].size / Math.max(1, chans.length)) + 0.5 * (w / topWeight)));
-  const sections = [];
-  const span = bars <= 16 ? 2 : bars <= 48 ? 4 : 8;
-  for (let b = 0; b < bars; b += span) sections.push({ bars: `${b + 1}-${Math.min(bars, b + span)}`, energy: r2(mean(curve.slice(b, b + span))), channels: new Set(active.slice(b, b + span).flatMap((s) => [...s])).size });
+  const played = new Map();
+  let topWeight = 1e-9;
+  for (const { ch, list } of chans) for (const n of list) {
+    const b = Math.min(bars - 1, Math.floor(n.s / BAR));
+    if (!played.has(b)) played.set(b, { weight: 0, active: new Set() });
+    const entry = played.get(b);
+    entry.weight += n.v * Math.min(1.5, 0.6 + n.l / 8);
+    topWeight = Math.max(topWeight, entry.weight);
+    entry.active.add(ch.id);
+  }
+  // Bound the response even for sparse arrangements spanning many hours.
+  const span = bars <= 16 ? 2 : bars <= 48 ? 4 : Math.max(8, Math.ceil(bars / 64));
+  const sections = Array.from({ length: Math.ceil(bars / span) }, () => ({ energy: 0, active: new Set() }));
+  for (const [b, entry] of played) {
+    entry.energy = r2(0.5 * entry.active.size / Math.max(1, chans.length) + 0.5 * entry.weight / topWeight);
+    const section = sections[Math.floor(b / span)];
+    section.energy += entry.energy;
+    for (const id of entry.active) section.active.add(id);
+  }
+  sections.forEach(({ energy, active }, i) => {
+    const b = i * span;
+    const end = Math.min(bars, b + span);
+    sections[i] = { bars: `${b + 1}-${end}`, energy: r2(energy / (end - b)), channels: active.size };
+  });
+  const curve = (start, length) => Array.from({ length }, (_, i) => played.get(start + i)?.energy ?? 0);
 
-  if (proj.mode === 'song' || song) {
+  if (song) {
     if (bars < 32) warn('info', 'structure', `The song is ${bars} bars (${Math.round(seconds)} s). Finished songs usually run 64–128 bars (2–4 minutes).`, 'build_song with a structure ("standard", "edm", "chill") or add more sections with arrange.');
     const sectionEnergy = sections.map((s) => s.energy);
     if (bars >= 16 && Math.max(...sectionEnergy) - Math.min(...sectionEnergy) < 0.2) warn('warning', 'dynamics', 'The energy is flat from start to finish: there is no build, drop or breakdown.', 'Give sections different instrumentation: thin the intro and breakdown, add the full band in the chorus / drop (build_song does this).');
-    const introAvg = mean(curve.slice(0, Math.min(4, bars)));
+    const introAvg = mean(curve(0, Math.min(4, bars)));
     if (bars >= 16 && introAvg > 0.85) warn('info', 'structure', 'The song starts at full energy; a short intro with fewer instruments gives the entrance more impact.');
-    const outroAvg = mean(curve.slice(-2));
+    const outroAvg = mean(curve(Math.max(0, bars - 2), Math.min(2, bars)));
     if (bars >= 16 && outroAvg > 0.7) warn('info', 'structure', 'The song ends at high energy; an outro that strips back (or a final hit) sounds finished.');
-    const clips = proj.playlist.clips.filter((c) => (c.type || 'pattern') === 'pattern');
+    const solo = playlistSolo(proj);
+    const clips = proj.playlist.clips.filter((c) => (c.type || 'pattern') === 'pattern' && !clipMuted(proj, c, solo));
     if (clips.length) {
       const used = new Set(clips.map((c) => c.pat));
       const unused = proj.patterns.filter((p) => !used.has(p.id) && Object.values(p.notes).some((l) => l.length));
@@ -231,11 +249,11 @@ export function critique(store, bpm, { key: keyText, song } = {}) {
   const order = { warning: 0, info: 1 };
   warnings.sort((a, b) => order[a.severity] - order[b.severity]);
   return {
-    mode: proj.mode, bars, seconds: Math.round(seconds), bpm,
+    mode, bars, seconds: Math.round(seconds), bpm,
     key: { detected: detected ? { name: detected.name, confidence: detected.confidence } : null, used: useKey?.name ?? null, notesInKey: inKey === null ? null : r2(inKey) },
     channels: perChannel,
     harmony: { chordsByBar: chordsByBar.slice(0, 32).map((c, i) => `${i + 1}:${c ?? '–'}`), bassFollowsChords: bassChecked ? r2(bassMatches / bassChecked) : null },
-    energy: { perBar: curve.length <= 64 ? curve : undefined, sections },
+    energy: { perBar: bars <= 64 ? curve(0, bars) : undefined, sections },
     warnings,
     verdict: warnings.some((w) => w.severity === 'warning') ? 'Fix the warnings, then render_audio to check the mix.' : 'The writing looks sound; check the mix with render_audio and auto_mix.',
   };

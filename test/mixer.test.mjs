@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom, fakeWindowManager, FakeEvent, counters, resetCounters, runFrames, runIdle, pending } from './mixer-fakedom.mjs';
 import { faderToGain } from '../src/util.js';
 import {
-  dbToFader, undoGate, fedTracks, faderDrag, sendMenu, meterState, stepMeter, meterFrame, meterQuiet, METER_FRAME,
+  dbToFader, undoGate, fedTracks, faderDrag, meterState, stepMeter, meterFrame, meterQuiet, METER_FRAME,
 } from '../src/ui/mixerlogic.js';
 
 // ------------------------------------------------------------------ the pure parts
@@ -58,6 +58,8 @@ test('fed tracks: channels, audio clips, the monitor and everything they send to
   mixer[8].sends = { 9: 0.8 }; // 8 is fed by nothing, so its send carries no sound
   assert.deepEqual([...fedTracks(project)].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
   assert.ok(fedTracks(project, [7]).has(7), 'the input monitor');
+  project.channels[1].pads = [{ mixer: 8, layers: [{ voice: 'kick' }] }, { mixer: 7, layers: [] }];
+  assert.deepEqual([...fedTracks(project)].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 8, 9]);
   assert.ok(!fedTracks(project).has(6), 'a playlist track with only pattern clips carries no audio of its own');
 });
 
@@ -76,15 +78,6 @@ test('fader drag: Shift is fine control and changing it mid-drag never jumps', (
   anchor = r.anchor;
   r = faderDrag(anchor, 150, false, 0.85); // Shift released
   assert.ok(Math.abs(r.vol - 0.85) < 1e-12);
-});
-
-test('send menu: every destination stays reachable', () => {
-  const items = Array.from({ length: 124 }, (_, k) => ({ d: k + 2, label: `Insert ${k + 2}` }));
-  const menu = sendMenu(items);
-  assert.equal(menu.length, 5);
-  assert.equal(menu[0].label, 'Inserts 2–26');
-  assert.deepEqual(menu.flatMap((m) => m.submenu.map((x) => x.d)), items.map((x) => x.d));
-  assert.equal(sendMenu(items.slice(0, 12)).length, 12, 'a short list stays flat');
 });
 
 test('meter ballistics: attack, release, peak hold, clip latch; equal frames are skipped', () => {
@@ -133,7 +126,7 @@ function setup({ visible = false } = {}) {
   return { store, wm, win, body, mixer, strip, strips, q, fire, levels, reads, emits: () => emits };
 }
 
-test('no strips are built until the mixer is first opened, then the rest follow in idle time', () => {
+test('the mixer builds just the visible strips and a bounded margin, even when idle', () => {
   resetCounters();
   const t = setup();
   assert.equal(t.strips().length, 0, 'startup builds no strips');
@@ -143,16 +136,16 @@ test('no strips are built until the mixer is first opened, then the rest follow 
   t.store.emit('mixer');
   t.win.show();
   const first = t.strips().length;
-  assert.ok(first > 20 && first < MIXER_TRACKS, `the first strips at once (${first})`);
+  assert.ok(first >= 6 && first < 20, `the first strips at once (${first})`);
   runIdle();
-  assert.equal(t.strips().length, MIXER_TRACKS, 'the rest while idle');
+  assert.equal(t.strips().length, first, 'offscreen strips stay unbuilt');
   assert.ok(t.strip(3).classList.contains('grouped') && t.q(t.strip(3), 'mx-name').dataset.group === 'G2', 'state set while hidden shows');
   assert.equal(t.q(t.strip(4), 'mx-label').textContent, 'Bass');
   assert.ok(t.strip(0).classList.contains('selected'));
-  assert.equal(new Set(t.strips().map((s) => s.dataset.track)).size, MIXER_TRACKS, 'each track once');
+  assert.equal(new Set(t.strips().map((s) => s.dataset.track)).size, first, 'each track once');
 });
 
-test('selecting a track the lazy build has not reached builds it', () => {
+test('selecting a distant track mounts its neighbours without building intermediate strips', () => {
   const t = setup();
   t.win.show();
   t.store.project.selected.mixer = 110;
@@ -160,7 +153,48 @@ test('selecting a track the lazy build has not reached builds it', () => {
   assert.ok(t.strip(110)?.classList.contains('selected'));
   assert.equal(t.win.title, 'Mixer — Insert 110');
   runIdle();
-  assert.equal(t.strips().length, MIXER_TRACKS);
+  assert.equal(t.strip(1), null);
+  assert.ok(t.strip(109) && t.strip(111));
+  assert.ok(t.strips().length < 24);
+});
+
+test('scrolling across the whole mixer keeps controls bounded, in order and refreshed', () => {
+  const t = setup(), scroll = t.q(t.body, 'mx-scroll');
+  scroll.layoutWidth = 730;
+  t.win.show();
+  const jump = (col) => { scroll.scrollLeft = col * 73; t.fire(scroll, 'scroll'); };
+  t.store.project.selected.mixer = 2;
+  t.store.emit('mixerSelection');
+  for (let col = 0; col < MIXER_TRACKS - 10; col += 5) {
+    jump(col);
+    const ids = t.strips().map((s) => Number(s.dataset.track));
+    assert.ok(ids.length <= 24 && ids.includes(0) && ids.includes(2));
+    for (let i = col + 1; i <= col + 10; i++) assert.ok(ids.includes(i));
+    assert.deepEqual(ids, [...new Set(ids)].sort((a, b) => a - b));
+  }
+  assert.ok(!t.strip(1));
+  t.store.project.mixer[1].name = 'Keys';
+  t.store.emit('mixer');
+  jump(0);
+  assert.equal(t.q(t.strip(1), 'mx-label').textContent, 'Keys');
+});
+
+test('offscreen buses latch peaks before their first visit and Reset clears them everywhere', () => {
+  const t = setup(), last = MIXER_TRACKS - 1;
+  t.store.project.mixer[1].sends[last] = 0.8;
+  t.win.show();
+  const jump = (i) => { t.store.project.selected.mixer = i; t.store.emit('mixerSelection'); };
+  t.levels.set(last, [1.5, 0.3]);
+  t.mixer.update(); t.mixer.update();
+  assert.ok(!t.strip(last));
+  t.levels.clear();
+  jump(last);
+  assert.equal(t.q(t.strip(last), 'mx-peak').textContent, '+3.5');
+  assert.ok(t.q(t.strip(last), 'mx-peak').classList.contains('hot'));
+  jump(1);
+  t.fire(t.q(t.body, 'mx-reset-peaks'), 'click');
+  jump(last);
+  assert.equal(t.q(t.strip(last), 'mx-peak').textContent, '−∞');
 });
 
 test('a mixer event touches only the strips that changed', () => {
@@ -290,6 +324,8 @@ test('routing: inserts fed by channels, sends or audio clips are lit; the rest a
   t.win.show();
   runIdle();
   const { store } = t;
+  t.q(t.body, 'mx-scroll').layoutWidth = 2400;
+  t.win.emit('resize');
   const lit = () => t.strips().filter((s) => s.classList.contains('routed')).map((s) => Number(s.dataset.track)).sort((a, b) => a - b);
   assert.deepEqual(lit(), [0, 1, 2, 3, 4], 'the default kit');
   store.project.mixer[1].sends = { 20: 0.8 }; // a reverb bus
@@ -400,4 +436,44 @@ test('a knob checkpoints only at the first real change, including after a missed
   fire('pointermove', 180);
   fire('pointerup', 180);
   assert.deepEqual(starts, [1, last]);
+});
+
+test('temporary mixer selections and saved groups move each fader exactly once', () => {
+  const t = setup();
+  t.win.show();
+  const m = t.store.project.mixer;
+  m[1].group = m[2].group = m[3].group = 2;
+  t.fire(t.q(t.strip(1), 'mx-name'), 'click');
+  for (const i of [2, 4]) t.fire(t.q(t.strip(i), 'mx-name'), 'click', { ctrlKey: true });
+  const fader = t.q(t.strip(2), 'mx-fader');
+  t.fire(fader, 'keydown', { key: 'ArrowDown' });
+  assert.deepEqual(m.slice(1, 6).map((x) => x.vol), [0.79, 0.79, 0.79, 0.79, 0.8]);
+  t.fire(fader, 'keydown', { key: 'ArrowUp', altKey: true });
+  assert.deepEqual(m.slice(1, 5).map((x) => x.vol), [0.79, 0.8, 0.79, 0.79]);
+  t.fire(fader, 'keydown', { key: 'ArrowUp' });
+  assert.ok(Math.abs(m[3].vol - 0.8) < 1e-10);
+});
+
+test('peak readouts latch independently of the falling meter and follow strip order', () => {
+  const t = setup();
+  t.win.show();
+  runIdle(); runFrames();
+  pending.intersection.at(-1).report(() => true);
+  const readout = (i) => t.q(t.strip(i), 'mx-peak');
+  t.levels.set(1, [0.2, 1.5]);
+  t.mixer.update();
+  t.levels.clear();
+  for (let n = 0; n < 100; n++) t.mixer.update();
+  assert.equal(readout(1).textContent, '+3.5');
+  assert.ok(readout(1).classList.contains('hot'));
+  const name = t.q(t.strip(1), 'mx-name');
+  t.fire(name, 'click');
+  t.fire(name, 'keydown', { key: 'ArrowRight', altKey: true });
+  assert.equal(readout(2).textContent, '+3.5');
+  assert.equal(readout(1).textContent, '−∞');
+  t.store.undo();
+  assert.equal(readout(1).textContent, '+3.5');
+  t.fire(t.q(t.body, 'mx-reset-peaks'), 'click');
+  assert.equal(readout(1).textContent, '−∞');
+  assert.equal(t.store.undoStack.length, 0);
 });

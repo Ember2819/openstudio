@@ -68,3 +68,43 @@ test('tempo is a describable automation target', () => {
   assert.equal(describeTarget(store, { kind: 'tempo' }), 'Tempo');
   assert.equal(formatTarget(store, { kind: 'tempo' }, 128), '128.00 BPM');
 });
+
+test('a lookup in a long silent gap does not build one table entry per step', () => {
+  const store = song();
+  tempoRamp(store, 0, 4, 120, 100);
+  tempoRamp(store, 400000, 16, 60, 90);
+  const map = new TempoMap(store);
+  let reads = 0;
+  const dur = map.stepDur.bind(map);
+  map.stepDur = (step) => { reads++; return dur(step); };
+  const middle = map.timeAt(320000.25);
+  close(middle, map.timeAt(4) + (320000.25 - 4) * 0.15);
+  close(map.stepAt(middle), 320000.25);
+  assert.ok(reads < 1000, 'held tempos should skip over the gap (' + reads + ' evaluations)');
+});
+
+test('time and inverse time match stepwise playback for fractional, overlapped, sliced and held tempo clips', () => {
+  const store = song(85);
+  const a = tempoRamp(store, 3.5, 20, 65, 155);
+  a.points.splice(1, 0, { x: 4.5, y: 0.7, curve: 'hold' }, { x: 9, y: 0.1, curve: 'smooth' });
+  store.project.playlist.clips[0].offset = 1.25;
+  tempoRamp(store, 18.5, 6.5, 200, 50);
+  tempoRamp(store, 70.125, 18, 111, 231);
+  const map = new TempoMap(store);
+  let seconds = 0;
+  for (let step = 0; step < 100; step++) {
+    const part = seconds + map.stepDur(step) * 0.785;
+    close(map.timeAt(step + 0.785), part, 1e-8);
+    close(map.stepAt(part), step + 0.785, 1e-8);
+    seconds += map.stepDur(step);
+  }
+});
+
+test('a negative or non-finite position cannot trigger an endless tempo lookup', () => {
+  const store = song();
+  tempoRamp(store, 0, 4, 120, 100);
+  const map = new TempoMap(store);
+  close(map.timeAt(-4), -0.5);
+  assert.throws(() => map.timeAt(NaN), /finite/i);
+  assert.throws(() => map.stepAt(NaN), /finite/i);
+});

@@ -5,9 +5,12 @@
 // blob (text or binary). Which object an event belongs to is implied by order: a "new channel" event starts a
 // channel and everything up to the next one describes it, the same for patterns, arrangements and mixer inserts.
 // This reader was written from observing files saved by FL Studio 11-21; anything it does not understand is skipped.
-import { STEPS_PER_BEAT, PLAYLIST_TRACKS, MIXER_TRACKS, blankProject, validTimeSig } from './state.js';
+import { STEPS_PER_BEAT, PLAYLIST_TRACKS, MIXER_TRACKS, Store, blankProject, validTimeSig } from './state.js';
 import { defaultEffectParams } from './audio/effects.js';
 import { ENGINE_PRESETS } from './audio/instruments.js';
+import { addMarker, newGroupId, pruneGroups } from './playlistops.js';
+import { checkTimeline } from './timeline.js';
+import { MAX_PITCH, channelGain } from './util.js';
 
 const EV = {
   // byte
@@ -27,6 +30,7 @@ const EV = {
 const CH_KIND = { 0: 'sampler', 2: 'generator', 3: 'layer', 4: 'audio', 5: 'automation' };
 const PATTERN_BASE = 20480; // playlist items above this index refer to patterns, below to channels (audio / automation clips)
 const FL_TRACKS = 500;
+const SIGNATURE_MARKER = 0x08000000;
 
 /** Parse an .flp file into plain objects. Throws on anything that is not an FL Studio project. */
 export function parseFlp(input) {
@@ -37,8 +41,9 @@ export function parseFlp(input) {
   const headerLen = dv.getUint32(4, true);
   const ppq = dv.getUint16(12, true) || 96;
   let o = 8 + headerLen;
-  if (tag(o) !== 'FLdt') throw new Error('The FL Studio project is damaged (no data chunk)');
-  const end = Math.min(b.length, o + 8 + dv.getUint32(o + 4, true));
+  if (headerLen < 6 || o + 8 > b.length || tag(o) !== 'FLdt') throw new Error('The FL Studio project is damaged (no data chunk)');
+  const end = o + 8 + dv.getUint32(o + 4, true);
+  if (end > b.length) throw new Error('The FL Studio project is incomplete (truncated data chunk).');
   o += 8;
 
   const out = {
@@ -54,7 +59,7 @@ export function parseFlp(input) {
   let section = 'project';
   let channel = null;
   let pattern = null;
-  let arrangement = null;
+  let arrangement = null, marker = null;
   let insert = null;
   let slotPlugin = null; // pending mixer plugin, finished by its slot-index event
   const patternOf = (i) => {
@@ -63,7 +68,7 @@ export function parseFlp(input) {
   };
   const newInsert = () => { insert = { index: out.inserts.length, name: '', color: null, flags: null, routes: null, fx: [] }; };
   const ensureArrangement = () => {
-    if (!arrangement) { arrangement = { name: 'Arrangement', items: [], tracks: [] }; out.arrangements.push(arrangement); }
+    if (!arrangement) { arrangement = { name: 'Arrangement', items: [], tracks: [], markers: [] }; out.arrangements.push(arrangement); }
     return arrangement;
   };
 
@@ -71,17 +76,21 @@ export function parseFlp(input) {
     const id = b[o++];
     let v = 0;
     let data = null;
+    const width = id < 64 ? 1 : id < 128 ? 2 : id < 192 ? 4 : 1;
+    if (o + width > end) throw new Error('Incomplete FL Studio project event.');
     if (id < 64) { v = b[o]; o += 1; }
     else if (id < 128) { v = dv.getUint16(o, true); o += 2; }
     else if (id < 192) { v = dv.getUint32(o, true); o += 4; }
     else {
       let size = 0;
-      for (let shift = 0; o < end; shift += 7) {
+      for (let shift = 0; ; shift += 7) {
+        if (o >= end || shift > 28) throw new Error('Invalid FL Studio event length.');
         const c = b[o++];
         size += (c & 0x7f) * 2 ** shift;
         if (!(c & 0x80)) break;
       }
-      data = b.subarray(o, Math.min(end, o + size));
+      if (size > end - o) throw new Error('Incomplete FL Studio project data.');
+      data = b.subarray(o, o + size);
       o += size;
     }
 
@@ -103,7 +112,7 @@ export function parseFlp(input) {
       case EV.PAT_NAME: if (pattern) pattern.name = text(data); break;
       case EV.PAT_COLOR: if (pattern) pattern.color = bgr(v); break;
       case EV.PAT_LENGTH: if (pattern) pattern.length = v; break;
-      case EV.PAT_NOTES: if (pattern) pattern.notes.push(...readNotes(data)); break;
+      case EV.PAT_NOTES: if (pattern) readNotes(data, pattern.notes); break;
 
       // ------------------------------------------------------------- channels
       case EV.CH_NEW:
@@ -137,11 +146,28 @@ export function parseFlp(input) {
       // --------------------------------------------------------- arrangements
       case EV.ARR_NEW:
         section = 'arrangement';
-        arrangement = { name: `Arrangement ${v + 1}`, items: [], tracks: [] };
+        marker = null;
+        arrangement = { name: `Arrangement ${v + 1}`, items: [], tracks: [], markers: [] };
         out.arrangements.push(arrangement);
         break;
       case EV.ARR_NAME: if (arrangement) arrangement.name = text(data); break;
-      case EV.PLAYLIST: ensureArrangement().items.push(...readPlaylist(data, out.version)); break;
+      case EV.PLAYLIST:
+        section = 'arrangement';
+        readPlaylist(data, out.version, ensureArrangement().items);
+        break;
+      case EV.MARKER_POS: {
+        // A pattern can have its own markers. Only arrangement cues belong
+        // on the song ruler. A meter event biases its tick by 2^27.
+        marker = null;
+        if (section === 'pattern') break;
+        const signature = v >= SIGNATURE_MARKER;
+        marker = { pos: signature ? v - SIGNATURE_MARKER : v, name: '', signature };
+        ensureArrangement().markers.push(marker);
+        break;
+      }
+      case EV.MARKER_NAME: if (marker) marker.name = text(data); break;
+      case EV.MARKER_NUM: if (marker?.signature) marker.numerator = v; break;
+      case EV.MARKER_DEN: if (marker?.signature) marker.denominator = v; break;
       case EV.TRACK_DATA:
         if (data.length >= 8) {
           const d = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -190,9 +216,8 @@ function bgr(v) {
 }
 
 /** Pattern notes: 24 bytes each. */
-function readNotes(d) {
+function readNotes(d, notes) {
   const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
-  const notes = [];
   for (let i = 0; i + 24 <= d.length; i += 24) {
     notes.push({
       pos: dv.getUint32(i, true),
@@ -208,15 +233,13 @@ function readNotes(d) {
       modY: d[i + 23], // resonance
     });
   }
-  return notes;
 }
 
 /** Playlist items: 32 bytes up to FL 20, 60 bytes from FL 21. */
-function readPlaylist(d, version) {
+function readPlaylist(d, version, items) {
   const major = parseInt(version, 10) || 0;
   const size = d.length % 60 === 0 && (d.length % 32 !== 0 || major >= 21) ? 60 : 32;
   const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
-  const items = [];
   for (let i = 0; i + size <= d.length; i += size) {
     const base = dv.getUint16(i + 4, true);
     const index = dv.getUint16(i + 6, true);
@@ -225,6 +248,7 @@ function readPlaylist(d, version) {
       pos: dv.getUint32(i, true),
       len: dv.getUint32(i + 8, true),
       track: FL_TRACKS - 1 - dv.getUint16(i + 12, true),
+      group: dv.getUint16(i + 14, true),
       muted: (flags & 0x2000) !== 0,
     };
     if (index > base && base === PATTERN_BASE) {
@@ -240,7 +264,6 @@ function readPlaylist(d, version) {
     }
     items.push(item);
   }
-  return items;
 }
 
 /** The mixer's parameter blob: 12-byte records of (param id, insert/slot, value). */
@@ -254,7 +277,10 @@ function applyMixerParams(out) {
     const value = dv.getInt32(i + 8, true);
     const ins = out.inserts[(where >> 6) & 0x7f];
     if (!ins) continue;
-    if (pid === 192) ins.vol = value;
+    if (pid === 0) {
+      const slot = ins.fx.find((fx) => fx.slot === (where & 0x3f));
+      if (slot) slot.enabled = value !== 0;
+    } else if (pid === 192) ins.vol = value;
     else if (pid === 193) ins.pan = value;
     else if (pid >= 64 && pid < 64 + 127) (ins.sendLevels ||= {})[pid - 64] = value;
   }
@@ -335,17 +361,25 @@ export const flpSamplePaths = (flp) => [...new Set(flp.channels.map((c) => c.sam
 
 /**
  * Replace the store's project with an imported FL Studio project (call store.finishLoad() afterwards).
- * `samples`: Map(path as written in the .flp -> { name, data: ArrayBuffer }) of the sample files that could be found.
+ * `samples`: Map(path as written in the .flp -> { name, data: ArrayBuffer, buffer?: AudioBuffer }) of the sample files that could be found.
  * Returns a report { channels, patterns, clips, missingSamples[], substituted[], skipped[] }.
  */
-export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
+export function importFlp(destination, flp, { name = '', samples = new Map(), arrangement } = {}) {
+  // Commit the import only once every channel, pattern and clip has been converted.
+  if (arrangement !== undefined && !flp.arrangements[arrangement]) throw new Error('Unknown FL Studio arrangement.');
+  const arr = arrangement === undefined ? flp.arrangements.find((a) => a.items.length) ?? flp.arrangements[0] : flp.arrangements[arrangement];
+  const store = new Store();
   const report = { channels: 0, patterns: 0, clips: 0, missingSamples: [], substituted: [], skipped: [] };
   store.project = blankProject();
-  store.samples.clear();
   const proj = store.project;
   proj.name = flp.title || name || 'FL Studio project';
   proj.bpm = Math.min(522, Math.max(10, Math.round(flp.bpm * 1000) / 1000));
   if (validTimeSig(flp.timeSig)) proj.timeSig = [flp.timeSig[0], flp.timeSig[1]];
+  // OpenStudio has one project meter. Preserve later changes as labelled
+  // cues at the exact source positions and report the limitation.
+  const meter = (m) => [m.numerator, m.denominator];
+  const initial = arr?.markers?.find((m) => m.pos === 0 && m.signature && validTimeSig(meter(m)));
+  if (initial) proj.timeSig = meter(initial);
   const toSteps = (ticks) => (ticks / flp.ppq) * STEPS_PER_BEAT;
   const round = (x) => Math.round(x * 1000) / 1000;
 
@@ -359,12 +393,11 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
     if (Number.isFinite(src.vol)) m.vol = clamp01(src.vol / 16000, 1);
     if (Number.isFinite(src.pan)) m.pan = Math.max(-1, Math.min(1, src.pan / 6400));
     if (src.flags != null && i > 0) m.mute = (src.flags & 0x08) === 0;
-    let slot = 0;
     for (const fx of src.fx) {
       const type = mapEffect(fx.plugin, fx.name);
       if (!type) { if (!/notebook|send|balance|fruity big clock/i.test(fx.plugin)) report.skipped.push(`${fx.name || fx.plugin} (insert ${i})`); continue; }
-      if (slot >= m.fx.length) break;
-      m.fx[slot++] = { type, params: defaultEffectParams(type), on: true };
+      if (fx.slot >= m.fx.length) { report.skipped.push(`${fx.plugin} (insert ${i}, slot ${fx.slot + 1})`); continue; }
+      m.fx[fx.slot] = { type, params: defaultEffectParams(type), on: fx.enabled !== false };
     }
     if (i > 0) {
       // a route with its send level at zero is just FL's default template wiring (old "Send 1-4" tracks)
@@ -390,8 +423,8 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
     if (spec.type === 'sampler') {
       const file = samples.get(ch.sample);
       if (file) {
-        let id = sampleIds.get(ch.sample);
-        if (id == null) { id = store.addSample(file.name, file.data); sampleIds.set(ch.sample, id); }
+        let id = sampleIds.get(file.data);
+        if (id == null) { id = store.addSample(file.name, file.data, file.buffer); sampleIds.set(file.data, id); }
         opts.sampleId = id;
       } else if (spec.empty) {
         // keep it: an empty sampler, as in FL
@@ -419,13 +452,25 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
     byIndex.set(ch.index, made);
     report.channels++;
   }
-  // a layer channel plays its children
-  const targets = (idx, depth = 0) => {
-    const c = flp.channels.find((x) => x.index === idx);
-    if (!c) return [];
-    if (c.kind === 'layer' && depth < 4) return c.layer.flatMap((k) => targets(k, depth + 1));
-    return byIndex.get(idx) ? [byIndex.get(idx)] : [];
-  };
+  // Resolve each layer once, including nested layers, without repeating a
+  // channel reached through multiple branches or following cyclic links.
+  const sources = new Map(flp.channels.map((ch) => [ch.index, ch]));
+  const layers = new Map();
+  function targets(index) {
+    if (layers.has(index)) return layers.get(index);
+    const found = [], pending = [index], seen = new Set();
+    while (pending.length) {
+      const id = pending.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const ch = sources.get(id);
+      if (ch?.kind === 'layer') {
+        for (let i = ch.layer.length - 1; i >= 0; i--) pending.push(ch.layer[i]);
+      } else if (byIndex.has(id)) found.push(byIndex.get(id));
+    }
+    layers.set(index, found);
+    return found;
+  }
 
   // ------------------------------------------------------------- patterns
   const patById = new Map();
@@ -438,9 +483,9 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
       for (const ch of targets(n.channel)) {
         const s = round(toSteps(n.pos));
         const l = n.len > 0 ? round(toSteps(n.len)) : 1;
-        const note = { p: Math.max(0, Math.min(131, n.key)), s, l: Math.max(0.0625, l), v: Math.max(0.02, Math.min(1, n.vel / 128)) };
-        if (n.pan != null && n.pan !== 64) note.pan = round((n.pan - 64) / 64);
-        if (n.fine != null && n.fine !== 120) note.fine = n.fine - 120; // cents
+        const note = { p: Math.max(0, Math.min(MAX_PITCH, n.key)), s, l: Math.max(0.0625, l), v: Math.max(0.02, Math.min(1, n.vel / 128)) };
+        if (n.pan != null && n.pan !== 64) note.pan = round(Math.min(1, (n.pan - 64) / 64));
+        if (n.fine != null && n.fine !== 120) note.fine = Math.min(120, n.fine - 120); // cents
         if (n.modX != null && n.modX !== 128) note.mx = round((n.modX - 128) / 128);
         if (n.modY != null && n.modY !== 128) note.my = round((n.modY - 128) / 128);
         if (n.flags & 0x08) note.sl = true; // slide note
@@ -456,9 +501,17 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
   if (!proj.patterns.length) store._addPattern();
 
   // ------------------------------------------------------------- playlist
-  const arr = flp.arrangements.find((a) => a.items.length) ?? flp.arrangements[0];
   const standIns = new Map(); // channel id -> pattern standing in for its (missing) audio clips
   if (arr) {
+    report.arrangement = flp.arrangements.indexOf(arr);
+    report.arrangementName = arr.name;
+    report.meterChanges = 0;
+    for (const m of arr.markers ?? []) {
+      const sig = m.signature && validTimeSig(meter(m)) ? meter(m).join('/') : '';
+      if (sig && m.pos > 0) report.meterChanges++;
+      addMarker(store, toSteps(m.pos), [m.name, sig].filter(Boolean).join(' · '));
+    }
+    report.markers = proj.markers.length;
     for (const t of arr.tracks) {
       if (t.index < 0 || t.index >= PLAYLIST_TRACKS) continue;
       const track = proj.playlist.tracks[t.index];
@@ -466,6 +519,16 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
       if (t.color && t.color !== '#485156') track.color = t.color;
       if (!t.enabled) track.mute = true;
     }
+    const groups = new Map(), audioRoutes = new Map();
+    const place = (it, fields) => {
+      const clip = store.addClip(fields);
+      if (it.group) {
+        if (!groups.has(it.group)) groups.set(it.group, newGroupId(store));
+        clip.group = groups.get(it.group);
+      }
+      report.clips++;
+      return clip;
+    };
     for (const it of arr.items) {
       const track = Math.max(0, Math.min(PLAYLIST_TRACKS - 1, it.track));
       const start = round(toSteps(it.pos));
@@ -474,15 +537,16 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
       if (it.pattern != null) {
         const pat = patById.get(it.pattern);
         if (!pat) continue;
-        store.addClip({ type: 'pattern', pat: pat.id, track, start, len, offset: round(toSteps(it.startOffset || 0)), mute: it.muted });
-        report.clips++;
+        place(it, { type: 'pattern', pat: pat.id, track, start, len, offset: round(toSteps(it.startOffset || 0)), mute: it.muted });
       } else {
         const ch = byIndex.get(it.channel);
         if (ch?.type === 'sampler' && ch.sampleId != null) {
-          store.addClip({ type: 'audio', sampleId: ch.sampleId, track, start, len, offset: 0, mute: it.muted });
-          // FL sends an audio clip through its channel's insert; here the playlist track carries the routing
-          if (ch.mixer > 0 && !proj.playlist.tracks[track].mixer) proj.playlist.tracks[track].mixer = ch.mixer;
-          report.clips++;
+          const clip = place(it, { type: 'audio', sampleId: ch.sampleId, track, start, len, offset: 0,
+            mute: it.muted || ch.mute, mixer: ch.mixer });
+          if (ch.pan) clip.pan = ch.pan;
+          if (sources.get(it.channel)?.vol != null) clip.gain = channelGain(ch.vol);
+          if (!audioRoutes.has(track)) audioRoutes.set(track, []);
+          audioRoutes.get(track).push(clip);
         } else if (ch && ch.type !== 'sampler') {
           // the audio file is missing: its stand-in instrument plays one note where the clip was
           let pat = standIns.get(ch.id);
@@ -493,11 +557,19 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
             standIns.set(ch.id, pat);
             ch.audioClip = false; // it plays now, so it stays in the rack
           }
-          store.addClip({ type: 'pattern', pat: pat.id, track, start, len, offset: 0, mute: it.muted });
-          report.clips++;
+          place(it, { type: 'pattern', pat: pat.id, track, start, len, offset: 0, mute: it.muted });
         }
       }
     }
+    // A shared destination can use the ordinary Playlist track control.
+    // On mixed lanes retain each original route, even direct-to-master.
+    for (const [track, clips] of audioRoutes) {
+      const output = clips[0].mixer;
+      if (clips.some((c) => c.mixer !== output)) continue;
+      proj.playlist.tracks[track].mixer = output;
+      for (const c of clips) delete c.mixer;
+    }
+    pruneGroups(store);
     // FL plays the playlist by default when it has content
     if (proj.playlist.clips.length) proj.mode = 'song';
   }
@@ -509,6 +581,9 @@ export function importFlp(store, flp, { name = '', samples = new Map() } = {}) {
   }
   if (!proj.channels.length) store._addChannel({ name: 'Kick', type: 'drum', voice: 'kick' });
   proj.selected = { channel: proj.channels[0].id, pattern: proj.patterns[0].id, mixer: 0 };
+  checkTimeline(store);
+  destination.project = store.project;
+  destination.samples = store.samples;
   return report;
 }
 

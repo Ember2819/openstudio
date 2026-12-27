@@ -13,7 +13,8 @@ const works = (cmd, args) => spawnSync(cmd, args, { stdio: 'ignore' }).status ==
 const fail = (text) => { console.error(text); process.exit(1); };
 
 // 1. dependencies present (and not those of the Electron version)?
-if (!existsSync(join(root, 'node_modules', '@tauri-apps', 'cli', 'package.json'))) {
+if (!existsSync(join(root, 'node_modules', '@tauri-apps', 'cli', 'package.json')) ||
+    !existsSync(join(root, 'node_modules', '@zip.js', 'zip.js', 'index-native.min.js'))) {
   console.log('Dependencies missing — running npm install…');
   if (npmStatus(['install']) !== 0) process.exit(1);
 }

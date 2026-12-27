@@ -1,4 +1,4 @@
-// Audio analysis for agents, which cannot listen: loudness, clipping, a loudness timeline and spectral balance.
+// Offline mix measurements include loudness, clipping, a loudness timeline and spectral balance.
 // Pure functions over Float32Arrays so they can be unit-tested without an audio context.
 
 const toDb = (x) => (x <= 1e-9 ? -120 : Math.round(20 * Math.log10(x) * 10) / 10);
@@ -36,25 +36,33 @@ export function fft(re, im) {
 }
 
 /** Share of spectral energy per band (0-1) and the spectral centroid, from up to `maxFrames` Hann-windowed frames. */
-export function spectrum(mono, sampleRate, { size = 4096, maxFrames = 160 } = {}) {
-  const frames = Math.floor((mono.length - size) / (size / 2)) + 1;
+export function spectrum(left, sampleRate, { right, size = 4096, maxFrames = 160 } = {}) {
+  const frames = Math.floor((left.length - size) / (size / 2)) + 1;
   const energy = new Float64Array(size / 2);
   if (frames < 1) return null;
-  const step = Math.max(1, Math.floor(frames / maxFrames));
+  const used = Math.min(frames, Math.max(1, Math.floor(maxFrames)));
   const win = new Float64Array(size).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (size - 1)));
   const re = new Float64Array(size), im = new Float64Array(size);
-  let used = 0;
-  for (let f = 0; f < frames; f += step) {
+  for (let frame = 0; frame < used; frame++) {
+    const f = used > 1 ? Math.round(frame * (frames - 1) / (used - 1)) : Math.floor(frames / 2);
     const off = (f * size) / 2;
-    for (let i = 0; i < size; i++) { re[i] = mono[off + i] * win[i]; im[i] = 0; }
+    // Pack the left and right real signals into one complex FFT. Averaging the
+    // conjugate bins cancels the cross term, retaining even out-of-phase bass.
+    for (let i = 0; i < size; i++) {
+      re[i] = left[off + i] * win[i];
+      im[i] = right ? right[off + i] * win[i] : 0;
+    }
     fft(re, im);
-    for (let k = 0; k < size / 2; k++) energy[k] += re[k] * re[k] + im[k] * im[k];
-    used++;
+    for (let k = 1; k < size / 2; k++) {
+      const power = re[k] * re[k] + im[k] * im[k];
+      const j = size - k;
+      energy[k] += right ? (power + re[j] * re[j] + im[j] * im[j]) / 4 : power;
+    }
   }
   const hz = sampleRate / size;
   const bands = BANDS.map(([name, lo, hi]) => {
     let e = 0;
-    for (let k = Math.max(1, Math.floor(lo / hz)); k < Math.min(size / 2, Math.ceil(hi / hz)); k++) e += energy[k];
+    for (let k = Math.max(1, Math.ceil(lo / hz)); k < Math.min(size / 2, Math.ceil(hi / hz)); k++) e += energy[k];
     return [name, e];
   });
   const total = bands.reduce((s, [, e]) => s + e, 0);
@@ -72,7 +80,7 @@ export function spectrum(mono, sampleRate, { size = 4096, maxFrames = 160 } = {}
  * Analyse a stereo render. `windowSeconds` sets the timeline resolution (e.g. one bar); long renders are
  * merged into at most `maxWindows` entries.
  */
-export function analyze(left, right, sampleRate, { windowSeconds = 1, maxWindows = 64, from = 0, to = left.length / sampleRate } = {}) {
+export function analyze(left, right, sampleRate, { windowSeconds = 1, windowEnds, maxWindows = 64, from = 0, to = left.length / sampleRate } = {}) {
   const a = Math.max(0, Math.floor(from * sampleRate));
   const b = Math.min(left.length, Math.ceil(to * sampleRate));
   const L = left.subarray(a, b), R = right.subarray(a, b);
@@ -92,13 +100,20 @@ export function analyze(left, right, sampleRate, { windowSeconds = 1, maxWindows
   const rms = Math.sqrt(sumSq / n);
   const corr = sqL > 0 && sqR > 0 ? cross / Math.sqrt(sqL * sqR) : null;
 
-  const perWindow = Math.max(1, Math.ceil(windowSeconds * sampleRate));
-  const count = Math.ceil(n / perWindow);
-  const merge = Math.max(1, Math.ceil(count / maxWindows));
-  const size = perWindow * merge;
+  const ends = windowEnds
+    ? windowEnds.map((t) => Math.round(t * sampleRate) - a).filter((k) => k > 0 && k < n) : [];
+  if (!windowEnds) {
+    const size = Math.max(1, Math.ceil(windowSeconds * sampleRate));
+    const stride = size * Math.max(1, Math.ceil(n / size / maxWindows));
+    for (let e = stride; e < n; e += stride) ends.push(e);
+  }
+  ends.push(n);
   const timeline = [];
-  for (let s = 0; s < n; s += size) {
-    const e = Math.min(n, s + size);
+  const merge = Math.max(1, Math.ceil(ends.length / maxWindows));
+  let s = 0;
+  for (let j = 0; j < ends.length; j += merge) {
+    const e = ends[Math.min(ends.length, j + merge) - 1];
+    if (e <= s) continue;
     let wp = 0, ws = 0;
     for (let i = s; i < e; i++) {
       const l = L[i], r = R[i];
@@ -106,10 +121,8 @@ export function analyze(left, right, sampleRate, { windowSeconds = 1, maxWindows
       ws += (l * l + r * r) / 2;
     }
     timeline.push({ from: Math.round((from + s / sampleRate) * 100) / 100, to: Math.round((from + e / sampleRate) * 100) / 100, rmsDb: toDb(Math.sqrt(ws / (e - s))), peakDb: toDb(wp) });
+    s = e;
   }
-
-  const mono = new Float32Array(n);
-  for (let i = 0; i < n; i++) mono[i] = (L[i] + R[i]) / 2;
 
   const silent = peak < 1e-4;
   const warnings = [];
@@ -129,7 +142,7 @@ export function analyze(left, right, sampleRate, { windowSeconds = 1, maxWindows
     clippedSamples: clipped,
     stereoCorrelation: corr === null ? null : Math.round(corr * 1000) / 1000,
     timeline,
-    spectrum: silent ? null : spectrum(mono, sampleRate),
+    spectrum: silent ? null : spectrum(L, sampleRate, { right: R }),
     warnings,
   };
 }

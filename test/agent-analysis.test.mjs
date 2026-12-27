@@ -72,3 +72,32 @@ test('the timeline shows loudness over time and merges long renders', () => {
   assert.equal(range.seconds, 1);
   assert.ok(range.peakDb < -20);
 });
+
+test('the spectral report measures both channels even when mono playback cancels', () => {
+  const tone = sine(110, 0.3, 1);
+  const reverse = tone.map((x) => -x);
+  const r = analyze(tone, reverse, SR);
+  assert.equal(r.stereoCorrelation, -1);
+  assert.ok(r.spectrum.energyShare.bass > 0.95);
+  assert.ok(Math.abs(r.spectrum.centroidHz - 110) < 4);
+});
+
+test('asymmetric stereo and a single live channel use channel power with a bounded frame count', () => {
+  const low = sine(110, 0.5, 1);
+  const high = sine(9000, 0.25, 1);
+  const mixed = spectrum(low, SR, { right: high, maxFrames: 8 });
+  assert.ok(Math.abs(mixed.energyShare.bass - 0.8) < 0.01);
+  assert.ok(Math.abs(mixed.energyShare.high - 0.2) < 0.01);
+  assert.ok(mixed.framesAnalysed <= 8);
+  assert.ok(spectrum(new Float32Array(SR), SR, { right: high }).energyShare.high > 0.95);
+});
+
+test('loudness windows land on tempo changes and keep the last partial bar', () => {
+  const l = new Float32Array(SR * 3);
+  l.fill(0.8, SR, 1.5 * SR);
+  const { timeline } = analyze(l, l, SR, { from: 0.5, to: 2.75, windowEnds: [1, 1.5, 3] });
+  assert.deepEqual(timeline.map((t) => [t.from, t.to]), [[0.5, 1], [1, 1.5], [1.5, 2.75]]);
+  assert.ok(timeline[1].rmsDb > -3);
+  assert.equal(timeline[0].rmsDb, -120);
+  assert.equal(timeline[2].rmsDb, -120);
+});

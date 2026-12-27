@@ -2,8 +2,10 @@
 //! in a dialog, projects on the recent list, samples an opened FL Studio project refers to, and audio inside the
 //! sample folders the user added — and write where a save dialog (or the folder picked for stems) points.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,9 @@ pub struct Files {
     flp_dir: Mutex<Option<PathBuf>>,
     /// The folder picked last for an export that writes several files.
     export_dir: Mutex<Option<PathBuf>>,
+    /// A cancelled multi-track export drops its staged files without touching the previous mix.
+    exports: Mutex<HashMap<u64, Vec<StagedFile>>>,
+    next_export: AtomicU64,
 }
 
 impl Files {
@@ -77,7 +82,7 @@ impl Files {
 
 async fn save_json(dirs: &Dirs, name: &str, value: &Value) {
     let _ = tokio::fs::create_dir_all(&dirs.config).await;
-    if let Err(err) = tokio::fs::write(dirs.config.join(name), value.to_string()).await {
+    if let Err(err) = write_file(&dirs.config.join(name), value.to_string().into_bytes()).await {
         eprintln!("Could not save {name}: {err}");
     }
 }
@@ -167,8 +172,8 @@ pub struct Opened {
 /// Tell the page about a project it may now read (with `file_read`).
 async fn open_project(files: &Files, dirs: &Dirs, path: PathBuf) -> Result<Opened> {
     tokio::fs::metadata(&path).await.map_err(|e| describe(&path, e))?;
-    let flp = has_ext(&path, &["flp"]);
-    *files.flp_dir.lock().unwrap() = if flp { path.parent().map(Path::to_path_buf) } else { None };
+    let flp = has_ext(&path, &["flp", "zip"]);
+    *files.flp_dir.lock().unwrap() = if has_ext(&path, &["flp"]) { path.parent().map(Path::to_path_buf) } else { None };
     files.grant(&path);
     files.remember(dirs, &path).await;
     Ok(Opened { path: to_str(&path), kind: if flp { "flp" } else { "osp" } })
@@ -177,9 +182,9 @@ async fn open_project(files: &Files, dirs: &Dirs, path: PathBuf) -> Result<Opene
 #[tauri::command]
 pub async fn project_open(window: WebviewWindow, files: State<'_, Files>, dirs: State<'_, Dirs>) -> Result<Option<Opened>> {
     let d = dialog(&window)
-        .add_filter("Projects", &["osp", "flp", "json"])
+        .add_filter("Projects", &["osp", "flp", "zip", "json"])
         .add_filter("OpenStudio project", &["osp", "json"])
-        .add_filter("FL Studio project", &["flp"]);
+        .add_filter("FL Studio project", &["flp", "zip"]);
     match ask(|done| d.pick_file(done)).await.flatten() {
         Some(p) => open_project(&files, &dirs, path_of(p)?).await.map(Some),
         None => Ok(None),
@@ -208,30 +213,56 @@ pub async fn project_save(window: WebviewWindow, request: Request<'_>, files: St
             }
         }
     };
-    write_file(&target, &data).await?;
+    write_file(&target, data).await?;
     files.remember(&dirs, &target).await;
     Ok(Some(to_str(&target)))
 }
 
-/// Replace a file only once the new contents are completely on disk, so a full disk or a crash can't destroy the
-/// project that was there.
-async fn write_file(target: &Path, data: &[u8]) -> Result<()> {
-    // write through a link, not over it
-    let real = tokio::fs::canonicalize(target).await.unwrap_or_else(|_| target.to_path_buf());
-    let temp = real.with_file_name(format!(".{}.saving", file_name(&real)));
-    let staged = async {
-        tokio::fs::write(&temp, data).await?;
-        if let Ok(meta) = tokio::fs::metadata(&real).await {
-            tokio::fs::set_permissions(&temp, meta.permissions()).await?;
-        }
-        tokio::fs::rename(&temp, &real).await
-    };
-    if staged.await.is_ok() {
-        return Ok(());
+/// Keep the original intact on a short write, full disk or failed rename. Each writer
+/// owns a unique file on the destination filesystem, cleaned up on every error path.
+fn replace_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<()> {
+    stage_file(target, write)?.publish()
+}
+
+struct StagedFile {
+    temp: tempfile::TempPath,
+    real: PathBuf,
+}
+
+impl StagedFile {
+    fn publish(self) -> io::Result<()> {
+        self.temp.persist(self.real).map_err(|err| err.error)
     }
-    // a folder that takes no new files can still hold a writable file
-    let _ = tokio::fs::remove_file(&temp).await;
-    tokio::fs::write(&real, data).await.map_err(|e| describe(target, e))
+}
+
+fn stage_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<StagedFile> {
+    // Follow an existing symlink, but never replace a dangling one.
+    let real = match std::fs::symlink_metadata(target) {
+        Ok(meta) if meta.is_symlink() => std::fs::canonicalize(target)?,
+        Ok(_) => target.to_owned(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => target.to_owned(),
+        Err(e) => return Err(e),
+    };
+    let parent = real.parent().ok_or_else(|| io::Error::other("Choose a file name"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    match std::fs::metadata(&real) {
+        Ok(meta) => {
+            if !meta.is_file() || meta.permissions().readonly() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Choose a writable file"));
+            }
+            temp.as_file().set_permissions(meta.permissions())?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    write(temp.as_file_mut())?;
+    temp.as_file().sync_all()?;
+    Ok(StagedFile { temp: temp.into_temp_path(), real })
+}
+
+pub async fn write_file(target: &Path, data: Vec<u8>) -> Result<()> {
+    let path = target.to_owned();
+    tokio::task::spawn_blocking(move || replace_file(&path, |f| f.write_all(&data))).await.map_err(|e| e.to_string())?.map_err(|e| describe(target, e))
 }
 
 #[tauri::command]
@@ -257,6 +288,15 @@ pub async fn recent_clear(files: State<'_, Files>, dirs: State<'_, Dirs>) -> Res
     Ok(vec![])
 }
 
+/// Put the same bound on a picked ZIP and an agent ZIP before allocating
+/// the IPC response. The reader checks expanded sizes separately.
+pub async fn read_contents(path: &Path) -> Result<Response> {
+    if has_ext(path, &["zip"]) && tokio::fs::metadata(path).await.map_err(|e| describe(path, e))?.len() > 1024 * 1024 * 1024 {
+        return Err("The ZIP is larger than 1 GiB. Open the uncompressed FLP instead.".into());
+    }
+    tokio::fs::read(path).await.map(Response::new).map_err(|e| describe(path, e))
+}
+
 /// The contents of a file the page was told about by another command.
 #[tauri::command]
 pub async fn file_read(path: String, files: State<'_, Files>) -> Result<Response> {
@@ -264,7 +304,7 @@ pub async fn file_read(path: String, files: State<'_, Files>) -> Result<Response
     if !files.granted.lock().unwrap().remove(&path) {
         return Err("That file was not picked by the user".into());
     }
-    tokio::fs::read(&path).await.map(Response::new).map_err(|e| describe(&path, e))
+    read_contents(&path).await
 }
 
 // ---------------------------------------------------------------- samples
@@ -365,7 +405,7 @@ struct WriteFile {
 pub async fn file_write(window: WebviewWindow, request: Request<'_>) -> Result<Option<String>> {
     let (meta, data) = request_parts::<WriteFile>(&request)?;
     let Some(target) = ask_save(&window, &meta.suggested_name, &meta.filters).await? else { return Ok(None) };
-    write_file(&target, &data).await?;
+    write_file(&target, data).await?;
     Ok(Some(to_str(&target)))
 }
 
@@ -378,8 +418,60 @@ pub async fn dir_pick(window: WebviewWindow, title: Option<String>, files: State
     Ok(Some(to_str(&dir)))
 }
 
+impl Files {
+    fn begin_export(&self) -> u64 {
+        let id = self.next_export.fetch_add(1, Ordering::Relaxed);
+        self.exports.lock().unwrap().insert(id, Vec::new());
+        id
+    }
+
+    // Only called after the destination has been authorized by the respective file bridge.
+    pub async fn write_export(&self, target: &Path, data: Vec<u8>, batch: Option<u64>) -> Result<()> {
+        let Some(id) = batch else { return write_file(target, data).await };
+        let path = target.to_owned();
+        let staged = tokio::task::spawn_blocking(move || stage_file(&path, |f| f.write_all(&data)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| describe(target, e))?;
+        let mut exports = self.exports.lock().unwrap();
+        let files = exports.get_mut(&id).ok_or("That export has finished")?;
+        if files.iter().any(|f| f.real == staged.real) {
+            return Err(format!("Two stems would overwrite the same file ({})", target.display()));
+        }
+        files.push(staged);
+        Ok(())
+    }
+
+    async fn end_export(&self, batch: u64, publish: bool) -> Result<()> {
+        let files = self.exports.lock().unwrap().remove(&batch).ok_or("That export has finished")?;
+        tokio::task::spawn_blocking(move || {
+            if publish {
+                let total = files.len();
+                for (i, file) in files.into_iter().enumerate() {
+                    let path = file.real.clone();
+                    file.publish().map_err(|e| format!("Saved {i} of {total} files. {}", describe(&path, e)))?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+#[tauri::command]
+pub fn export_begin(files: State<'_, Files>) -> u64 {
+    files.begin_export()
+}
+
+#[tauri::command]
+pub async fn export_end(files: State<'_, Files>, batch: u64, publish: bool) -> Result<()> {
+    files.end_export(batch, publish).await
+}
+
 #[derive(Deserialize)]
 struct WriteInDir {
+    batch: Option<u64>,
     dir: String,
     name: String,
 }
@@ -389,11 +481,15 @@ fn export_name(name: &str) -> Option<String> {
     let base: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let (stem, ext) = base.rsplit_once('.')?;
     let ext = ext.to_lowercase();
-    if !matches!(ext.as_str(), "wav" | "mid") || stem.is_empty() || stem.starts_with('.') {
+    if !matches!(ext.as_str(), "wav" | "flac" | "mp3" | "mid") || stem.is_empty() || stem.starts_with('.') {
         return None;
     }
-    // long names are cut in the middle, not at the extension
-    Some(format!("{}.{ext}", stem.chars().take(116).collect::<String>()))
+    // Keep the extension and respect both the character and byte limits of a file name.
+    let mut stem: String = stem.chars().take(119 - ext.len()).collect();
+    while stem.len() + 1 + ext.len() > 255 {
+        stem.pop();
+    }
+    Some(format!("{stem}.{ext}"))
 }
 
 #[tauri::command]
@@ -401,7 +497,7 @@ pub async fn dir_write(request: Request<'_>, files: State<'_, Files>) -> Result<
     let (meta, data) = request_parts::<WriteInDir>(&request)?;
     let dir = files.export_dir.lock().unwrap().clone().filter(|d| to_str(d) == meta.dir).ok_or("Pick the export folder first")?;
     let file = dir.join(export_name(&meta.name).ok_or("Invalid file name")?);
-    tokio::fs::write(&file, data).await.map_err(|e| describe(&file, e))?;
+    files.write_export(&file, data, meta.batch).await?;
     Ok(to_str(&file))
 }
 
@@ -437,28 +533,43 @@ pub async fn lib_remove(path: String, files: State<'_, Files>, dirs: State<'_, D
     Ok(files.save_library(&dirs).await)
 }
 
+// Use the path chosen in the folder picker for labels and drag/drop.
+// Resolve it again when opening a sample. Never recurse down a symlink,
+// even one that happens to point to another approved folder.
+fn library_entries(real: &Path, dir: &Path) -> Result<Vec<Entry>> {
+    let entries = std::fs::read_dir(real).map_err(|e| describe(real, e))?;
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| describe(real, e))?;
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else { continue };
+        let is_dir = kind.is_dir();
+        if !is_dir && (!(kind.is_file() || kind.is_symlink()) || !has_ext(Path::new(&name), &AUDIO_EXT)) {
+            continue;
+        }
+        out.push(Entry { path: to_str(&dir.join(&name)), name, dir: is_dir });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn lib_list(dir: String, files: State<'_, Files>) -> Result<Vec<Entry>> {
     let real = files.in_library(&dir).ok_or("Not in a sample folder")?;
-    let entries = std::fs::read_dir(&real).map_err(|e| describe(&real, e))?;
-    Ok(entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                return None;
-            }
-            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            (is_dir || has_ext(Path::new(&name), &AUDIO_EXT)).then(|| Entry { path: to_str(&Path::new(&dir).join(&name)), name, dir: is_dir })
-        })
-        .take(3000)
-        .collect())
+    // Large sample packs can have tens of thousands of files in one
+    // folder. Leave the async runtime free for playback and MCP requests.
+    tokio::task::spawn_blocking(move || library_entries(&real, Path::new(&dir))).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn lib_read(file: String, files: State<'_, Files>) -> Result<Response> {
     let real = files.in_library(&file).filter(|p| has_ext(p, &AUDIO_EXT)).ok_or("Not an audio file in a sample folder")?;
     let meta = tokio::fs::metadata(&real).await.map_err(|e| describe(&real, e))?;
+    if !meta.is_file() {
+        return Err("That path is not a sample file".into());
+    }
     if meta.len() > MAX_SAMPLE {
         return Err("That file is too large".into());
     }
@@ -516,10 +627,34 @@ mod tests {
         assert_eq!(export_name("Song - 01 Kick.wav").as_deref(), Some("Song - 01 Kick.wav"));
         assert_eq!(export_name("../../etc/x.wav"), None);
         assert_eq!(export_name("a/b\\c.WAV").as_deref(), Some("a_b_c.wav"));
+        assert_eq!(export_name("Mix.FLAC").as_deref(), Some("Mix.flac"));
+        assert_eq!(export_name("Preview.mp3").as_deref(), Some("Preview.mp3"));
+        let unicode = export_name(&format!("{}.flac", "🎧".repeat(180))).unwrap();
+        assert!(unicode.ends_with(".flac") && unicode.len() <= 255);
         assert_eq!(export_name("run.sh"), None);
         assert_eq!(export_name(".wav"), None);
         let long = export_name(&format!("{}.wav", "x".repeat(300))).unwrap();
         assert!(long.ends_with(".wav") && long.len() == 120);
+    }
+
+    #[test]
+    fn large_sample_folders_are_complete_and_do_not_recurse_through_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for i in 0..3002 {
+            std::fs::write(root.join(format!("Kit {i}.WAV")), []).unwrap();
+        }
+        for other in [".hidden.wav", "notes.txt", "cover.png"] {
+            std::fs::write(root.join(other), []).unwrap();
+        }
+        std::fs::create_dir(root.join("Kits")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root, root.join("Loop")).unwrap();
+        let label = Path::new("Selected");
+        let list = library_entries(root, label).unwrap();
+        assert_eq!(list.len(), 3003);
+        assert!(list.iter().any(|e| e.dir && e.name == "Kits"));
+        assert!(list.iter().all(|e| Path::new(&e.path).starts_with(label)));
     }
 
     #[test]
@@ -557,14 +692,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn staged_stems_publish_after_the_whole_render_and_cancel_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Files::default();
+        let master = tmp.path().join("Master.wav");
+        let insert = tmp.path().join("01 Kick.wav");
+        std::fs::write(&master, b"old").unwrap();
+        for publish in [false, true] {
+            let batch = files.begin_export();
+            files.write_export(&master, b"new".to_vec(), Some(batch)).await.unwrap();
+            files.write_export(&insert, b"kick".to_vec(), Some(batch)).await.unwrap();
+            assert_eq!(std::fs::read(&master).unwrap(), b"old");
+            assert!(!insert.exists());
+            files.end_export(batch, publish).await.unwrap();
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), if publish { 2 } else { 1 });
+            assert!(files.end_export(batch, true).await.is_err());
+        }
+        assert_eq!(std::fs::read(&master).unwrap(), b"new");
+        assert_eq!(std::fs::read(&insert).unwrap(), b"kick");
+    }
+
+    #[tokio::test]
+    async fn a_stem_name_collision_or_failed_write_can_be_discarded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Files::default();
+        let batch = files.begin_export();
+        let out = tmp.path().join("mix.wav");
+        files.write_export(&out, b"one".to_vec(), Some(batch)).await.unwrap();
+        assert!(files.write_export(&out, b"two".to_vec(), Some(batch)).await.is_err());
+        assert!(files.write_export(&tmp.path().join("missing/stem.wav"), vec![], Some(batch)).await.is_err());
+        files.end_export(batch, false).await.unwrap();
+        assert!(files.write_export(&out, vec![], Some(batch)).await.is_err());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
     async fn saving_replaces_the_file_and_leaves_nothing_behind() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("song.osp");
-        write_file(&file, b"one").await.unwrap();
-        write_file(&file, b"two").await.unwrap();
+        write_file(&file, b"one".to_vec()).await.unwrap();
+        write_file(&file, b"two".to_vec()).await.unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
-        assert!(write_file(&tmp.path().join("missing/song.osp"), b"x").await.unwrap_err().contains("song.osp"));
+        assert!(write_file(&tmp.path().join("missing/song.osp"), b"x".to_vec()).await.unwrap_err().contains("song.osp"));
+    }
+
+    #[tokio::test]
+    async fn saves_do_not_reuse_an_existing_staging_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let existing = tmp.path().join(".song.osp.saving");
+        std::fs::write(&existing, b"another save").unwrap();
+        write_file(&tmp.path().join("song.osp"), b"mine".to_vec()).await.unwrap();
+        assert_eq!(std::fs::read(existing).unwrap(), b"another save");
+    }
+
+    #[test]
+    fn partial_writes_never_truncate_the_original() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("project.osp");
+        std::fs::write(&file, b"original").unwrap();
+        let result = replace_file(&file, |writer| {
+            writer.write_all(b"partial")?;
+            Err(io::Error::other("out of space"))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "out of space");
+        assert_eq!(std::fs::read(file).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn saving_through_a_link_preserves_the_link_and_file_mode() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("original.osp");
+        let link = tmp.path().join("link.osp");
+        symlink(&file, &link).unwrap();
+        assert!(write_file(&link, vec![1]).await.is_err());
+        std::fs::write(&file, b"one").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_file(&link, b"two".to_vec()).await.unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o640);
     }
 
     #[test]

@@ -49,7 +49,7 @@ pub fn dev_result(result: Value, harness: State<'_, Harness>) {
 
 async fn run_script(window: &WebviewWindow, source: &str) {
     let script = format!(
-        "(async () => {{ try {{ const value = await (\n{source}\n); return {{ value }}; }} catch (err) {{ return {{ error: String(err?.stack || err) }}; }} }})()
+        "(async () => {{ try {{ const value = await (\n{source}\n); return {{ value }}; }} catch (err) {{ return {{ error: [String(err), err?.stack].filter(Boolean).join('\\n') }}; }} }})()
          .then((result) => window.__TAURI__.core.invoke('dev_result', {{ result }}));"
     );
     if let Err(err) = window.eval(script) {

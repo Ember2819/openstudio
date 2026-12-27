@@ -113,7 +113,7 @@ test('song mode with nothing placed falls back to the edited pattern', () => {
   assert.equal(t.effectiveMode, 'song');
 });
 
-test('a fully muted song still falls back to the edited pattern', () => {
+test('muting the last song clip leaves silence even when the rack has notes', () => {
   const store = songStore([[0, 60]]);
   store.project.mode = 'song';
   const clip = store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 16 });
@@ -121,10 +121,16 @@ test('a fully muted song still falls back to the edited pattern', () => {
   store.emit('playlist');
   const engine = makeEngine();
   const t = new Transport(store, engine);
-  assert.equal(t.effectiveMode, 'pattern');
+  assert.equal(t.effectiveMode, 'song');
   withPlaying(t, () => {
     t.play();
-    assert.ok(noteAt(engine.calls, 60));
+    assert.equal(noteCalls(engine.calls).length, 0);
+  });
+  clip.mute = false;
+  store.project.playlist.tracks[0].mute = true;
+  withPlaying(t, () => {
+    t.play();
+    assert.equal(noteCalls(engine.calls).length, 0);
   });
 });
 
@@ -349,4 +355,177 @@ test('near-boundary notes trigger only once across adjoining windows', () => {
   const lengths = new Map();
   for (let step = 0; step < 16; step++) scheduleStep(store, engine, step, step, 1, { lengths });
   assert.deepEqual(noteCalls(engine.calls).map((c) => c[2]), spec.map(([, p]) => p));
+});
+
+test('stop, pause, seek and disarm finish held notes at the audible playhead', () => {
+  for (const finish of [(t) => t.stop(), (t) => t.pause(), (t) => t.seek(12), (t) => t.setRecording(false), (t) => t.setRecordNotes(false)]) {
+    const store = songStore();
+    const engine = makeEngine();
+    const t = new Transport(store, engine);
+    const ch = store.selectedChannel;
+    withPlaying(t, () => {
+      t.setRecording(true);
+      t.play();
+      engine.ctx.currentTime = t.queue[0].time;
+      t.recordNoteOn(ch, 60, 0.9);
+      run(t, engine, 5);
+      finish(t);
+      assert.equal(store.currentPattern.notes[ch.id][0].l, 5, String(finish));
+      assert.equal(t.openRecordNotes.size, 0);
+    });
+  }
+});
+
+test('recording measures elapsed beats through a short song loop, even after changing pattern', () => {
+  const store = songStore();
+  store.project.mode = 'song';
+  const original = store.currentPattern;
+  store.addClip({ pat: original.id, track: 0, start: 0, len: 16 });
+  store.project.loop = { start: 2, end: 6 };
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  const ch = store.selectedChannel;
+  withPlaying(t, () => {
+    t.seek(5);
+    t.setLoop(true);
+    t.setRecording(true);
+    t.play();
+    engine.ctx.currentTime = t.queue[0].time;
+    t.recordNoteOn(ch, 62, 1);
+    store.addPattern('Elsewhere');
+    run(t, engine, 7);
+    t.recordNoteOff(ch, 62);
+    assert.equal(original.notes[ch.id][0].s, 5);
+    assert.equal(original.notes[ch.id][0].l, 7);
+  });
+});
+
+test('two input sources can hold the same pitch independently while recording', () => {
+  const store = songStore();
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  const ch = store.selectedChannel;
+  withPlaying(t, () => {
+    t.setRecording(true);
+    t.play();
+    engine.ctx.currentTime = t.queue[0].time;
+    t.recordNoteOn(ch, 60, 0.8, 'keyboard');
+    run(t, engine, 1);
+    t.recordNoteOn(ch, 60, 0.8, 'midi');
+    run(t, engine, 2);
+    t.recordNoteOff(ch, 60, 'keyboard');
+    run(t, engine, 2);
+    t.recordNoteOff(ch, 60, 'midi');
+    assert.deepEqual(store.currentPattern.notes[ch.id].map((n) => n.l), [3, 4]);
+  });
+});
+
+test('a new project resets transport and recording while history preserves the playhead', () => {
+  const store = songStore();
+  const t = new Transport(store, makeEngine());
+  t.seek(77);
+  t.setLoop(true);
+  t.setRecording(true);
+  store.addPattern('P');
+  store.undo();
+  assert.equal(t.position(), 77);
+  store.resetToDefault();
+  assert.equal(t.position(), 0);
+  assert.equal(t.startStep, 0);
+  assert.equal(t.loopEnabled, false);
+  assert.equal(t.recording, false);
+});
+
+test('a seek reports one jump and cancels any scheduled loop jumps', () => {
+  const store = songStore();
+  store.project.mode = 'song';
+  const engine = makeEngine();
+  const t = new Transport(store, engine);
+  withPlaying(t, () => {
+    t.play();
+    const jumps = [];
+    t.on('jump', (j) => jumps.push(j.step));
+    t.seek(3.25);
+    run(t, engine, 1);
+    assert.deepEqual(jumps, [3.25]);
+  });
+});
+
+
+test('piano roll, rack and recording follow the same active clip, offset and solo', () => {
+  const store = songStore();
+  const t = new Transport(store, makeEngine());
+  const p = store.project, pat = store.currentPattern;
+  p.mode = 'song';
+  const a = { start: 32, len: 64, pat: pat.id, track: 0, offset: 11 };
+  const b = { start: 48, len: 64, pat: pat.id, track: 1, offset: 7 };
+  p.playlist.clips.push(a, b);
+  t.resumeStep = 63.75;
+  assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 10.75, ghost: false });
+  p.playlist.tracks[0].mute = true;
+  assert.equal(t.patternPlayhead().pos, 6.75);
+  p.playlist.tracks[0].mute = false;
+  p.playlist.tracks[1].solo = true;
+  assert.equal(t.patternPlayhead().pos, 6.75);
+  t.playing = t.recording = t.recordNotes = true;
+  t.recordNoteOn(store.selectedChannel, 61, 0.25);
+  assert.equal(pat.notes[store.selectedChannel.id][0].s, 6.75);
+  t.recordNoteOff(store.selectedChannel, 61);
+  t.resumeStep = 112;
+  assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 7, ghost: true });
+  t.recordNoteOn(store.selectedChannel, 60, 0.5);
+  assert.equal(pat.notes[store.selectedChannel.id].length, 1);
+  assert.notEqual(store.currentPattern, pat, 'outside both clips the performance has its own pattern');
+  assert.equal(store.currentPattern.notes[store.selectedChannel.id][0].p, 60);
+  assert.equal(p.playlist.clips.at(-1).start, 112);
+  assert.ok(p.playlist.tracks[p.playlist.clips.at(-1).track].solo, 'the take can be heard with the other soloed track');
+  t.recordNoteOff(store.selectedChannel, 60);
+  store.selectPattern(pat.id);
+  t.resumeStep = 2;
+  assert.equal(t.patternPlayhead().pos, 9);
+  b.mute = true;
+  assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 2, ghost: true });
+});
+
+
+test('seeking from a pattern ruler chooses an audible song instance and keeps the same loop during a scrub', () => {
+  const store = songStore(), t = new Transport(store, makeEngine());
+  const p = store.project, pat = store.currentPattern;
+  p.mode = 'song';
+  const clip = { start: 100, len: 32, offset: 4.5, track: 1, pat: pat.id };
+  p.playlist.clips.push({ ...clip, start: 4, mute: true }, clip);
+  t.seek(112.5); // local step 1 of the middle repeat
+  const anchor = t.position();
+  for (const step of [0, 12, 15.75, 0.5]) {
+    assert.equal(t.seekPattern(step, anchor), true);
+    assert.equal(t.position(), 111.5 + step);
+    assert.equal(t.patternPlayhead().pos, step);
+  }
+  clip.len = 3;
+  assert.equal(t.seekPattern(7.5), false);
+  assert.equal(t.position(), 112);
+  assert.equal(t.seekPattern(5.25), true);
+  assert.equal(t.position(), 100.75);
+  clip.offset = 0.1;
+  clip.len = 0.2;
+  assert.equal(t.seekPattern(0.3), false); // floating point subtraction must not sneak past the open end
+  clip.offset = 4;
+  clip.len = 3;
+  p.playlist.tracks[0].solo = true;
+  assert.equal(t.seekPattern(5), false);
+  p.mode = 'pattern';
+  assert.equal(t.seekPattern(5), true);
+  assert.equal(t.position(), 5);
+});
+
+test('ruler seek picks the closest repeat outside a clip, even in a very long arrangement', () => {
+  const store = songStore(), t = new Transport(store, makeEngine());
+  const p = store.project;
+  p.mode = 'song';
+  const c = { start: 0, len: 1e9, offset: 32, track: 0, pat: store.currentPattern.id };
+  p.playlist.clips.push(c, { ...c, start: 1e9 + 150, len: 8 });
+  assert.equal(t.seekPattern(5, 1e9 + 10), true);
+  assert.equal(t.position(), 1e9 - 11);
+  assert.equal(t.seekPattern(5, 1e9 + 149), true);
+  assert.equal(t.position(), 1e9 + 155);
 });

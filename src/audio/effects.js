@@ -1,4 +1,12 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { compressorMakeupDb, softLimit, kneeControl, multibandParams, createMultiband } from './compression.js';
+export { compressorMakeupDb } from './compression.js';
+import { createDelay, ECHO_STEPS } from './delay.js';
+import { EQ_TYPES, PEQ_BANDS, EQ_SLOPES, createPeq } from './equalizer.js';
+import { MIXER_TRACKS } from '../limits.js';
+import { alignLink } from './latency.js';
+import { hashSeed, rng } from '../random.js';
+
 const pct = (v) => `${Math.round(v * 100)}%`;
 
 export const EFFECT_DEFS = {
@@ -10,18 +18,19 @@ export const EFFECT_DEFS = {
       { key: 'damp', label: 'Damping', min: 0, max: 1, def: 0.45, fmt: pct },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3, fmt: pct },
     ],
-    create: (ctx, p) => createReverb(ctx, p),
+    create: (ctx, p, instance) => createReverb(ctx, p, instance),
   },
   delay: {
-    name: 'Delay',
+    name: 'Delay', view: 'delay',
     params: [
+      { key: 'sync', label: 'Timing', type: 'select', options: ['free', ...Object.keys(ECHO_STEPS)], def: 'free' },
       { key: 'time', label: 'Time', min: 20, max: 1200, def: 340, log: true, fmt: (v) => `${Math.round(v)} ms` },
       { key: 'feedback', label: 'Feedback', min: 0, max: 0.95, def: 0.4, fmt: pct },
       { key: 'tone', label: 'Tone', min: 400, max: 14000, def: 5000, log: true, fmt: (v) => `${Math.round(v)} Hz` },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3, fmt: pct },
-      { key: 'mode', label: 'Mode', type: 'select', options: ['mono', 'ping-pong'], def: 'mono' },
+      { key: 'mode', label: 'Mode', type: 'select', options: ['stereo', 'mono', 'ping-pong'], def: 'stereo' },
     ],
-    create: (ctx, p) => createDelay(ctx, p),
+    create: (ctx, p) => createDelay(ctx, p, mixer(ctx)),
   },
   distortion: {
     name: 'Distortion',
@@ -30,7 +39,7 @@ export const EFFECT_DEFS = {
       { key: 'tone', label: 'Tone', min: 500, max: 16000, def: 7000, log: true, fmt: (v) => `${Math.round(v)} Hz` },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.6, fmt: pct },
     ],
-    create: (ctx, p) => createDistortion(ctx, p),
+    create: (ctx, p, instance, delay) => createDistortion(ctx, p, delay),
   },
   chorus: {
     name: 'Chorus',
@@ -87,10 +96,13 @@ export const EFFECT_DEFS = {
   },
   limiter: {
     name: 'Limiter',
+    view: 'dynamics',
     params: [
-      { key: 'ceiling', label: 'Ceiling', min: -12, max: 0, def: -0.5, fmt: (v) => `${v.toFixed(1)} dB` },
-      { key: 'release', label: 'Release', min: 0.01, max: 1, def: 0.1, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
       { key: 'gain', label: 'Input gain', min: 0, max: 18, def: 0, fmt: (v) => `+${v.toFixed(1)} dB` },
+      { key: 'ceiling', label: 'Ceiling', min: -12, max: 0, def: -0.5, fmt: (v) => `${v.toFixed(1)} dB` },
+      { key: 'softness', label: 'Soft clip', min: 0, max: 0.8, def: 0.1, fmt: pct },
+      { key: 'attack', label: 'Attack', min: 0.0001, max: 0.1, def: 0.002, log: true, fmt: (v) => `${(v * 1000).toFixed(1)} ms` },
+      { key: 'release', label: 'Release', min: 0.01, max: 1, def: 0.1, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
     ],
     create: (ctx, p) => createLimiter(ctx, p),
   },
@@ -115,9 +127,11 @@ export const EFFECT_DEFS = {
   },
   compressor: {
     name: 'Compressor',
+    view: 'dynamics',
     params: [
       { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -20, fmt: (v) => `${v.toFixed(0)} dB` },
       { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: (v) => `${v.toFixed(1)}:1` },
+      kneeControl,
       { key: 'attack', label: 'Attack', min: 0.001, max: 0.3, def: 0.01, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
       { key: 'release', label: 'Release', min: 0.02, max: 1.2, def: 0.2, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
       { key: 'gain', label: 'Makeup', min: 0, max: 18, def: 3, fmt: (v) => `${v.toFixed(1)} dB` },
@@ -126,27 +140,25 @@ export const EFFECT_DEFS = {
   },
 };
 
-// ---------------------------------------------------------------- 7-band parametric EQ (FL's Parametric EQ 2 layout)
-export const PEQ_BANDS = [
-  { type: 'highpass', f: 20, q: 0.71, label: 'Low cut' },
-  { type: 'lowshelf', f: 90, q: 0.71, label: 'Low shelf' },
-  { type: 'peaking', f: 250, q: 1, label: 'Low mid' },
-  { type: 'peaking', f: 1000, q: 1, label: 'Mid' },
-  { type: 'peaking', f: 3500, q: 1, label: 'High mid' },
-  { type: 'highshelf', f: 8000, q: 0.71, label: 'High shelf' },
-  { type: 'lowpass', f: 20000, q: 0.71, label: 'High cut' },
-];
+// ---------------------------------------------------------------- 7-band parametric EQ
+export { PEQ_BANDS };
 const hzFmt = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} kHz` : `${Math.round(v)} Hz`);
 const dbFmt = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`;
 EFFECT_DEFS.peq = {
   name: 'Parametric EQ',
   view: 'eq',
   params: [
-    ...PEQ_BANDS.flatMap((b, i) => [
-      { key: `f${i + 1}`, label: `${b.label} freq`, min: 20, max: 20000, def: b.f, log: true, fmt: hzFmt, band: i },
-      ...(b.type === 'highpass' || b.type === 'lowpass' ? [] : [{ key: `g${i + 1}`, label: `${b.label} gain`, min: -18, max: 18, def: 0, fmt: dbFmt, band: i }]),
-      { key: `q${i + 1}`, label: `${b.label} ${b.type.endsWith('shelf') ? 'slope' : 'Q'}`, min: 0.1, max: 18, def: b.q, log: true, fmt: (v) => v.toFixed(2), band: i },
-    ]),
+    ...PEQ_BANDS.flatMap((b, i) => {
+      const n = i + 1;
+      return [
+        { key: `enabled${n}`, label: `Band ${n} enabled`, type: 'toggle', def: true },
+        { key: `type${n}`, label: `Band ${n} shape`, type: 'select', options: Object.keys(EQ_TYPES), def: b.type },
+        { key: `slope${n}`, label: `Band ${n} cut slope`, type: 'select', options: EQ_SLOPES, def: EQ_SLOPES[0] },
+        { key: `f${n}`, label: `Band ${n} frequency`, min: 20, max: 20000, def: b.f, log: true, fmt: hzFmt },
+        { key: `g${n}`, label: `Band ${n} gain`, min: -18, max: 18, def: 0, fmt: dbFmt },
+        { key: `q${n}`, label: `Band ${n} Q`, min: 0.1, max: 18, def: b.q, log: true, fmt: (v) => v.toFixed(2) },
+      ].map((m) => ({ ...m, band: i }));
+    }),
     { key: 'out', label: 'Output', min: -18, max: 18, def: 0, fmt: dbFmt },
   ],
   create: (ctx, p) => createPeq(ctx, p),
@@ -168,25 +180,23 @@ EFFECT_DEFS.gate = {
 };
 EFFECT_DEFS.multiband = {
   name: 'Multiband compressor',
+  view: 'multiband',
   params: [
     { key: 'lowX', label: 'Low / mid', min: 60, max: 1000, def: 200, log: true, fmt: hzFmt },
     { key: 'highX', label: 'Mid / high', min: 1000, max: 12000, def: 3000, log: true, fmt: hzFmt },
-    { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -24, fmt: (v) => `${v.toFixed(0)} dB` },
-    { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: (v) => `${v.toFixed(1)}:1` },
-    { key: 'attack', label: 'Attack', min: 0.001, max: 0.2, def: 0.005, log: true, fmt: (v) => `${(v * 1000).toFixed(1)} ms` },
-    { key: 'release', label: 'Release', min: 0.02, max: 1, def: 0.12, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
+    ...multibandParams,
     { key: 'low', label: 'Low gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'mid', label: 'Mid gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'high', label: 'High gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'mix', label: 'Mix', min: 0, max: 1, def: 1, fmt: pct },
   ],
-  create: (ctx, p) => createMultiband(ctx, p),
+  create: (ctx, p, instance, delay) => createMultiband(ctx, p, delay, mixer),
 };
 
 EFFECT_DEFS.sidechain = {
   name: 'Sidechain compressor',
   params: [
-    { key: 'source', label: 'Key input', type: 'track', min: 1, max: 125, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
+    { key: 'source', label: 'Key input', type: 'track', min: 1, max: MIXER_TRACKS - 1, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
     { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -30, fmt: (v) => `${v.toFixed(0)} dB` },
     { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 6, fmt: (v) => `${v.toFixed(1)}:1` },
     { key: 'depth', label: 'Max reduction', min: 0, max: 48, def: 18, fmt: (v) => `−${v.toFixed(0)} dB` },
@@ -249,7 +259,7 @@ EFFECT_DEFS.pitchcorrect = {
 EFFECT_DEFS.vocoder = {
   name: 'Vocoder',
   params: [
-    { key: 'source', label: 'Modulator (voice)', type: 'track', min: 1, max: 125, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
+    { key: 'source', label: 'Modulator (voice)', type: 'track', min: 1, max: MIXER_TRACKS - 1, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
     { key: 'formant', label: 'Formant', min: -12, max: 12, def: 0, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} st` },
     { key: 'release', label: 'Release', min: 0.005, max: 0.3, def: 0.04, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
     { key: 'sibilance', label: 'Sibilance', min: 0, max: 1, def: 0.3, fmt: pct },
@@ -275,48 +285,36 @@ export const effectMenu = (item) => Object.entries(EFFECT_GROUPS).map(([label, t
 
 export const defaultEffectParams = (type) => Object.fromEntries(EFFECT_DEFS[type].params.map((m) => [m.key, m.def]));
 
-/**
- * The makeup gain (dB) that a Web Audio DynamicsCompressorNode adds on its own: the spec makes up 0.6 × the gain it
- * takes off a full-scale signal. Effects divide it back out so their own "makeup" / "ceiling" mean what they say.
- * Mirrors the spec's static curve, including the soft-knee solve.
- */
-export function compressorMakeupDb(threshold, knee, ratio) {
-  const lin = (d) => Math.pow(10, d / 20);
-  const db = (x) => 20 * Math.log10(Math.max(1e-9, x));
-  const thr = lin(threshold);
-  const slope = 1 / ratio;
-  const kneeCurve = (x, k) => (x < thr ? x : thr + (1 - Math.exp(-k * (x - thr))) / k);
-  const slopeAt = (x, k) => {
-    if (x < thr) return 1;
-    const x2 = x * 1.001;
-    return (db(kneeCurve(x2, k)) - db(kneeCurve(x, k))) / (db(x2) - db(x));
-  };
-  const kneeThr = lin(threshold + knee);
-  let minK = 0.1;
-  let maxK = 10000;
-  let k = 5;
-  for (let i = 0; i < 15; i++) {
-    if (slopeAt(kneeThr, k) < slope) maxK = k; else minK = k;
-    k = Math.sqrt(minK * maxK);
-  }
-  const full = 1 >= kneeThr ? db(kneeCurve(kneeThr, k)) + slope * (0 - (threshold + knee)) : db(kneeCurve(1, k));
-  return -0.6 * full;
-}
-
-function mixer(ctx) {
+function mixer(ctx, dryDelay = 0) {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
   const wet = ctx.createGain();
-  input.connect(dry).connect(output);
+  alignLink(ctx, null, input, dry, dryDelay);
+  dry.connect(output);
   // up to 50% the dry signal eases off gently; beyond that it fades to nothing, so 100% is fully wet (send buses)
   const setMix = (m) => { dry.gain.value = m <= 0.5 ? 1 - m * 0.7 : 1.3 * (1 - m); wet.gain.value = m; };
   return { input, output, dry, wet, setMix };
 }
 
+// Share immutable impulse data between repeated render passes. At 96 kHz
+// an eight second stereo room occupies about 6 MiB. Bound the cache by
+// actual sample bytes and do not retain the contexts or ConvolverNodes.
+const rooms = new Map();
+const ROOM_BYTES = 24 * 1024 * 1024;
+let roomBytes = 0;
+
 /** Synthetic stereo room impulse: pre-delay, a few early reflections, then a damped exponential noise tail. */
-function impulse(ctx, rt60, damp, pre = 0.02) {
+function impulse(ctx, instance, rt60, damp, pre = 0.02) {
   const sr = ctx.sampleRate;
+  const key = [instance, sr, rt60, damp, pre].join('|');
+  if (rooms.has(key)) {
+    const buf = rooms.get(key);
+    rooms.delete(key);
+    rooms.set(key, buf);
+    return buf;
+  }
+  const random = rng(hashSeed('room:' + instance)).next;
   const len = Math.floor(sr * (rt60 + pre + 0.1));
   const buf = ctx.createBuffer(2, len, sr);
   for (let c = 0; c < 2; c++) {
@@ -327,81 +325,48 @@ function impulse(ctx, rt60, damp, pre = 0.02) {
       const t = (i - start) / sr;
       const env = Math.pow(10, (-3 * t) / rt60); // -60 dB at rt60
       const coef = 1 - damp * 0.96 * Math.min(1, 0.15 + t / rt60);
-      lp += ((Math.random() * 2 - 1) - lp) * coef;
+      lp += ((random() * 2 - 1) - lp) * coef;
       const fadeIn = Math.min(1, t / 0.012);
       d[i] = lp * env * fadeIn * 0.9;
     }
     for (let k = 0; k < 8; k++) {
-      const at = start + Math.floor((0.004 + Math.random() * 0.055) * sr);
-      if (at < len) d[at] += (Math.random() < 0.5 ? -1 : 1) * 0.5 * Math.pow(0.8, k);
+      const at = start + Math.floor((0.004 + random() * 0.055) * sr);
+      if (at < len) d[at] += (random() < 0.5 ? -1 : 1) * 0.5 * Math.pow(0.8, k);
     }
+  }
+  rooms.set(key, buf);
+  roomBytes += buf.length * 8;
+  while (roomBytes > ROOM_BYTES) {
+    const first = rooms.keys().next().value;
+    roomBytes -= rooms.get(first).length * 8;
+    rooms.delete(first);
   }
   return buf;
 }
 
-function createReverb(ctx, p) {
+function createReverb(ctx, p, instance) {
   const m = mixer(ctx);
   const conv = ctx.createConvolver();
   m.input.connect(conv).connect(m.wet).connect(m.output);
   let rebuildTimer = null;
-  const rebuild = () => { conv.buffer = impulse(ctx, p.size, p.damp, p.pre); };
+  const rebuild = () => { conv.buffer = impulse(ctx, instance, p.size, p.damp, p.pre); };
   rebuild();
   m.setMix(p.mix);
   return {
     input: m.input, output: m.output,
     set(key, v) {
+      if (p[key] === v) return;
       p[key] = v;
       if (key === 'mix') m.setMix(v);
+      else if (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) rebuild();
       else { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 120); }
     },
     dispose() { clearTimeout(rebuildTimer); },
   };
 }
 
-function createDelay(ctx, p) {
-  const m = mixer(ctx);
-  // stereo echo: delay → tone → wet, with the toned echo fed back
-  const toStereo = ctx.createGain();
-  const delay = ctx.createDelay(2);
-  const fb = ctx.createGain();
-  const tone = ctx.createBiquadFilter();
-  tone.type = 'lowpass';
-  m.input.connect(toStereo).connect(delay);
-  delay.connect(tone).connect(m.wet);
-  tone.connect(fb).connect(delay);
-  // ping-pong: the (mono) input echoes on the left, then the right, then the left …
-  const toPing = ctx.createGain();
-  toPing.channelCount = 1;
-  toPing.channelCountMode = 'explicit';
-  const dl = ctx.createDelay(2);
-  const dr = ctx.createDelay(2);
-  const toneP = ctx.createBiquadFilter();
-  toneP.type = 'lowpass';
-  const fbP = ctx.createGain();
-  const merge = ctx.createChannelMerger(2);
-  m.input.connect(toPing).connect(dl);
-  dl.connect(dr);
-  dr.connect(toneP).connect(fbP).connect(dl);
-  dl.connect(merge, 0, 0);
-  dr.connect(merge, 0, 1);
-  merge.connect(m.wet);
-  m.wet.connect(m.output);
-  const apply = () => {
-    const t = p.time / 1000;
-    const ping = p.mode === 'ping-pong';
-    delay.delayTime.value = dl.delayTime.value = dr.delayTime.value = t;
-    fb.gain.value = fbP.gain.value = p.feedback;
-    tone.frequency.value = toneP.frequency.value = p.tone;
-    toStereo.gain.value = ping ? 0 : 1;
-    toPing.gain.value = ping ? 1 : 0;
-    m.setMix(p.mix);
-  };
-  apply();
-  return { input: m.input, output: m.output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
-}
-
-function createDistortion(ctx, p) {
-  const m = mixer(ctx);
+function createDistortion(ctx, p, delay) {
+  const m = mixer(ctx, delay);
   const shaper = ctx.createWaveShaper();
   shaper.oversample = '4x';
   const pre = ctx.createGain();
@@ -443,19 +408,21 @@ function createEq(ctx, p) {
 }
 
 function createCompressor(ctx, p) {
+  const input = ctx.createGain();
   const c = ctx.createDynamicsCompressor();
-  c.knee.value = 6;
+  input.connect(c);
   const makeup = ctx.createGain();
   c.connect(makeup);
   const apply = () => {
     c.threshold.value = p.threshold;
+    c.knee.value = p.knee;
     c.ratio.value = p.ratio;
     c.attack.value = p.attack;
     c.release.value = p.release;
-    makeup.gain.value = Math.pow(10, (p.gain - compressorMakeupDb(p.threshold, 6, p.ratio)) / 20);
+    makeup.gain.value = Math.pow(10, (p.gain - compressorMakeupDb(p.threshold, p.knee, p.ratio)) / 20);
   };
   apply();
-  return { input: c, output: makeup, set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input, output: makeup, params: p, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createChorus(ctx, p) {
@@ -618,80 +585,59 @@ function createStereo(ctx, p) {
   return { input, output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
+export const MASTER_CEILING_DB = -2;
+
+// A finite compressor ratio and attack still allow very short overshoots.
+// Enforce the sample ceiling after any oversampling filters as well. The
+// three-point transfer is linear to the limit and has no processing delay.
+export function sampleCeiling(ctx, db, trim = 1) {
+  const input = ctx.createGain();
+  const output = ctx.createWaveShaper();
+  input.connect(output);
+  const set = (level) => {
+    const peak = Math.pow(10, level / 20);
+    input.gain.value = trim / peak;
+    output.curve = Float32Array.of(-peak, 0, peak);
+  };
+  set(db);
+  return { input, output, set };
+}
+
 function createLimiter(ctx, p) {
+  const input = ctx.createGain();
   const pre = ctx.createGain();
   const c = ctx.createDynamicsCompressor();
   c.knee.value = 0;
   c.ratio.value = 20;
-  c.attack.value = 0.002;
   const post = ctx.createGain();
   // a ratio-20 compressor still lets 1/20 of the overshoot through: a soft clip at the ceiling catches the rest
   const clip = ctx.createWaveShaper();
   clip.oversample = '4x';
-  pre.connect(c).connect(post).connect(clip);
-  let curveFor = null;
+  const guard = sampleCeiling(ctx, p.ceiling);
+  input.connect(pre).connect(c).connect(post).connect(clip).connect(guard.input);
+  let curveFor = p.ceiling, softness;
   const apply = () => {
     pre.gain.value = Math.pow(10, p.gain / 20);
     c.threshold.value = p.ceiling;
+    c.attack.value = p.attack;
     c.release.value = p.release;
     post.gain.value = Math.pow(10, -compressorMakeupDb(p.ceiling, 0, 20) / 20);
-    if (curveFor !== p.ceiling) {
+    if (curveFor !== p.ceiling || softness !== p.softness) {
+      if (curveFor !== p.ceiling) guard.set(p.ceiling);
+      softness = p.softness;
       curveFor = p.ceiling;
       const ceil = Math.pow(10, p.ceiling / 20);
-      const knee = ceil * 0.9;
       const N = 4096;
       const curve = new Float32Array(N);
       for (let i = 0; i < N; i++) {
         const x = (i / (N - 1)) * 2 - 1;
-        const a = Math.abs(x);
-        const y = a <= knee ? a : knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee));
-        curve[i] = Math.sign(x) * y;
+        curve[i] = Math.sign(x) * softLimit(Math.abs(x), ceil, softness);
       }
       clip.curve = curve;
     }
   };
   apply();
-  return { input: pre, output: clip, set(k, v) { p[k] = v; apply(); }, dispose() {} };
-}
-
-function createPeq(ctx, p) {
-  const input = ctx.createGain();
-  const out = ctx.createGain();
-  const filters = PEQ_BANDS.map((b) => { const f = ctx.createBiquadFilter(); f.type = b.type; return f; });
-  let node = input;
-  for (const f of filters) { node.connect(f); node = f; }
-  node.connect(out);
-  // what the EQ window draws: a spectrum of the output
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 8192;
-  analyser.smoothingTimeConstant = 0.8;
-  out.connect(analyser);
-  const apply = () => {
-    filters.forEach((f, i) => {
-      const n = i + 1;
-      f.frequency.value = p[`f${n}`];
-      f.Q.value = p[`q${n}`];
-      if (p[`g${n}`] !== undefined) f.gain.value = p[`g${n}`];
-    });
-    out.gain.value = Math.pow(10, p.out / 20);
-  };
-  apply();
-  return {
-    input, output: out, analyser,
-    /** Summed response (dB) of every band at `freqs` (Float32Array, Hz). */
-    response(freqs, bands = filters.map((_, i) => i)) {
-      const mag = new Float32Array(freqs.length);
-      const phase = new Float32Array(freqs.length);
-      const total = new Float32Array(freqs.length).fill(p.out);
-      for (const i of bands) {
-        filters[i].getFrequencyResponse(freqs, mag, phase);
-        for (let k = 0; k < freqs.length; k++) total[k] += 20 * Math.log10(Math.max(1e-6, mag[k]));
-      }
-      return total;
-    },
-    set(k, v) { p[k] = v; apply(); },
-    dispose() {},
-  };
+  return { input, output: guard.output, params: p, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createAnalyzer(ctx, p) {
@@ -706,7 +652,13 @@ function createAnalyzer(ctx, p) {
 // ---------------------------------------------------------------- envelope-follower effects (AudioWorklet)
 const worklets = new WeakMap(); // context -> Promise (module loaded)
 
-/** Load the dynamics worklet into a context (once). Engines call it at start; offline renders await it. */
+// Offline chains only incur a worklet thread when a connected effect
+// requested one during construction. Live sessions preload it for previews.
+export function pendingEffectWorklets(ctx) {
+  return worklets.get(ctx) ?? Promise.resolve(true);
+}
+
+/** Load the dynamics worklet into a context once. */
 export function loadEffectWorklets(ctx) {
   if (!worklets.has(ctx)) {
     const p = ctx.audioWorklet ? ctx.audioWorklet.addModule(new URL('./dynamics-worklet.js', import.meta.url)).then(() => true, (err) => { console.error('Effect worklet failed to load', err); return false; }) : Promise.resolve(false);
@@ -863,40 +815,7 @@ function createShaper(ctx, p) {
   };
 }
 
-/** Three bands split by Linkwitz-Riley crossovers, each through its own compressor, then summed. */
-function createMultiband(ctx, p) {
-  const m = mixer(ctx);
-  const lr = (type) => { const a = ctx.createBiquadFilter(); const b = ctx.createBiquadFilter(); a.type = b.type = type; a.Q.value = b.Q.value = Math.SQRT1_2; a.connect(b); return [a, b]; };
-  const [lowA, lowB] = lr('lowpass');
-  const [midHpA, midHpB] = lr('highpass');
-  const [midLpA, midLpB] = lr('lowpass');
-  const [highA, highB] = lr('highpass');
-  const comps = [0, 1, 2].map(() => { const c = ctx.createDynamicsCompressor(); c.knee.value = 6; return c; });
-  const gains = [0, 1, 2].map(() => ctx.createGain());
-  m.input.connect(lowA); lowB.connect(comps[0]);
-  m.input.connect(midHpA); midHpB.connect(midLpA); midLpB.connect(comps[1]);
-  m.input.connect(highA); highB.connect(comps[2]);
-  comps.forEach((c, i) => c.connect(gains[i]).connect(m.wet));
-  m.wet.connect(m.output);
-  const apply = () => {
-    lowA.frequency.value = lowB.frequency.value = midHpA.frequency.value = midHpB.frequency.value = p.lowX;
-    midLpA.frequency.value = midLpB.frequency.value = highA.frequency.value = highB.frequency.value = Math.max(p.highX, p.lowX * 1.5);
-    for (const c of comps) {
-      c.threshold.value = p.threshold;
-      c.ratio.value = p.ratio;
-      c.attack.value = p.attack;
-      c.release.value = p.release;
-    }
-    // no automatic makeup: below the threshold the bands sum back to the input; the band gains are the makeup
-    const auto = compressorMakeupDb(p.threshold, 6, p.ratio);
-    [p.low, p.mid, p.high].forEach((db, i) => { gains[i].gain.value = Math.pow(10, (db - auto) / 20); });
-    m.setMix(p.mix);
-  };
-  apply();
-  return { input: m.input, output: m.output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
-}
-
-export function createEffect(ctx, type, params) {
+export function createEffect(ctx, type, params, instance = '', delay = 0) {
   const def = EFFECT_DEFS[type];
-  return def.create(ctx, { ...defaultEffectParams(type), ...params });
+  return def.create(ctx, { ...defaultEffectParams(type), ...params }, instance, delay);
 }

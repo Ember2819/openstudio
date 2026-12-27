@@ -5,6 +5,62 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 
 ## [Unreleased]
 
+## [2.2.0]
+
+### Added
+- **Ctrl+K** finds commands, shortcuts and project items. The Browser searches nested sample folders
+  and previews waveforms. Drag the divider to resize the rack and Playlist together.
+- A song overview, adjustable playback scrolling, selection zoom and keyboard navigation in the editors.
+  Draw, paint, slip, split and trim clips, repeat song sections or make a single copy independent.
+- Piano roll scale snapping for drawing and live input, editable ghosts, exact note properties,
+  a resizable event lane and previews for quantizing, strumming, arpeggios and other note tools.
+- Inline automation editing, a dedicated curve editor and adjustable segment shapes.
+- Two banks of drum pads with velocity layers, choke groups, MIDI learn and per-pad outputs.
+  Map multisamples by pitch and velocity, edit a copy of a waveform and save instrument presets.
+- Count-in, wait for input, punch recording, loop takes and phrase-by-phrase comping.
+  **Recover played notes** keeps up to 30 minutes or 50,000 instrument notes in memory by default.
+  Switch it off in **Tools**. The log clears on project changes and exit.
+- Tap tempo and audio tempo detection. Fit a trimmed clip to the song or set the project tempo from it.
+- Searchable mixer routing, linked fader edits, sidechain inputs, slot blend controls, delay
+  compensation, A/B effect settings and Auto Mix previews with level matching.
+- A seven-band parametric EQ, tempo-synced delay, compressor and limiter history, independent
+  multiband dynamics and factory presets across all 22 processors.
+- Range and tail controls for audio exports, 24-bit WAV and FLAC, dither and staged stem exports.
+- Crash recovery per session and optional local backup history. Open a backup as an unsaved copy.
+- Open zipped FL Studio projects, choose an arrangement and relink missing samples. Plugin settings
+  and automation clips stay in the original. Later meter changes appear as markers.
+- **Settings → Agents** shows the local MCP address, setup prompts, activity and access controls.
+  **Edit** is the default. **Inspect** permits project queries and measurements. **Paused** blocks
+  live reads and calls. Launch with `--no-mcp` to turn off the listener.
+- MCP resources, review prompts, selection and workspace queries, revision-checked batch previews,
+  paged results, sample and arrangement editing, and optional stereo WAV excerpts from renders.
+
+### Changed
+- The Mixer and Playlist each support 500 destinations. Long step grids, mixer banks and Playlist
+  headers build the visible controls and a small buffer around them.
+- Playback can resume held instruments on seeks. Range renders include sustained notes and use
+  the project tempo map. Each clip can follow its lane or choose its own mixer output.
+- Saves stage a replacement before changing the original. Project loads and multi-step edits
+  validate their changes before publishing them. Undo restores sample bank membership.
+- The MCP server supports per-request discovery and earlier handshakes. Disconnects cancel pending
+  work. The stdio bridge preserves request IDs and avoids retrying a write with an unknown outcome.
+
+### Fixed
+- Protected unsaved work during overlapping saves, imports, recording shutdown and recovery.
+- Kept independent MIDI ports, channels, repeated strikes and sustain pedals separate. Preserved
+  program changes, markers, quiet notes, pickups and trailing rests during import.
+- Corrected fractional clip timing, reversed trims, crossfades, tempo changes, automation boundaries,
+  solo paths, mono levels and the alignment of parallel mixer paths and stems.
+- Preserved the end of stereo audio clips when the last source stops with audio still waiting
+  in the mixer's compensation delay.
+- Prevented runaway delay feedback, removed gain from neutral multiband crossovers and caught
+  short peaks at the limiter ceiling. **Existing mixes using these effects may sound different.**
+- Recovered from invalid saved theme colors, tiling shortcuts and window placements on startup.
+- Stopped the shortcut editor from recording the next key after leaving Settings. Added lookup
+  by command or shortcut in **Settings → Keys** and preserved numeric keypad + bindings.
+- Kept cancelled renders, stale selections and provisional agent edits from replacing newer work.
+- Switching MCP access now cancels queued edits together with the active request.
+
 ## [2.1.0]
 
 ### Added

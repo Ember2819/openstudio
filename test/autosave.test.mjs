@@ -2,10 +2,12 @@
 // (project saved or replaced), failed writes, and recovery — all against a fake IndexedDB and fake timers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createActions } from '../src/actions.js';
+import { backupRecord, listBackups, readBackup, removeBackup, writeBackup, AUTO_COUNT } from '../src/backupstore.js';
 import { Store } from '../src/state.js';
 import { installAutosave } from '../src/autosave.js';
 
-const KEY = 'current';
+const KEY = 'current'; // legacy recovery key
 
 /**
  * A tiny in-memory IndexedDB that behaves like the real one where autosave cares:
@@ -46,6 +48,7 @@ function fakeIndexedDB() {
     resume: () => { paused = false; queueMicrotask(pump); },
     fail: (err) => { failNext = err; },
     pendingCount: () => queue.length,
+    current: () => [...data].find(([key]) => key.startsWith('openstudio-recovery-'))?.[1],
     stats: () => ({ done: doneCount, puts: putCount }),
     get: (key) => data.get(key),
     has: (key) => data.has(key),
@@ -65,7 +68,7 @@ function fakeIndexedDB() {
               },
               put: (value, key) => {
                 const r = mkRequest();
-                ops.push(() => { data.set(key, structuredClone(value)); putCount++; r.result = key; r.onsuccess?.(r); });
+                ops.push(() => { data.set(key, structuredClone(value)); if (key !== 'backup-index') putCount++; r.result = key; r.onsuccess?.(r); });
                 return r;
               },
               delete: (key) => {
@@ -74,7 +77,7 @@ function fakeIndexedDB() {
                 return r;
               },
             });
-            const t = { error: null, oncomplete: null, onerror: null, onabort: null, objectStore };
+            const t = { abort() { t.error = new Error('aborted'); }, error: null, oncomplete: null, onerror: null, onabort: null, objectStore };
             queue.push(async () => {
               if (failNext !== undefined) {
                 t.error = failNext;
@@ -112,19 +115,21 @@ function edit(store) {
   store.toggleStep(store.currentPattern, id, store.currentPattern.notes[id]?.length ?? 0, true);
 }
 
-function setup(t) {
+function setup(t, options) {
   const fake = fakeIndexedDB();
   globalThis.indexedDB = fake;
   t.mock.timers.enable({ apis: ['setInterval'] });
   const warn = t.mock.method(console, 'warn', () => {});
-  const error = t.mock.method(console, 'error', () => {});
   const store = new Store();
-  const autosave = installAutosave({ store, transport: { stop() {} } });
-  return { fake, store, autosave, warn, error };
+  const autosave = installAutosave({ store, transport: { stop() {} } }, options);
+  return { fake, store, autosave, warn };
 }
 
-function installFor(store, confirmDialog) {
-  return installAutosave({ store, transport: { stop() {} } }, { confirmDialog });
+function installFor(store, choose, notify) {
+  const app = { store, transport: { stop() {} } };
+  app.actions = createActions(app);
+  app.autosave = installAutosave(app, { choose, notify });
+  return app.autosave;
 }
 
 test('an interval tick writes dirty work once, with the project, samples, name and file path', async (t) => {
@@ -134,7 +139,7 @@ test('an interval tick writes dirty work once, with the project, samples, name a
   t.mock.timers.tick(30000);
   await settle();
 
-  const rec = fake.get(KEY);
+  const rec = fake.current();
   assert.ok(rec, 'the record is there');
   assert.equal(typeof rec.project, 'string');
   assert.equal(rec.project, store.snapshot());
@@ -163,7 +168,7 @@ test('a clean start writes nothing', async (t) => {
   const { fake } = setup(t);
   t.mock.timers.tick(30000);
   await settle();
-  assert.equal(fake.has(KEY), false);
+  assert.equal(!!fake.current(), false);
 });
 
 test('an edit made while a write is in flight is saved right after it, not a full interval later', async (t) => {
@@ -180,7 +185,25 @@ test('an edit made while a write is in flight is saved right after it, not a ful
   await settle();
 
   assert.equal(fake.stats().puts, 2, 'both the in-flight write and the follow-up ran');
-  assert.equal(fake.get(KEY).project, store.snapshot(), 'the record holds the newest state');
+  assert.equal(fake.current().project, store.snapshot(), 'the record holds the newest state');
+});
+
+test('a flush during a slow autosave waits for the newly requested snapshot', async (t) => {
+  const { fake, store, autosave } = setup(t);
+  fake.pause();
+  edit(store);
+  const first = autosave.save();
+  edit(store);
+  let finished = false;
+  const latest = autosave.flush().then(() => { finished = true; });
+  await settle();
+  assert.equal(finished, false);
+  assert.equal(fake.pendingCount(), 1);
+  fake.resume();
+  await latest;
+  assert.equal(fake.current().project, store.snapshot());
+  assert.equal(fake.stats().puts, 2);
+  await first;
 });
 
 test('a record discarded while its write is in flight (project saved or replaced) stays gone and does not block the next save', async (t) => {
@@ -195,15 +218,15 @@ test('a record discarded while its write is in flight (project saved or replaced
   assert.equal(fake.pendingCount(), 2);
   fake.resume();
   await settle();
-  assert.equal(fake.has(KEY), false, 'the finishing write did not resurrect the record');
+  assert.equal(!!fake.current(), false, 'the finishing write did not resurrect the record');
 
   // the project is dirty again with the same content (e.g. the user undid back past the save):
   // the record must be written even though the write that was discarded had the same snapshot
   store.dirty = true;
   autosave.save();
   await settle();
-  assert.equal(fake.has(KEY), true, 'a fresh record is written');
-  assert.equal(fake.get(KEY).project, store.snapshot());
+  assert.equal(!!fake.current(), true, 'a fresh record is written');
+  assert.equal(fake.current().project, store.snapshot());
 });
 
 test('saving a project clears the record and a clean store writes nothing after it', async (t) => {
@@ -211,12 +234,12 @@ test('saving a project clears the record and a clean store writes nothing after 
   edit(store);
   t.mock.timers.tick(30000);
   await settle();
-  assert.equal(fake.has(KEY), true);
+  assert.equal(!!fake.current(), true);
 
   store.dirty = false; // what a save does before announcing it (state.js / actions.js)
   store.emit('project-saved');
   await settle();
-  assert.equal(fake.has(KEY), false);
+  assert.equal(!!fake.current(), false);
 
   t.mock.timers.tick(30000);
   await settle();
@@ -230,7 +253,7 @@ test('a failed write keeps the work unsaved, warns with an Error, and retries on
   fake.fail(new Error('disk full'));
   t.mock.timers.tick(30000);
   await settle();
-  assert.equal(fake.has(KEY), false);
+  assert.equal(!!fake.current(), false);
   assert.ok(warn.mock.calls.some((c) => c.arguments[0] === 'Autosave failed' && c.arguments[1] instanceof Error));
 
   // a full disk aborts the transaction without an error event: the rejection must still be an Error
@@ -238,14 +261,14 @@ test('a failed write keeps the work unsaved, warns with an Error, and retries on
   edit(store);
   t.mock.timers.tick(30000);
   await settle();
-  assert.equal(fake.has(KEY), false);
+  assert.equal(!!fake.current(), false);
   assert.ok(warn.mock.calls.every((c) => c.arguments[1] instanceof Error), 'no null is warned about');
 
   // the work is not lost: the next tick writes it
   t.mock.timers.tick(30000);
   await settle();
-  assert.equal(fake.has(KEY), true);
-  assert.equal(fake.get(KEY).project, store.snapshot());
+  assert.equal(!!fake.current(), true);
+  assert.equal(fake.current().project, store.snapshot());
 });
 
 test('flush writes unsaved work at once, and nothing when the project is clean', async (t) => {
@@ -257,10 +280,10 @@ test('flush writes unsaved work at once, and nothing when the project is clean',
   edit(store);
   autosave.flush();
   await settle();
-  assert.equal(fake.get(KEY).project, store.snapshot());
+  assert.equal(fake.current().project, store.snapshot());
 });
 
-test('recovery loads the record, keeps the file path and samples, and marks the project unsaved', async (t) => {
+test('recovery opens an unsaved copy with original samples and keeps the source file path on the backup', async (t) => {
   const { fake } = setup(t);
   const source = new Store();
   source.project.name = 'Night Song';
@@ -276,43 +299,49 @@ test('recovery loads the record, keeps the file path and samples, and marks the 
 
   let asked = null;
   const store = new Store();
-  const autosave = installFor(store, async (title, message, ok) => {
-    asked = { title, message, ok };
-    return true;
+  const autosave = installFor(store, async (_app, api, [item], startup) => {
+    asked = { item, startup };
+    return item;
   });
   await autosave.offerRecovery();
-
-  assert.equal(asked.title, 'Recover unsaved work?');
-  assert.match(asked.message, /Night Song/);
+  assert.ok(asked.startup);
+  assert.equal(asked.item.name, 'Night Song');
+  assert.equal(asked.item.filePath, '/music/night-song.osp');
   assert.equal(store.dirty, true, 'the recovered work is still unsaved');
-  assert.equal(store.filePath, '/music/night-song.osp');
+  assert.equal(store.filePath, null);
+  assert.equal(fake.has(KEY), true);
   assert.equal(JSON.stringify(store.project), JSON.stringify(source.project));
   const s = store.samples.get(sampleId);
   assert.equal(s.name, 'kick.wav');
   assert.equal(s.data.byteLength, 8);
 });
 
-test('declining recovery clears the record and leaves the store alone', async (t) => {
+test('dismissing recovery keeps the record available in File without prompting on every restart', async (t) => {
   const { fake } = setup(t);
   fake.data.set(KEY, { time: 1700000000000, name: 'x', filePath: null, project: new Store().snapshot(), samples: [] });
   const store = new Store();
-  const autosave = installFor(store, async () => false);
+  let prompts = 0;
+  const autosave = installFor(store, async () => { prompts++; return null; });
   await autosave.offerRecovery();
   await settle();
-  assert.equal(fake.has(KEY), false, 'the record is gone');
+  await autosave.offerRecovery();
+  assert.equal(prompts, 1);
+  assert.equal(fake.has(KEY), true);
+  assert.equal((await autosave.list())[0].offered, true);
   assert.equal(store.dirty, false);
   assert.equal(store.project.channels.length, 4, 'nothing was loaded');
 });
 
-test('a record that no longer parses is discarded instead of asked about again', async (t) => {
-  const { fake, error } = setup(t);
+test('a damaged record stays available and reports the failure without replacing the current project', async (t) => {
+  const { fake } = setup(t);
   fake.data.set(KEY, { time: 1700000000000, name: 'x', filePath: null, project: '{oops', samples: [] });
   const store = new Store();
-  const autosave = installFor(store, async () => true);
+  let warning;
+  const autosave = installFor(store, async (_app, api, [item]) => item, (message) => { warning = message; });
   await autosave.offerRecovery();
   await settle();
-  assert.equal(error.mock.calls.some((c) => c.arguments[0] === 'Could not recover autosave'), true);
-  assert.equal(fake.has(KEY), false);
+  assert.match(warning, /could not open backup/i);
+  assert.equal(fake.get(KEY).project, '{oops');
   assert.equal(store.dirty, false);
   assert.equal(store.project.channels.length, 4);
 });
@@ -323,10 +352,10 @@ test('recovery still loads the text-form records written by an older version', a
   source.project.name = 'Old Song';
   fake.data.set(KEY, { time: 1700000000000, name: 'Old Song', filePath: '/x/old.osp', text: source.serialize() });
   const store = new Store();
-  const autosave = installFor(store, async () => true);
+  const autosave = installFor(store, async (_app, api, [item]) => item);
   await autosave.offerRecovery();
   assert.equal(store.project.name, 'Old Song');
-  assert.equal(store.filePath, '/x/old.osp');
+  assert.equal(store.filePath, null);
   assert.equal(store.dirty, true);
 });
 
@@ -338,4 +367,161 @@ test('with no record there is nothing to offer', async (t) => {
   await autosave.offerRecovery();
   assert.equal(asked, 0);
   assert.equal(fake.has(KEY), false);
+});
+
+test('each window has its own recovery, and a stale directory entry cannot erase a replacement', async (t) => {
+  const { store, autosave } = setup(t);
+  const secondStore = new Store();
+  const second = installFor(secondStore, async () => null);
+  edit(store);
+  edit(secondStore);
+  secondStore.project.name = 'Other window';
+  await Promise.all([autosave.save(), second.save()]);
+  const all = await listBackups();
+  assert.equal(all.length, 2);
+  const old = all.find((r) => r.name === 'Other window');
+  assert.equal((await autosave.list()).length, 1, 'the live local session is hidden');
+  edit(secondStore);
+  await second.save();
+  await assert.rejects(readBackup(old), /changed/);
+  await assert.rejects(removeBackup(old), /changed/);
+  await autosave.discard();
+  const rows = await listBackups();
+  assert.equal(rows.length, 1);
+  assert.equal((await readBackup(rows[0])).project, secondStore.snapshot());
+  await second.discard();
+  assert.deepEqual(await listBackups(), []);
+});
+
+test('a changed sample bank is saved even when notes, mixer and project text are unchanged', async (t) => {
+  const { store, autosave, fake } = setup(t);
+  edit(store);
+  const id = store.addSample('take.wav', new Uint8Array([1, 2]).buffer);
+  await autosave.save();
+  const snap = store.snapshot();
+  store.samples.set(id, { name: 'replacement.wav', data: new Uint8Array([3, 4]).buffer });
+  assert.equal(store.snapshot(), snap);
+  await autosave.save();
+  assert.equal(fake.stats().puts, 2);
+  assert.deepEqual(new Uint8Array(fake.current().samples[0].data), new Uint8Array([3, 4]));
+  store.samples.get(id).buffer = { duration: 1 };
+  await autosave.save();
+  assert.equal(fake.stats().puts, 2);
+});
+
+test('a failed write warns once, clears on success, and never replaces the last good snapshot', async (t) => {
+  const messages = [];
+  const { store, autosave, fake } = setup(t, { notify: (msg) => messages.push(msg) });
+  edit(store);
+  await autosave.save();
+  const original = fake.current();
+  edit(store);
+  for (let i = 0; i < 2; i++) {
+    fake.fail(new Error('quota'));
+    await autosave.save();
+    assert.match(autosave.error, /save your project/i);
+    assert.equal(fake.current(), original);
+  }
+  assert.equal(messages.length, 1);
+  await autosave.save();
+  assert.equal(autosave.error, '');
+  assert.equal(fake.current().project, store.snapshot());
+});
+
+test('a late recovery read never replaces a project opened or edited at startup', async (t) => {
+  const { fake } = setup(t);
+  fake.data.set(KEY, backupRecord(new Store()));
+  const store = new Store();
+  let asked = false;
+  const autosave = installFor(store, () => { asked = true; });
+  for (const act of [() => store.resetToDefault(), () => edit(store)]) {
+    fake.pause();
+    const pending = autosave.offerRecovery();
+    await settle();
+    act();
+    fake.resume();
+    await pending;
+  }
+  assert.equal(asked, false);
+  assert.equal(store.dirty, true);
+  assert.equal((await autosave.list())[0].offered, undefined);
+});
+
+test('automatic history is optional, skips unchanged work and never evicts kept or recovery copies', async (t) => {
+  let now = 500;
+  const { autosave, store } = setup(t, { now: () => now });
+  edit(store);
+  const copy = await autosave.keep('Original');
+  const snap = store.snapshot();
+  await autosave.save();
+  now += 600000;
+  assert.equal(autosave.minutes, 0);
+  await autosave.save();
+  assert.equal((await listBackups()).length, 2);
+  autosave.setMinutes(5);
+  assert.throws(() => autosave.setMinutes(1), /interval/);
+  now += 300000;
+  await autosave.save();
+  now += 300000;
+  await autosave.save();
+  assert.equal((await listBackups()).length, 3);
+  for (let i = 0; i < AUTO_COUNT + 2; i++) {
+    now += 300000;
+    store.project.name = 'Take ' + i;
+    await autosave.save();
+  }
+  const all = await listBackups();
+  const auto = all.filter((r) => r.kind === 'auto');
+  assert.equal(auto.length, AUTO_COUNT);
+  assert.equal(auto.at(-1).name, 'Take 2');
+  assert.equal(all.length, AUTO_COUNT + 2);
+  assert.equal((await readBackup(copy)).project, snap);
+  await autosave.discard();
+  assert.equal((await listBackups()).length, AUTO_COUNT + 1);
+  await autosave.remove(copy);
+  assert.equal((await listBackups()).length, AUTO_COUNT);
+});
+
+test('history respects its byte budget and refuses oversized automatic records without losing older copies', async (t) => {
+  const { store } = setup(t);
+  // Only the byteLength field is needed to exercise the directory accounting.
+  const rec = (mib) => ({ ...backupRecord(store), samples: [{ data: { byteLength: mib * 1024 * 1024 } }] });
+  await writeBackup('one', rec(180), 'auto');
+  await writeBackup('two', rec(95), 'auto');
+  assert.deepEqual((await listBackups()).map((r) => r.key), ['two']);
+  assert.throws(() => writeBackup('three', rec(260), 'auto'), /256 MiB/);
+  assert.deepEqual((await listBackups()).map((r) => r.key), ['two']);
+});
+
+test('full storage can block the prompt acknowledgement without blocking recovery itself', async (t) => {
+  const { fake } = setup(t);
+  const source = new Store();
+  source.project.name = 'Before the crash';
+  fake.data.set(KEY, backupRecord(source));
+  const store = new Store();
+  const api = installFor(store, async (app, owner, [selected]) => {
+    fake.fail(new Error('quota'));
+    return selected;
+  });
+  await api.offerRecovery();
+  await settle();
+  assert.equal(store.project.name, source.project.name);
+  assert.equal(store.dirty, true);
+  assert.equal(fake.has(KEY), true);
+});
+
+test('a project switch while a backup picker is open wins over the stale request', async (t) => {
+  const { fake } = setup(t);
+  fake.data.set(KEY, backupRecord(new Store()));
+  const current = new Store();
+  let warning;
+  const api = installFor(current, async (app, owner, [selected]) => {
+    current.resetToDefault();
+    current.project.name = 'New project';
+    return selected;
+  }, (msg) => { warning = msg; });
+  await api.browse();
+  assert.equal(current.project.name, 'New project');
+  assert.match(warning, /active project changed/i);
+  assert.equal(current.dirty, false);
 });

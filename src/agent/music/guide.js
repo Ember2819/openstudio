@@ -1,12 +1,12 @@
-// The producer's handbook served by the songwriting_guide tool. Written for an agent that cannot listen: it says
-// what to do, in what order, with which tools, and what "good" looks like in numbers.
+// The producer's handbook served by the songwriting_guide tool.
 
 export const GUIDE_TOPICS = ['workflow', 'harmony', 'melody', 'rhythm', 'arrangement', 'sound', 'mixing', 'checklist'];
 
 const WORKFLOW = `# Making a song that sounds finished
 
-You cannot hear, so lean on the tools that know music: they keep notes in key, voice chords smoothly, write grooves with
-accents and fills, and measure the result. Work in this order and re-check after each step.
+Use the tools to check harmony, timing and levels. For a short listening example, clients with audio support can
+request render_audio with "audioPreview":{"seconds":4}. Ask only for the part the user wants to share. The steps
+below describe one workflow for a new song.
 
 1. **Decide** style, key, tempo and mood before touching notes. music_theory kind "styles" lists what each style needs.
    Pick a key that suits the mood (minor = dark / tense / emotional, major = bright / open) and a progression to match
@@ -51,7 +51,7 @@ const MELODY = `# Melody
 
 const RHYTHM = `# Rhythm and groove
 
-- 16 steps per bar, 4 per beat. Kick on beats 1 and 3 (or all four for dance music), snare / clap on 2 and 4 (beat 3 for half-time trap).
+- In 4/4 there are 16 steps per bar, 4 per beat. Kick on beats 1 and 3 (or all four for dance music), snare / clap on 2 and 4 (beat 3 for half-time trap).
 - Hats carry the feel: accent the off-beats, vary velocity (loud 0.9, medium 0.65, soft 0.35). Identical velocities sound like a machine.
 - Add ghost notes (very quiet snare hits between backbeats) for funk, hip-hop, lo-fi, dnb: compose does it through "variation".
 - Swing (set_project swing 0–1) shifts every second 16th later: 0.15–0.3 for hip-hop / lo-fi / funk, 0 for dance.

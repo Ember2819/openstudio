@@ -1,0 +1,36 @@
+.backup-dialog { width: 556px; }
+.backup-dialog .modal-title { padding: 16px 18px 0; font-size: 16px; }
+.backup-dialog .modal-body { padding: 5px 18px 0; gap: 9px; }
+.backup-dialog > .modal-buttons { display: none; }
+.backup-dialog .modal-body > * { flex: none; }
+.backup-dialog .modal-buttons { padding: 12px 0 15px; border-top: 1px solid var(--line-soft); }
+.bk-intro, .bk-status { color: var(--text-2); }
+.bk-status.error, .bk-delete:hover { color: var(--red); }
+.bk-settings { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 1px; flex-wrap: wrap; }
+.bk-settings label, .bk-keep { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.bk-settings select, .bk-keep { height: 27px; }
+.bk-keep .ico { width: 13px; }
+.bk-list, .bk-empty { background: var(--inset); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.bk-list { position: relative; max-height: min(270px, 35vh); overflow-y: auto; }
+.bk-list:focus-visible { outline: none; border-color: var(--accent); }
+.bk-empty { padding: 28px 16px; text-align: center; color: var(--text-dim); }
+.bk-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) 90px 72px; align-items: center; gap: 9px; padding: 7px 12px; min-height: 50px; color: var(--text-2); }
+.bk-row + .bk-row { border-top: 1px solid var(--line-soft); }
+.bk-row:hover { background: var(--hover); }
+.bk-row[aria-selected=true] { background: var(--accent-dim); box-shadow: inset 3px 0 var(--accent); }
+.bk-row .ico { width: 15px; color: var(--text-dim); }
+.bk-row[aria-selected=true] .ico, .bk-row[data-kind=recovery] .bk-kind { color: var(--accent); }
+.bk-name { display: flex; flex-direction: column; }
+.bk-name b { font-weight: 600; color: var(--text-bright); }
+.bk-name > *, .bk-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bk-name span, .bk-path, .bk-note, .bk-size { color: var(--text-dim); font-size: 11px; }
+.bk-kind, .bk-size { text-align: right; }
+.bk-size { font-variant-numeric: tabular-nums; }
+.bk-path:empty { display: none; }
+.bk-path { margin-top: -4px; }
+.bk-note { margin-top: -6px; }
+.bk-delete { margin-right: auto; }
+@media (max-width: 520px) {
+  .bk-row { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 6px; padding-inline: 8px; }
+  .bk-size { display: none; }
+}

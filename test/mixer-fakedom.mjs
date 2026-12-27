@@ -58,7 +58,7 @@ export class FakeNode {
   set textContent(v) { counters.textWrites++; this.replaceChildren(new FakeText(v)); }
   set innerHTML(v) { this.replaceChildren(); if (/</.test(v)) this.append(new FakeNode('svg')); }
   get clientHeight() { return this.layoutHeight; }
-  get clientWidth() { return 70; }
+  get clientWidth() { return this.layoutWidth ?? 70; }
   get scrollWidth() { return 70; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 70, bottom: this.layoutHeight, width: 70, height: this.layoutHeight }; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
@@ -72,6 +72,12 @@ export class FakeNode {
       node.parentNode = this;
       this.childNodes.push(node);
     }
+  }
+  insertBefore(node, ref) {
+    if (!ref) return this.append(node);
+    node.parentNode?.removeChild(node);
+    node.parentNode = this;
+    this.childNodes.splice(this.childNodes.indexOf(ref), 0, node);
   }
   prepend(...nodes) { const rest = this.childNodes.splice(0); this.append(...nodes, ...rest); }
   removeChild(n) { const k = this.childNodes.indexOf(n); if (k >= 0) this.childNodes.splice(k, 1); n.parentNode = null; }
@@ -146,7 +152,7 @@ export function installFakeDom() {
     IntersectionObserver: class {
       constructor(cb) { this.cb = cb; pending.intersection.push(this); this.els = []; }
       observe(el) { this.els.push(el); }
-      unobserve() {}
+      unobserve(el) { this.els = this.els.filter((x) => x !== el); }
       /** Report which observed elements are in view. */
       report(inView) { this.cb(this.els.map((el) => ({ target: el, isIntersecting: inView(el) }))); }
     },

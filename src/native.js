@@ -13,7 +13,7 @@ const send = (cmd, data, meta) => call(cmd, toBytes(data), { headers: { 'x-meta'
 
 const listen = (fn) => Object.assign(new tauri.Channel(), { onmessage: fn });
 
-/** An opened project: { path, kind: 'osp', text } or { path, kind: 'flp', data }. */
+/** OSP provides text. FL Studio projects and zipped packages use raw bytes. */
 async function readProject(res) {
   if (!res) return null;
   const data = await call('file_read', { path: res.path });
@@ -21,15 +21,45 @@ async function readProject(res) {
 }
 
 /** One file after the other, so a project with hundreds of samples does not read them all at once. */
-async function readSamples(list) {
+async function readSamples(list, optional = false) {
   const out = [];
-  for (const { ref, name, path } of list) out.push({ ref, name, data: await call('file_read', { path }) });
+  // A native grant is single-use. Several references in an FLP may lead to the same
+  // local file, so retain the reference for each channel but read the bytes once.
+  const resolved = new Map();
+  for (const { ref, name, path } of list) {
+    if (!resolved.has(path)) {
+      try { resolved.set(path, await call('file_read', { path })); }
+      catch (err) {
+        if (!optional) throw err;
+        resolved.set(path, null); // importFlp includes the reference in its missing-samples report
+      }
+    }
+    const data = resolved.get(path);
+    if (data) out.push({ ref, name, path, data });
+  }
   return out;
 }
 
-const byName = (a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1);
+// Native temporary files keep large renders off the JS heap. Only publish after
+// every stem has been encoded, including when the user cancels between passes.
+async function exportBatch(run) {
+  const batch = await call('export_begin');
+  let result;
+  try {
+    result = await run(batch);
+  } catch (err) {
+    await call('export_end', { batch, publish: false });
+    throw err;
+  }
+  await call('export_end', { batch, publish: true });
+  return result;
+}
+
+const fileOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a, b) => (a.dir === b.dir ? fileOrder.compare(a.name, b.name) || a.name.localeCompare(b.name) : a.dir ? -1 : 1);
 
 if (tauri) {
+  const jobs = new Map();
   window.studioAPI = {
     testRun: !!window.__OPENSTUDIO__?.testRun,
     saveProject: ({ text, ...meta }) => send('project_save', text, meta),
@@ -40,9 +70,10 @@ if (tauri) {
       clear: () => call('recent_clear'),
     },
     openSamples: () => call('sample_open').then(readSamples),
-    flpSamples: (paths) => call('flp_samples', { paths }).then(readSamples),
+    flpSamples: (paths) => call('flp_samples', { paths }).then((list) => readSamples(list, true)),
     writeFile: ({ data, ...meta }) => send('file_write', data, meta),
     pickFolder: (opts) => call('dir_pick', opts),
+    exportBatch,
     writeInFolder: ({ data, ...meta }) => send('dir_write', data, meta),
     library: {
       folders: () => call('lib_folders'),
@@ -67,17 +98,43 @@ if (tauri) {
     },
     copyText: (text) => call('clipboard_write', { text }),
     setTitle: (title) => call('window_title', { title }),
+    watchClose: (fn) => call('window_watch_close', { onRequest: listen(fn) }),
+    requestClose: () => call('window_request_close'),
+    exit: () => call('window_exit'),
     /** MIDI input: resolves to the devices; `onEvent` gets { type: 'message', id, data } and { type: 'devices', devices }. */
     openMidi: (onEvent) => call('midi_open', { onEvent: listen(onEvent) }),
     // MCP (src/agent): the native side hosts the server, the page owns the project and runs the tools
     agent: {
       info: () => call('agent_info'),
-      register: (tools, handler) => call('agent_register', {
-        tools,
-        onCall: listen(async ({ id, name, args }) => call('agent_result', { id, result: await handler(name, args) })),
-      }),
+      setAccess: (access, previous) => {
+        // Native cancels one request per message. Finishing the active job
+        // can run the next queued edit between those messages, so abort the
+        // whole queue in this turn, before any of its promises can resume.
+        const update = call('agent_set_access', { access });
+        if (access !== previous) for (const job of jobs.values()) job.abort();
+        return update;
+      },
+      register: (tools, handler, activity) => {
+        const onCall = listen(async ({ type, id, name, args, status, access }) => {
+          if (type === 'activity') { activity({ id, name, status }); return; }
+          if (type === 'cancel') { jobs.get(id)?.abort(); jobs.delete(id); return; }
+          if (type !== 'run') return;
+          const controller = new AbortController();
+          jobs.set(id, controller);
+          let result;
+          try { result = await handler(name, args, controller.signal, access); }
+          catch (err) { result = { ok: false, error: err?.message || 'The request failed.' }; }
+          // A client that disconnected needs no reply. For a local abort
+          // still answer in case the native mode change itself failed.
+          if (!jobs.delete(id)) return;
+          if (controller.signal.aborted) result = { ok: false, error: 'Request cancelled because MCP access changed.' };
+          await call('agent_result', { id, result });
+        });
+        return call('agent_register', { tools, onCall });
+      },
       readFile: (path) => call('agent_read_file', { path }),
-      writeFile: (path, data) => send('agent_write_file', data, { path }),
+      exportBatch,
+      writeFile: (path, data, batch) => send('agent_write_file', data, { path, batch }),
     },
   };
 

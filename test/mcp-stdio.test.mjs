@@ -81,3 +81,106 @@ test('a dead upstream answers each request with an error and the bridge still ex
   assert.notEqual(code, 'still-running', 'the bridge must exit when stdin closes');
   upstream.close();
 });
+
+async function bridge(t, handle, args = []) {
+  const upstream = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    handle(req, res, JSON.parse(body));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + upstream.address().port + '/mcp';
+  const child = spawn(process.execPath, ['scripts/mcp-stdio.mjs', '--url', url, ...args], {
+    cwd: root, env: { ...process.env, OPENSTUDIO_APP: '/does-not-exist-in-this-test/openstudio', OPENSTUDIO_MCP_TIMEOUT_MS: '1800' },
+  });
+  let out = '';
+  let err = '';
+  child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+  child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
+  const done = new Promise((resolve) => child.on('close', resolve));
+  t.after(() => { child.kill('SIGKILL'); upstream.closeAllConnections(); upstream.close(); });
+  return {
+    send(msg) { child.stdin.write(JSON.stringify(msg) + '\n'); },
+    async finish() {
+      child.stdin.end();
+      assert.equal(await done, 0, err);
+      return { replies: out.split('\n').filter(Boolean).map((s) => JSON.parse(s)), err };
+    },
+  };
+}
+
+test('the bridge mirrors modern metadata and encoded tool names into HTTP headers', { timeout: 10000 }, async (t) => {
+  const seen = [];
+  const io = await bridge(t, (req, res, msg) => {
+    seen.push(req.headers);
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { resultType: 'complete' } }));
+  });
+  const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+  io.send({ jsonrpc: '2.0', id: 'test', method: 'tools/call', params: { name: 'écho', _meta } });
+  const { replies } = await io.finish();
+  assert.equal(replies[0]?.id, 'test');
+  assert.equal(seen[0]['mcp-protocol-version'], '2026-07-28');
+  assert.equal(seen[0]['mcp-method'], 'tools/call');
+  assert.equal(seen[0]['mcp-name'], '=?base64?' + Buffer.from('écho').toString('base64') + '?=');
+});
+
+test('responses cut off after headers and missing batch results each get an ID-matched error', { timeout: 10000 }, async (t) => {
+  const io = await bridge(t, (req, res, msg) => {
+    if (Array.isArray(msg)) {
+      res.end(JSON.stringify([{ jsonrpc: '2.0', id: 'b', result: {} }]));
+    } else {
+      res.writeHead(200, { 'Content-Length': '200' });
+      res.write('{"jsonrpc":"2.0"');
+      setTimeout(() => res.destroy(), 50);
+    }
+  });
+  const request = (id) => ({ jsonrpc: '2.0', id, method: 'ping' });
+  io.send(request(1));
+  io.send([request('b'), request('c')]);
+  const { replies } = await io.finish();
+  assert.equal(replies.length, 3);
+  for (const id of [1, 'c']) assert.equal(replies.find((r) => r.id === id)?.error.code, -32603);
+  assert.deepEqual(replies.find((r) => r.id === 'b').result, {});
+});
+
+test('an interrupted edit cannot be replayed through --launch', { timeout: 10000 }, async (t) => {
+  let edits = 0;
+  const io = await bridge(t, (req, res) => { edits++; res.destroy(); }, ['--launch']);
+  io.send({ jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'add_channel' } });
+  const { replies, err } = await io.finish();
+  assert.equal(edits, 1);
+  assert.equal(replies[0]?.id, 19);
+  assert.doesNotMatch(err, /starting it/);
+  assert.match(replies[0].error.message, /check.*project|may have/i);
+});
+
+test('cancelling an in-flight stdio request disconnects its HTTP response without cancelling other calls', { timeout: 10000 }, async (t) => {
+  let ready;
+  const started = new Promise((resolve) => { ready = resolve; });
+  let closed = false;
+  const io = await bridge(t, (req, res, msg) => {
+    if (msg.id === 'busy') {
+      res.on('close', () => { closed = true; });
+      ready();
+    } else if (msg.id) {
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }));
+    } else {
+      res.writeHead(202).end();
+    }
+  });
+  io.send({ jsonrpc: '2.0', id: 'busy', method: 'tools/call', params: { name: 'render_audio' } });
+  await started;
+  io.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'busy' } });
+  io.send({ jsonrpc: '2.0', id: 'next', method: 'ping' });
+  const { replies } = await io.finish();
+  assert.deepEqual(replies.map((r) => r.id), ['next']);
+  assert.ok(closed);
+});
+
+test('a large final reply is flushed intact when the client closes its input', { timeout: 10000 }, async (t) => {
+  const text = '🎹'.repeat(120000);
+  const io = await bridge(t, (req, res, msg) => res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { text } })));
+  io.send({ jsonrpc: '2.0', id: 15, method: 'tools/list' });
+  const { replies } = await io.finish();
+  assert.equal(replies[0].result.text.length, text.length);
+});
