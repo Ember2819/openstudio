@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { mixerRouteItems } from './routemenu.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { promptDialog, formDialog, messageDialog } from './dialog.js';
-import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups, remapGroups } from '../playlistops.js';
+import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups } from '../playlistops.js';
 import { guessLoopBpm } from '../audio/stretch.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor } from './snap.js';
@@ -14,7 +14,10 @@ import { T, appearance } from '../theme.js';
 import { drawWaveform } from './peaks.js';
 import { curveAt, describeTarget } from '../automation.js';
 import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
-import { clipBounds } from '../clipedit.js';
+import { keymap } from '../keymap.js';
+import { MAX_STEP } from '../timeline.js';
+import { showToast } from './toast.js';
+import { clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, trimClip } from '../clipedit.js';
 import { fitSelection, laneHeight, overviewScale, playlistGrid, MIN_SCALE, MAX_SCALE } from './playlistview.js';
 
 const RULER_H = 26;
@@ -22,14 +25,15 @@ const CLIP_HEAD = 17;
 const TRACK_COLORS = ['#7d3672', '#6a7b8b', '#638a6d', '#547b78', '#7c5769', '#8e7068', '#6c4f85', '#628986', '#8b7464'];
 
 const TOOLS = [
-  ['draw', 'pencil', 'Draw — click to place the selected pattern, drag to move or resize, drag across to paint'],
-  ['delete', 'eraser', 'Delete — click or drag over clips to remove them'],
-  ['mute', 'mute', 'Mute — click a clip to mute it'],
-  ['slice', 'slice', 'Slice — click a clip to cut it in two'],
-  ['select', 'select', 'Select — drag a box around clips (Ctrl for a temporary select tool)'],
+  ['draw', 'pencil', 'P', 'Draw', 'Place one pattern · Drag to move or trim · Shift-drag to copy'],
+  ['paint', 'paint', 'B', 'Paint', 'Drag left or right to repeat the pattern in empty spaces'],
+  ['delete', 'eraser', 'D', 'Delete', 'Drag over clips to remove them'],
+  ['mute', 'mute', 'T', 'Mute', 'Drag over clips to mute or unmute each once'],
+  ['slip', 'slip', 'S', 'Slip', 'Drag the source inside the clip without moving its edges'],
+  ['slice', 'slice', 'C', 'Slice', 'Cut a clip or drag across tracks · Shift for a diagonal cut'],
+  ['select', 'select', 'E', 'Select', 'Drag around clips · Ctrl with any tool · Shift to extend'],
 ];
 
-const mod = (a, n) => ((a % n) + n) % n;
 const typeOf = (c) => c.type || 'pattern';
 
 export function createPlaylist(app) {
@@ -52,16 +56,19 @@ export function createPlaylist(app) {
   let session = store.session;
 
   // ---------------------------------------------------------------- layout
-  const toolBtns = TOOLS.map(([id, ico, tip]) => {
-    const b = h('button', { class: 'tbtn', 'data-hint': tip, onClick: () => { S.tool = id; refreshTools(); } }, icon(ico));
-    b._id = id;
-    return b;
-  });
-  const refreshTools = () => toolBtns.forEach((b) => {
-    b.classList.toggle('on', b._id === S.tool);
-    b.setAttribute('aria-pressed', String(b._id === S.tool));
-  });
-  refreshTools();
+  const toolBtns = TOOLS.map(([id, ico, key, name, tip]) => h('button', {
+    class: 'tbtn', 'data-tool': id, 'aria-label': name, 'data-hint': `${name} (${key} with typing piano off) — ${tip}`,
+    onClick: () => chooseTool(id),
+  }, icon(ico), h('span', {}, name)));
+  function chooseTool(id) {
+    S.tool = id;
+    for (const b of toolBtns) {
+      const active = b.dataset.tool === id;
+      b.classList.toggle('on', active);
+      b.setAttribute('aria-pressed', String(active));
+    }
+  }
+  chooseTool(S.tool);
   const zoomOut = h('button', { class: 'tbtn', 'data-hint': 'Zoom out (Page Down)', onClick: () => zoom(1 / 1.3) }, icon('minus'));
   const zoomIn = h('button', { class: 'tbtn', 'data-hint': 'Zoom in (Page Up)', onClick: () => zoom(1.3) }, icon('plus'));
   const fit = h('button', { class: 'tbtn pl-fit', 'data-hint': 'Fit song · Shift-click to fit selected clips · Right-click for zoom options',
@@ -81,7 +88,7 @@ export function createPlaylist(app) {
   const selPat = h('div', { class: 'pl-selpat', 'data-hint': 'The selected pattern is placed when you click with the draw tool' }, icon('pattern'), selPatLabel);
 
   const toolbar = h('div', { class: 'pr-toolbar' },
-    h('div', { class: 'tb-group' }, toolBtns),
+    h('div', { class: 'tb-group pl-tools', role: 'group', 'aria-label': 'Playlist tools' }, toolBtns),
     h('div', { class: 'pr-sep' }),
     createSnapSelect(app),
     h('div', { class: 'pr-sep' }),
@@ -339,6 +346,17 @@ export function createPlaylist(app) {
       drawClip(ctx, c, x, y + 1, w, trackHeight - 2, px, patInfo, gw);
     }
 
+    if (drag?.type === 'slice') {
+      const x = drag.at * px - sx;
+      const end = drag.end * px - sx;
+      const down = drag.track <= drag.to;
+      const y0 = (drag.track + (down ? 0 : 1)) * trackHeight - sy;
+      const y1 = (drag.to + (down ? 1 : 0)) * trackHeight - sy;
+      ctx.strokeStyle = T.selLine;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(end, y1); ctx.stroke();
+      ctx.lineWidth = 1;
+    }
     if (S.band) {
       const b = S.band;
       const x = Math.min(b.x0, b.x1) - sx, y = Math.min(b.y0, b.y1) - sy;
@@ -643,14 +661,52 @@ export function createPlaylist(app) {
     emitPlaylist();
   }
 
-  function muteAt(hit) {
-    if (!hit || drag.done.has(hit.id)) return;
+  // A pointer event can skip over an entire short clip. Sweep the segment
+  // between events and visit each crossed clip just once per gesture.
+  function sweep(hits) {
+    const touched = hits.filter((c) => c && !drag.done.has(c.id));
+    if (!touched.length) return;
     beginDragEdit();
-    hit.mute = !hit.mute;
-    drag.done.add(hit.id);
+    for (const c of touched) {
+      drag.done.add(c.id);
+      if (drag.type === 'mute') c.mute = !c.mute;
+      else S.selection.delete(c.id);
+    }
+    if (drag.type === 'delete') store.project.playlist.clips = clips().filter((c) => !drag.done.has(c.id));
     invalidate();
   }
 
+  function paint(a, b) {
+    const { track, start, len, patId } = drag;
+    const positions = paintStarts(clips(), track, start, len, a, b);
+    if (!positions.length) return;
+    beginDragEdit();
+    for (const pos of positions) S.selection.add(placeClip(patId, track, pos, len).id);
+    updateSpacer();
+    invalidate();
+  }
+
+  function startMove(list, step, track, extra = {}) {
+    return { type: 'move', anchor: step, anchorTrack: track, bounds: clipBounds(list),
+      orig: list.map((c) => ({ c, start: c.start, track: c.track })), ...extra };
+  }
+
+  function cutLine(cut) {
+    const lo = Math.min(cut.track, cut.to), hi = Math.max(cut.track, cut.to);
+    const targets = clips().filter((c) => c.track >= lo && c.track <= hi);
+    const selected = [];
+    for (const c of targets) {
+      const f = cut.track === cut.to ? 0 : (c.track - cut.track) / (cut.to - cut.track);
+      const at = cut.at + (cut.end - cut.at) * f;
+      if (at <= c.start + 1e-6 || at >= c.start + c.len - 1e-6) continue;
+      if (!selected.length) beginDragEdit();
+      const right = sliceClip(store, c, at);
+      if (right) selected.push(right.id);
+    }
+    if (selected.length) S.selection = new Set(selected);
+  }
+
+  let pointer;
   scroller.addEventListener('contextmenu', (e) => e.preventDefault());
   scroller.addEventListener('pointerdown', (e) => {
     if (drag || (e.button !== 0 && e.button !== 2) || onScrollbar(e)) return;
@@ -668,46 +724,45 @@ export function createPlaylist(app) {
     }
     if (e.button === 2) tool = 'delete';
     else if (e.ctrlKey || e.metaKey) tool = 'select';
-    scroller.setPointerCapture(e.pointerId);
+    pointer = e.pointerId;
+    scroller.setPointerCapture(pointer);
 
-    if (tool === 'delete') {
-      drag = { type: 'erase' };
-      eraseAt(step, track);
-      return;
-    }
-    if (tool === 'mute') {
-      drag = { type: 'mute', done: new Set() };
-      muteAt(hit);
+    if (tool === 'delete' || tool === 'mute') {
+      drag = { type: tool, done: new Set(), point: { step, row: w.y / trackHeight } };
+      sweep([hit]);
       return;
     }
     if (tool === 'slice') {
+      const at = snapRound(step, sz);
+      drag = { type: 'slice', at, end: at, track, to: track };
+      invalidate();
+      return;
+    }
+    if (tool === 'slip') {
       if (!hit) return;
-      const at = snapRound(step, sz || 1);
-      if (at <= hit.start + 0.99 || at >= hit.start + hit.len - 0.99) return;
-      store.checkpoint();
-      const type = typeOf(hit);
-      const into = at - hit.start;
-      const offset = type === 'pattern' ? mod(hit.offset + into, patLen(hit.pat)) : (hit.offset || 0) + into;
-      // the second half is a `{ ...hit }` clone: it keeps the clip's group, so a sliced grouped clip still moves as one
-      const second = { ...hit, id: store.uid(), start: at, len: hit.start + hit.len - at, offset };
-      hit.len = into;
-      clips().push(second);
-      emitPlaylist(); invalidate();
+      if (!S.selection.has(hit.id)) selectClip(hit);
+      const sel = clips().filter((c) => S.selection.has(c.id));
+      drag = { type: 'slip', anchor: step, orig: sel.map((c) => ({ c, base: { ...c } })) };
       return;
     }
 
     if (hit) {
-      if (!S.selection.has(hit.id)) {
+      const wasSelected = S.selection.has(hit.id);
+      if (e.shiftKey && tool !== 'select') {
+        // Shift-click toggles selection. Wait for movement before creating a copy.
+        const list = wasSelected ? clips().filter((c) => S.selection.has(c.id)) : groupOf(store, hit);
+        drag = startMove(list, step, track, { copy: true, toggle: hit.id });
+        return;
+      }
+      if (!wasSelected) {
         if (!e.shiftKey) selectClip(hit);
         else S.selection.add(hit.id);
       } else if (e.shiftKey) { S.selection.delete(hit.id); invalidate(); return; }
       const sel = clips().filter((c) => S.selection.has(c.id));
       const edge = tool === 'draw' || tool === 'select' ? edgeOf(hit, step) : null;
       if (edge) {
-        drag = { type: edge === 'left' ? 'resize-left' : 'resize-right', anchor: step, orig: sel.map((c) => ({ c, start: c.start, len: c.len, offset: c.offset })) };
-      } else {
-        drag = { type: 'move', anchor: step, anchorTrack: track, orig: sel.map((c) => ({ c, start: c.start, track: c.track })) };
-      }
+        drag = { type: 'resize', side: edge, anchor: step, orig: sel.map((c) => ({ c, base: { ...c } })) };
+      } else drag = startMove(sel, step, track);
       invalidate();
       return;
     }
@@ -720,15 +775,20 @@ export function createPlaylist(app) {
       return;
     }
 
-    // draw: place the selected pattern and allow painting copies by dragging right
     S.selection.clear();
-    store.checkpoint();
     const patId = store.project.selected.pattern;
     const len = patLen(patId);
-    const start = Math.max(0, snapFloor(step, sz || 1));
+    const start = Math.max(0, snapFloor(step, sz));
+    if (start + len > MAX_STEP) return;
+    if (tool === 'paint') {
+      drag = { type: 'paint', track, patId, len, start, min: 0, max: 0 };
+      paint(0, 0);
+      return;
+    }
+    store.checkpoint();
     const c = placeClip(patId, track, start, len);
     S.selection.add(c.id);
-    drag = { type: 'paint', changed: true, track, patId, len, next: start + len };
+    drag = startMove([c], step, track, { changed: true });
     updateSpacer();
     emitPlaylist(); invalidate();
   });
@@ -740,48 +800,51 @@ export function createPlaylist(app) {
       if (onScrollbar(e)) return;
       const hit = clipAt(step, trackAt(w.y));
       const edge = hit && (S.tool === 'draw' || S.tool === 'select') ? edgeOf(hit, step) : null;
-      scroller.style.cursor = edge ? 'ew-resize' : hit ? (S.tool === 'slice' ? 'col-resize' : 'grab') : 'crosshair';
+      const cursor = { delete: 'crosshair', mute: 'pointer', slice: 'col-resize', slip: hit ? 'ew-resize' : 'default' };
+      scroller.style.cursor = cursor[S.tool] ?? (edge ? 'ew-resize' : hit ? 'grab' : 'crosshair');
       return;
     }
+    if (e.pointerId !== pointer) return;
     const sz = e.altKey ? 0 : snap();
     if (drag.type === 'move') {
-      let ds = snapRound(step - drag.anchor, sz);
-      ds = Math.max(ds, -Math.min(...drag.orig.map((o) => o.start)));
-      const dt = clamp(trackAt(w.y) - drag.anchorTrack, -Math.min(...drag.orig.map((o) => o.track)), PLAYLIST_TRACKS - 1 - Math.max(...drag.orig.map((o) => o.track)));
+      const { start, end, top, bottom } = drag.bounds;
+      const ds = clamp(snapRound(step - drag.anchor, sz), -start, MAX_STEP - end);
+      const dt = clamp(trackAt(w.y) - drag.anchorTrack, -top, PLAYLIST_TRACKS - bottom);
       if (ds === (drag.ds ?? 0) && dt === (drag.dt ?? 0)) return;
       beginDragEdit();
+      if (drag.copy) {
+        const copies = copyClips(store, drag.orig.map((o) => o.c), 0);
+        drag.orig.forEach((o, i) => { o.c = copies[i]; });
+        S.selection = new Set(copies.map((c) => c.id));
+        drag.copy = false;
+      }
       drag.ds = ds; drag.dt = dt;
       for (const o of drag.orig) { o.c.start = o.start + ds; o.c.track = o.track + dt; }
       updateSpacer();
-    } else if (drag.type === 'resize-right') {
-      const ds = step - drag.anchor;
-      for (const o of drag.orig) {
-        const len = Math.max(sz || 0.25, snapRound(o.len + ds, sz || 0.25));
-        if (o.c.len === len) continue;
+    } else if (drag.type === 'resize') {
+      const ds = snapRound(step - drag.anchor, sz);
+      for (const { c, base } of drag.orig) {
+        const next = trimClip(store, base, drag.side, ds);
+        if (c.start === next.start && c.len === next.len) continue;
         beginDragEdit();
-        o.c.len = len;
+        Object.assign(c, next);
       }
       updateSpacer();
-    } else if (drag.type === 'resize-left') {
-      const ds = step - drag.anchor;
-      for (const o of drag.orig) {
-        const type = typeOf(o.c);
-        const lowest = type === 'pattern' ? 0 : Math.max(0, o.start - (o.offset || 0));
-        const newStart = clamp(snapRound(o.start + ds, sz || 0.25), lowest, o.start + o.len - (sz || 0.25));
-        if (o.c.start === newStart) continue;
+    } else if (drag.type === 'slip') {
+      const ds = snapRound(drag.anchor - step, sz);
+      for (const { c, base } of drag.orig) {
+        const offset = slipOffset(store, base, ds, transport.songTempo);
+        if (offset === c.offset) continue;
         beginDragEdit();
-        const d = newStart - o.start;
-        o.c.start = newStart;
-        o.c.len = o.len - d;
-        if (type === 'pattern') o.c.offset = mod(o.offset + d, patLen(o.c.pat));
-        else o.c.offset = Math.max(0, (o.offset || 0) + d);
+        c.offset = offset;
       }
+    } else if (drag.type === 'slice') {
+      drag.to = trackAt(w.y);
+      drag.end = e.shiftKey && drag.to !== drag.track ? snapRound(step, sz) : drag.at;
     } else if (drag.type === 'paint') {
-      while (step >= drag.next && drag.next < totalSteps()) {
-        if (!clipAt(drag.next + 0.01, drag.track)) { beginDragEdit(); const c = placeClip(drag.patId, drag.track, drag.next, drag.len); S.selection.add(c.id); }
-        drag.next += drag.len;
-      }
-      updateSpacer();
+      const index = Math.floor((step - drag.start) / drag.len);
+      if (index < drag.min) { paint(index, drag.min - 1); drag.min = index; }
+      if (index > drag.max) { paint(drag.max + 1, index); drag.max = index; }
     } else if (drag.type === 'band') {
       S.band.x1 = w.x; S.band.y1 = w.y;
       const x0 = Math.min(S.band.x0, S.band.x1) / pxStep(), x1 = Math.max(S.band.x0, S.band.x1) / pxStep();
@@ -794,16 +857,23 @@ export function createPlaylist(app) {
         if (!drag.single && c.group != null) groups.add(c.group);
       }
       if (groups.size) for (const c of clips()) if (groups.has(c.group)) S.selection.add(c.id);
-    } else if (drag.type === 'erase') {
-      eraseAt(step, trackAt(w.y));
-    } else if (drag.type === 'mute') {
-      muteAt(clipAt(step, trackAt(w.y)));
+    } else if (drag.type === 'delete' || drag.type === 'mute') {
+      const point = { step, row: w.y / trackHeight };
+      sweep(sweptClips(clips(), drag.point, point));
+      drag.point = point;
     }
     invalidate();
   });
 
-  const endDrag = () => {
-    if (!drag) return;
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== pointer) return;
+    if (e.type === 'pointerup') {
+      if (drag.type === 'slice') cutLine(drag);
+      if (drag.copy && !drag.changed) {
+        if (S.selection.has(drag.toggle)) S.selection.delete(drag.toggle);
+        else S.selection.add(drag.toggle);
+      }
+    }
     drag = null;
     S.band = null;
     invalidate();
@@ -937,30 +1007,26 @@ export function createPlaylist(app) {
     store.emit('playlist');
   }
 
+  function copyTo(list, steps, tracks = 0) {
+    // A pattern, sample or automation may have gone away since Copy.
+    const missing = list.some((c) => typeOf(c) === 'pattern' ? !store.pattern(c.pat)
+      : typeOf(c) === 'auto' ? !store.automation(c.autoId) : !store.samples.has(c.sampleId));
+    if (missing) { showToast('A clip source was removed. Copy the clips again.'); return; }
+    let made;
+    try { made = store.transaction(() => copyClips(store, list, steps, tracks)); }
+    catch (err) { showToast(err.message); return; }
+    S.selection = new Set(made.map((c) => c.id));
+    store.emit('playlist');
+  }
+
   /** Copy the selected clips right after the selection (Ctrl+B). */
   function duplicateSelection() {
     const sel = clips().filter((c) => S.selection.has(c.id));
     if (!sel.length) return;
-    store.checkpoint();
-    const start = Math.min(...sel.map((c) => c.start));
-    const end = Math.max(...sel.map((c) => c.start + c.len));
-    const q = snap() || 1;
-    const span = Math.max(q, Math.ceil((end - start) / q - 1e-6) * q);
-    S.selection.clear();
-    const made = [];
-    for (const c of sel) made.push(store.addClip({ ...c, id: undefined, start: c.start + span }));
-    remapGroups(made, store); // the copies stay grouped together, but no longer move with the originals
-    for (const c of made) S.selection.add(c.id);
-    store.emit('playlist');
-  }
-
-  function eraseAt(step, track) {
-    const hit = clipAt(step, track);
-    if (!hit) return;
-    beginDragEdit();
-    store.project.playlist.clips = clips().filter((c) => c !== hit);
-    S.selection.delete(hit.id);
-    invalidate();
+    const { start, end } = clipBounds(sel);
+    const q = snap();
+    const span = q ? Math.max(q, Math.ceil((end - start) / q - 1e-6) * q) : end - start;
+    copyTo(sel, span);
   }
 
   const wheelZoom = (e) => {
@@ -1092,6 +1158,11 @@ export function createPlaylist(app) {
       else fitView(e.code !== 'Digit4');
       return;
     }
+    if (!ctrl && !e.altKey && !e.shiftKey && !app.ui.typingPiano && !e.isComposing && !keymap.capturing) {
+      const key = e.key.toUpperCase();
+      const tool = TOOLS.find(([, , letter]) => letter === key);
+      if (tool && !keymap.map().has(key)) { handled(); chooseTool(tool[0]); return; }
+    }
     const sel = clips().filter((c) => S.selection.has(c.id));
     const removeSelection = () => { store.project.playlist.clips = clips().filter((c) => !S.selection.has(c.id)); S.selection.clear(); store.emit('playlist'); };
     if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -1106,25 +1177,16 @@ export function createPlaylist(app) {
     } else if (ctrl && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x')) {
       if (!sel.length) return;
       handled();
-      const minS = Math.min(...sel.map((c) => c.start));
-      const minT = Math.min(...sel.map((c) => c.track));
-      S.clipboard = sel.map((c) => ({ ...c, start: c.start - minS, track: c.track - minT })); // group ids ride along; pasting remaps them
+      const { start, top } = clipBounds(sel);
+      S.clipboard = structuredClone(sel).map((c) => ({ ...c, start: c.start - start, track: c.track - top }));
       if (e.key.toLowerCase() === 'x') { store.checkpoint(); removeSelection(); }
     } else if (ctrl && e.key.toLowerCase() === 'v') {
       if (!S.clipboard.length) return;
       handled();
-      store.checkpoint();
       const at = snapFloor(transport.playing || transport.mode === 'song' ? transport.position() : scroller.scrollLeft / pxStep(), BAR());
-      const baseTrack = Math.floor(scroller.scrollTop / trackHeight);
-      S.selection.clear();
-      const made = [];
-      for (const c of S.clipboard) {
-        const n = store.addClip({ ...c, id: undefined, start: c.start + at, track: clamp(c.track + baseTrack, 0, PLAYLIST_TRACKS - 1) });
-        made.push(n);
-        S.selection.add(n.id);
-      }
-      remapGroups(made, store); // pasted clips keep their grouping among themselves, apart from the copied ones
-      store.emit('playlist');
+      const limit = PLAYLIST_TRACKS - clipBounds(S.clipboard).bottom;
+      const track = clamp(Math.floor(scroller.scrollTop / trackHeight), 0, limit);
+      copyTo(S.clipboard, at, track);
     } else if (ctrl && e.key.toLowerCase() === 'b') {
       handled();
       duplicateSelection();
@@ -1148,6 +1210,7 @@ export function createPlaylist(app) {
     pruneGroups(store);
     S.selection.clear();
     S.band = drag = null;
+    if (pointer != null && scroller.hasPointerCapture(pointer)) scroller.releasePointerCapture(pointer);
     if (session !== store.session) {
       session = store.session;
       S.clipboard.length = 0;

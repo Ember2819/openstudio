@@ -53,5 +53,72 @@
   s.resetToDefault();
   key('v', 'KeyV', { ctrlKey: true });
   ok('clipboard cannot paste unresolved pattern IDs from another project', !s.project.playlist.clips.length);
+  // Synthetic events have no system pointer to capture. Exercise the same
+  // WebView handlers and coordinate transforms with deterministic paths.
+  grid.setPointerCapture = () => {};
+  const pointer = (type, step, lane, options) => {
+    const rect = grid.getBoundingClientRect();
+    grid.dispatchEvent(new PointerEvent('pointer' + type, {
+      bubbles: true, cancelable: true, pointerId: 45, button: 0,
+      clientX: rect.left + step * scale() - grid.scrollLeft, clientY: rect.top + (lane + 0.55) * row() - grid.scrollTop, ...options,
+    }));
+  };
+  const gesture = (x, y, end, lane, options = {}) => {
+    pointer('down', x, y, options);
+    pointer('move', end, lane, options);
+    pointer('up', end, lane, options);
+  };
+  const tool = () => q('.pl-tools [aria-pressed=true]').dataset.tool;
+  const clips = () => s.project.playlist.clips;
+  const positions = () => clips().map((c) => c.start).sort((a, b) => a - b).join(',');
+  await settle();
+  a.ui.snap = 'step';
+  key('@', 'Digit2', { shiftKey: true });
+  key('b', 'KeyB');
+  window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyB', key: 'b' }));
+  ok('typing piano reserves unmodified letters', tool() === 'draw');
+  document.querySelector('.typing-piano').click();
+  gesture(4.25, 0, 36.25, 1);
+  ok('Draw repositions a single new clip', clips().length === 1 && clips()[0].track === 1 && positions() === '36');
+  s.undo();
+  ok('one undo removes the entire draw gesture', !clips().length);
+
+  key('b', 'KeyB');
+  ok('typing piano off enables the Paint shortcut', tool() === 'paint');
+  gesture(48.25, 0, 1, 0);
+  ok('Paint fills skipped cells on a backwards drag', positions() === '0,16,32,48');
+  key('t', 'KeyT');
+  pointer('down', 2, 0);
+  pointer('move', 60, 0);
+  pointer('move', 1, 0);
+  pointer('up', 1, 0);
+  ok('Mute applies once per crossed clip on a return pass', clips().length === 4 && clips().every((c) => c.mute));
+  s.undo();
+  key('d', 'KeyD');
+  gesture(1, 0, 60, 0);
+  ok('a quick Delete gesture removes even the skipped clips', !clips().length);
+  s.undo();
+  key('p', 'KeyP');
+  gesture(8, 0, 8, 1, { shiftKey: true });
+  ok('Shift-drag copies the selected clip to another lane', clips().length === 5 && clips().at(-1).track === 1);
+  key('s', 'KeyS');
+  gesture(8, 1, 6, 1);
+  ok('Slip moves content while preserving both edges', clips().at(-1).offset === 2 && clips().at(-1).start === 0 && clips().at(-1).len === 16);
+  key('c', 'KeyC');
+  gesture(5, 0, 7, 1, { shiftKey: true });
+  ok('diagonal slice cuts both tracks at distinct points', clips().length === 7 &&
+    clips().some((c) => c.track === 0 && c.start === 5 && c.offset === 5) &&
+    clips().some((c) => c.track === 1 && c.start === 7 && c.offset === 9));
+  s.undo();
+  ok('slicing across tracks is a single undo', clips().length === 5);
+  pointer('down', 5, 0);
+  pointer('cancel', 5, 0);
+  ok('pointer cancellation drops a pending slice', clips().length === 5);
+  key('p', 'KeyP');
+  pointer('down', 8, 0);
+  s.resetToDefault();
+  pointer('move', 12, 1);
+  pointer('up', 12, 1);
+  ok('switching projects cancels pending clip gestures', !clips().length && !s.dirty);
   return log.join('\n');
 })()

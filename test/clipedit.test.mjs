@@ -4,7 +4,7 @@ import { Store } from '../src/state.js';
 import { groupClips } from '../src/playlistops.js';
 import { MAX_STEP } from '../src/timeline.js';
 import { TempoMap } from '../src/tempo.js';
-import { trimClip, slipOffset, sliceClip, copyClips } from '../src/clipedit.js';
+import { trimClip, slipOffset, sliceClip, copyClips, paintStarts, sweptClips } from '../src/clipedit.js';
 
 test('edge trims always leave a positive length, even when the snap grid exceeds the source', () => {
   const s = new Store();
@@ -70,4 +70,22 @@ test('copy validation precedes mutation, nested stretch settings and group ids a
   assert.notEqual(x.group, a.group);
   assert.notEqual(x.stretch, a.stretch);
   assert.deepEqual([x.track, y.track, x.start, y.start], [2, 3, 1.5, 5.5]);
+});
+
+test('backwards paint skips partially occupied cells without overwriting another lane', () => {
+  const clips = [
+    { start: 10.25, track: 1, len: 1 }, { start: 4, track: 1, len: 1 }, { start: 0, track: 0, len: 16 },
+    { start: 3.75, track: 1, len: 0.125 }, { start: 8, track: 1, len: 0.5 },
+  ];
+  assert.deepEqual(paintStarts(clips, 1, 8, 2, 4, -8), [0, 6, 12, 14, 16]);
+  assert.deepEqual(paintStarts([], 1, MAX_STEP - 4, 2, 0, 3), [MAX_STEP - 4, MAX_STEP - 2]);
+});
+
+test('a fast drag across tiny clips only touches clips along the pointer path', () => {
+  const clips = Array.from({ length: 40 }, (_, i) => ({ start: i, track: Math.floor(i / 10), len: 0.0625 }));
+  clips.push({ start: 2.5, track: 2, len: 2 });
+  const from = { step: 0, row: 0 }, to = { step: 40, row: 4 };
+  assert.deepEqual(sweptClips(clips, from, to), clips.slice(0, 40));
+  assert.deepEqual(sweptClips(clips, to, from), clips.slice(0, 40));
+  assert.deepEqual(sweptClips(clips, { step: 10, row: 1.5 }, { step: 14.5, row: 1.5 }), clips.slice(10, 15));
 });

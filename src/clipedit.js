@@ -95,3 +95,38 @@ export function copyClips(store, clips, steps, tracks = 0) {
   remapGroups(made, store);
   return made;
 }
+
+/** Plan a contiguous paint stroke without covering existing clips, even if the pointer skips cells. */
+export function paintStarts(clips, track, origin, length, a, b) {
+  if (!(length > 0)) return [];
+  const first = Math.max(Math.min(a, b), Math.ceil(-origin / length));
+  const last = Math.min(Math.max(a, b), Math.floor((MAX_STEP - origin) / length) - 1);
+  if (last < first) return [];
+  const lo = origin + first * length, hi = origin + (last + 1) * length;
+  const lane = clips.filter((c) => c.track === track && c.start < hi && c.start + c.len > lo)
+    .sort((x, y) => x.start - y.start);
+  let j = 0;
+  const result = [];
+  for (let i = first; i <= last; i++) {
+    const start = origin + i * length;
+    while (j < lane.length && lane[j].start + lane[j].len <= start + 1e-6) j++;
+    if (!lane[j] || lane[j].start >= start + length - 1e-6) result.push(start);
+  }
+  return result;
+}
+
+/** Intersections with a pointer path, in timeline steps and fractional track rows. */
+export function sweptClips(clips, from, to) {
+  const dx = to.step - from.step, dy = to.row - from.row;
+  return clips.filter((c) => {
+    let a = 0, b = 1;
+    if (dy) {
+      a = Math.max(a, (c.track + (dy < 0 ? 1 : 0) - from.row) / dy);
+      b = Math.min(b, (c.track + (dy < 0 ? 0 : 1) - from.row) / dy);
+    } else if (Math.floor(from.row) !== c.track) return false;
+    if (a > b) return false;
+    const left = from.step + dx * (dx < 0 ? b : a);
+    const right = from.step + dx * (dx < 0 ? a : b);
+    return right >= c.start && left < c.start + c.len;
+  });
+}
