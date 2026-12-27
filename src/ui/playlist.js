@@ -995,6 +995,7 @@ export function createPlaylist(app) {
         action: () => { store.checkpoint(); if (st) c[key] = Math.min(st, c.len); else delete c[key]; store.emit('playlist'); },
       }));
       items.push(
+        { label: 'Edit sample…', action: () => app.actions.editSample(c.sampleId, { kind: 'clip', clip: c.id }) },
         { label: 'Gain…', action: async () => {
           const db = Math.round(20 * Math.log10(c.gain ?? 1) * 10) / 10;
           const v = await formDialog('Clip gain', [{ key: 'db', label: 'Gain (dB)', value: db, min: -48, max: 12, step: 0.5 }], 'Set');

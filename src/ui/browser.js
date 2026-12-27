@@ -192,6 +192,10 @@ export function createBrowser(app) {
           { label: 'Import sample…', icon: 'plus', onClick: () => actions.importSamples() },
           ...[...store.samples.entries()].map(([id, s]) => ({
             label: s.name, icon: 'wave', dragSample: id,
+            onContext: (e) => showMenu([
+              { label: 'Edit sample…', action: () => actions.editSample(id) },
+              { label: 'Open in new sampler', action: () => actions.addSamplerFromFile([{ id }]) },
+            ], e.clientX, e.clientY),
             onClick: () => engine.previewSpec({ type: 'sampler', sampleId: id, params: defaultParams('sampler') }),
             onDbl: () => store.addChannel({ name: s.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id }),
           })),

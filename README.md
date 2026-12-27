@@ -39,6 +39,11 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   the piano roll, or change the display under **View**. Turn on **Mute removed steps** to restore hits with
   their original timing and velocity. Tab to the grid, move with the arrows and press **Space** to toggle
   a step. **Escape** returns Space to playback.
+- **Sample editor**. Choose **Edit sample** in the sampler or a drum layer, or right-click a project sample
+  or audio clip. Drag to select, Shift-drag to move and use the wheel to zoom. Enter exact frames or milliseconds
+  for the selection and fades. Compare the original with the edit, loop it, trim silence, change channels,
+  reverse, remove DC offset or normalize. **Create copy** saves a 32-bit float WAV in the project and can point
+  one clip, sampler or layer at it. Other uses of the source stay unchanged.
 - **Drum editor**. Hit higher on a pad for more velocity or turn on **Full velocity**. In **Layers**, use
   **Spread** to split the velocity range, or overlap ranges and play them together, round robin or at random.
   **Learn** assigns one MIDI note. **Kit → Learn bank** takes 16 distinct notes as one undoable change.

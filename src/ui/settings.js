@@ -225,7 +225,9 @@ export function createSettings(app) {
       ], r.left, r.bottom);
     });
     // with zones each sample has its own root, and slicing is for single samples
-    const tools = h('div', { class: 'cs-sampler-tools' }, load, ...(zoned ? [] : [root, sliceBtn]), zonesBtn);
+    const edit = h('button', { class: 'btn', disabled: !s, onClick: () => actions.editSample(ch.sampleId,
+      zoned || ch.slices?.length ? undefined : { kind: 'sampler', channel: ch.id }) }, icon('wave'), 'Edit sample');
+    const tools = h('div', { class: 'cs-sampler-tools' }, load, edit, ...(zoned ? [] : [root, sliceBtn]), zonesBtn);
     const wrap = h('div', { class: 'cs-sampler' }, canvas, tools);
     requestAnimationFrame(() => drawWave(canvas, s, ch));
     waveInteraction(canvas, s, ch);

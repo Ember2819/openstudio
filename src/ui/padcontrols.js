@@ -96,7 +96,7 @@ function velocityInput(label, key, layer, set) {
   return input;
 }
 
-export function layerControls({ store, ch, pad, state, change, changeLayer, sourceItems, refresh }) {
+export function layerControls({ store, actions, ch, pad, state, change, changeLayer, sourceItems, refresh }) {
   const { layers } = pad;
   const current = layers[state.layer];
   const add = h('button', {
@@ -126,6 +126,8 @@ export function layerControls({ store, ch, pad, state, change, changeLayer, sour
     field('Velocity', velocityInput('Lowest velocity', 'min', current, changeLayer), '–', velocityInput('Highest velocity', 'max', current, changeLayer)),
     dials(store, current, changeLayer),
     strip(current.sampleId != null && [
+      h('button', { class: 'tbtn', 'data-field': 'edit', 'data-hint': 'Edit sample', onClick: () =>
+        actions.editSample(current.sampleId, { kind: 'layer', channel: ch.id, index: state.index, layer: state.layer }) }, icon('wave')),
       h('button', { class: 'btn', 'data-field': 'trim', onClick: trim }, icon('slice'), 'Trim'),
       h('button', { class: 'btn' + (current.reverse ? ' on' : ''), 'aria-pressed': String(current.reverse), 'data-field': 'reverse', onClick: () => changeLayer({ reverse: !current.reverse }) }, 'Reverse'),
     ], h('div', { class: 'tb-flex' }), h('button', { class: 'btn', 'data-field': 'remove', onClick: remove }, 'Remove')),

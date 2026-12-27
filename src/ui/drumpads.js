@@ -235,7 +235,7 @@ export function createDrumPads(app, win, ch, memory) {
     buttons.forEach((b, i) => mark(b, Object.keys(tabs)[i] === state.tab));
     buttons[1].textContent = 'Layers · ' + p.layers.length;
     const focus = controls.contains(document.activeElement) ? document.activeElement.dataset.field : null;
-    controls.replaceChildren(...tabs[state.tab]({ store, ch, pad: p, state, change, changeLayer, sourceItems, learn, load, refresh }));
+    controls.replaceChildren(...tabs[state.tab]({ store, actions, ch, pad: p, state, change, changeLayer, sourceItems, learn, load, refresh }));
     const layer = controls.querySelector('.dp-layer[aria-pressed=true]');
     if (layer) {
       const list = layer.parentNode;
