@@ -1,3 +1,4 @@
+import { attackRamp, loopPosition } from './voice-envelope.js';
 import { ROOT_NOTE } from '../util.js';
 import { CUSTOM_WAVES } from './dsp.js';
 import { DRUMS, playDrum } from './drums.js';
@@ -375,7 +376,7 @@ export const DRUM_VOICES = Object.keys(DRUMS);
  * keys from `root` up play slice 0, 1, 2 … at their own pitch, each up to the next slice (FL's Slicex). Otherwise
  * `start` / `end` trim it and `loop` repeats loopStart..loopEnd while the note is held.
  */
-export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root = ROOT_NOTE, slices = null) {
+export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root = ROOT_NOTE, slices = null, elapsed = 0) {
   const sliced = Array.isArray(slices) && slices.length > 0;
   const key = Math.round(pitch);
   const index = sliced ? key - Math.round(root) : -1;
@@ -387,17 +388,18 @@ export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root
   // A fixed minimum fraction can add seconds of unwanted audio to a
   // short selection in a long take. Start and duration use source seconds.
   if (!(from >= 0 && from < 1) || (!looping && !(to > from && to <= 1))) return null;
+  const keyShift = sliced ? pitch - key : pitch - root;
+  const rate = Math.pow(2, (keyShift + semis + (p.pitch || 0)) / 12);
+  const region = len * (to - from) - elapsed * rate;
+  if (!looping && region <= 0) return null;
   const src = ctx.createBufferSource();
   src.buffer = p.reverse ? reversed(ctx, buffer) : buffer;
-  const keyShift = sliced ? pitch - key : pitch - root;
-  src.playbackRate.value = Math.pow(2, (keyShift + semis + (p.pitch || 0)) / 12);
-  const region = len * (to - from);
-  const natural = looping ? Infinity : region / src.playbackRate.value;
+  src.playbackRate.value = rate;
+  const natural = looping ? Infinity : region / rate;
   const g = ctx.createGain();
   const peak = 0.25 + vel * 0.75;
   const attack = Math.max(p.attack ?? 0.001, 0.001);
-  g.gain.setValueAtTime(0, t);
-  g.gain.linearRampToValueAtTime(peak, t + attack);
+  attackRamp(g.gain, t, elapsed, 0, peak, attack);
   let node = src;
   if (p.cutoff < 19500) {
     const lp = ctx.createBiquadFilter();
@@ -406,22 +408,23 @@ export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root
     src.connect(lp);
     node = lp;
   }
-  if (!looping && to < 1 && natural >= 2 / ctx.sampleRate) {
+  if (!looping && to < 1 && natural + elapsed >= 2 / ctx.sampleRate) {
     // Fade independently of the envelope. Setting it to full volume at
     // the trim boundary would make a short slice jump during a slow attack.
     const tail = ctx.createGain();
-    tail.gain.setValueAtTime(1, t + natural - Math.min(0.004, natural / 4));
+    const fade = Math.min(0.004, (natural + elapsed) / 4);
+    tail.gain.setValueAtTime(Math.min(1, natural / fade), t + Math.max(0, natural - fade));
     tail.gain.linearRampToValueAtTime(0, t + natural);
     node.connect(tail);
     node = tail;
   }
   node.connect(g).connect(dest);
-  const offset = len * from;
+  const offset = len * from + elapsed * rate;
   if (looping) {
     src.loop = true;
     src.loopStart = len * (p.loopStart ?? 0);
     src.loopEnd = len * (p.loopEnd ?? 1);
-    src.start(t, offset);
+    src.start(t, loopPosition(offset, src.loopStart, src.loopEnd));
   } else src.start(t, offset, region);
 
   const gated = p.gate || looping;
@@ -433,9 +436,9 @@ export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root
     if (rt >= t + natural) return;
     // Preserve the rising segment up to key-up, including on WebKit
     // versions where cancelAndHoldAtTime discards a future ramp.
-    if (rt < t + attack) {
+    if (rt < t + attack - elapsed) {
       g.gain.cancelScheduledValues(rt);
-      g.gain.linearRampToValueAtTime(peak * (rt - t) / attack, rt);
+      g.gain.linearRampToValueAtTime(peak * (elapsed + rt - t) / attack, rt);
     }
     const release = Math.max(p.release ?? 0.05, 0.01);
     g.gain.setTargetAtTime(0, rt, release / 3);

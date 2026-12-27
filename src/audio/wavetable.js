@@ -3,6 +3,7 @@
 // No AudioWorklet is needed: every frame has its own oscillator, and its level is a WaveShaper "window" of one shared
 // position signal (a ConstantSource + envelope + LFO). So the position can be enveloped and modulated at audio rate and
 // the morph is smooth, with the browser band-limiting every frame.
+import { attackDecay, attackRamp, approach } from './voice-envelope.js';
 import { midiToFreq } from '../util.js';
 import { harmonicWave, clamp } from './dsp.js';
 
@@ -82,7 +83,7 @@ function windowCurve(k) {
  * Play a wavetable voice. p: { table, position, posEnv, posDecay, posLfo, lfoRate, unison, spread, cutoff, res, envAmt,
  * attack, decay, sustain, release }.
  */
-export function playWavetable(ctx, dest, pitch, t, dur, vel, semis, p) {
+export function playWavetable(ctx, dest, pitch, t, dur, vel, semis, p, elapsed = 0) {
   const freq = midiToFreq(pitch + semis);
   const out = ctx.createGain();
   const peak = 0.2 * (0.25 + vel * 0.75);
@@ -97,8 +98,9 @@ export function playWavetable(ctx, dest, pitch, t, dur, vel, semis, p) {
   sources.push(base);
   if (Math.abs(p.posEnv) > 0.005) {
     const env = ctx.createConstantSource();
-    env.offset.setValueAtTime(p.posEnv, t);
-    env.offset.setTargetAtTime(0, t + p.attack, Math.max(0.005, p.posDecay) / 3);
+    const tau = Math.max(0.005, p.posDecay) / 3;
+    env.offset.setValueAtTime(approach(p.posEnv, 0, Math.max(0, elapsed - p.attack), tau), t);
+    env.offset.setTargetAtTime(0, t + Math.max(0, p.attack - elapsed), tau);
     env.connect(pos);
     sources.push(env);
   }
@@ -140,13 +142,10 @@ export function playWavetable(ctx, dest, pitch, t, dur, vel, semis, p) {
   filter.type = 'lowpass';
   filter.Q.value = p.res;
   const top = Math.min(20000, p.cutoff * (1 + p.envAmt * 6));
-  filter.frequency.setValueAtTime(top, t);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(20, p.cutoff), t + p.attack + p.decay);
+  attackRamp(filter.frequency, t, elapsed, top, Math.max(20, p.cutoff), p.attack + p.decay, true);
   bus.connect(filter).connect(out).connect(dest);
 
-  out.gain.setValueAtTime(0.0001, t);
-  out.gain.linearRampToValueAtTime(peak, t + p.attack);
-  out.gain.exponentialRampToValueAtTime(Math.max(peak * sus, 0.0001), t + p.attack + p.decay);
+  attackDecay(out.gain, t, elapsed, 0.0001, peak, Math.max(peak * sus, 0.0001), p.attack, p.decay);
 
   const voice = { nodes: sources, out, end: Infinity, released: false, pitchParams: pitched };
   voice.release = (when) => {

@@ -18,6 +18,15 @@ export function attackRamp(param, t, elapsed, initial, peak, attack, exponential
   else param.linearRampToValueAtTime(peak, end);
 }
 
+export function attackDecay(param, t, elapsed, initial, peak, sustain, attack, decay, exponential = false) {
+  if (elapsed >= attack) {
+    attackRamp(param, t, elapsed - attack, peak, sustain, decay, true);
+    return;
+  }
+  attackRamp(param, t, elapsed, initial, peak, attack, exponential);
+  param.exponentialRampToValueAtTime(sustain, t + (attack + decay - elapsed));
+}
+
 export function approach(start, target, elapsed, tau) {
   return target + (start - target) * Math.exp(-elapsed / tau);
 }

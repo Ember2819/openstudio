@@ -8,9 +8,9 @@
   const data = sample.getChannelData(0);
   data.fill(1);
   data.fill(-1, rate, 2 * rate);
-  async function render(params, pitch = 60, slices = null, dur = 1) {
+  async function render(params, pitch = 60, slices = null, dur = 1, elapsed = 0) {
     const ctx = new OfflineAudioContext(1, rate * 2, rate);
-    const v = playSample(ctx, ctx.destination, sample, pitch, 0, dur, 1, 0, { ...defaultParams('sampler'), ...params }, 60, slices);
+    const v = playSample(ctx, ctx.destination, sample, pitch, 0, dur, 1, 0, { ...defaultParams('sampler'), ...params }, 60, slices, elapsed);
     if (!v) return null;
     const out = (await ctx.startRendering()).getChannelData(0);
     const last = out.findLastIndex((x) => Math.abs(x) > 1e-7) + 1;
@@ -35,5 +35,19 @@
   check('a long gate cannot extend a short sample voice', late.end < 0.14 && late.last === r.last, late);
   const loop = await render({ loop: true, loopStart: 0.25, loopEnd: 0.5 }, 60, null, 0.12);
   check('looped samples release even when Gate is off', loop.at(0.08) > 0.9 && loop.last < 0.3 * rate, loop);
+  const cases = [
+    ['trim and attack', { ...trim, gate: true }, 60, null, 0.03, 0.02, 0.01],
+    ['end fade', trim, 60, null, 0.077, 0.02, 0.001],
+    ['reverse', { reverse: true, start: 0.3 }, 72, null, 0.5, 0.4, 0.01],
+    ['slice', {}, 61, [0, 0.25, 0.5], 0.5, 0.5, 0.4],
+    ['pitched loop', { loop: true, loopStart: 0.25, loopEnd: 0.5 }, 72, null, 1.25, 0.1, 0.03],
+  ];
+  for (const [label, params, pitch, slices, elapsed, duration, probe] of cases) {
+    const full = await render(params, pitch, slices, elapsed + duration);
+    const part = await render(params, pitch, slices, duration, elapsed);
+    const expected = full.at(elapsed + probe), actual = part.at(probe);
+    check('seeking into a sampler preserves ' + label, Math.abs(actual - expected) < 0.0002 && Math.abs(actual) > 1e-4, [actual, expected]);
+  }
+  check('a completed sample stays silent inside a long note', !await render(trim, 60, null, 1, 0.25));
   return log.join('\n');
 })()

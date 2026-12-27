@@ -1,5 +1,6 @@
 // Synth engines. Each play function: (ctx, dest, pitch, t, dur, vel, semis, params) -> voice
 //   voice = { nodes: AudioScheduledSourceNode[], out: GainNode, end, release(t) }   dur === Infinity -> held until release()
+import { approach, attackDecay, attackRamp } from './voice-envelope.js';
 import { hashSeed, rng } from '../random.js';
 import { midiToFreq } from '../util.js';
 import { noise, setWave, harmonicWave, saturationCurve, clamp, dbToGain } from './dsp.js';
@@ -29,7 +30,7 @@ function heldVoice(ctx, t, out, sources, releaseTime) {
  * `from`: absolute pitch to glide from (portamento, over p.glide seconds), or null. The voice also gets `legato()`
  * (move to a new pitch without retriggering, for mono mode) and `cut()` (stop quickly).
  */
-export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null) {
+export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null, elapsed = 0) {
   const freq = midiToFreq(pitch + semis);
   // pitch bend shared by every oscillator: glides are ramps of it, in cents
   const bend = ctx.createConstantSource();
@@ -54,9 +55,7 @@ export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null) 
   // the filter opens over the attack and closes over the decay, with the amp: a slow pad or brass swell gets
   // brighter as it fades in instead of starting wide open and darkening while it is still silent
   for (const f of stages) {
-    f.frequency.setValueAtTime(base, t);
-    f.frequency.exponentialRampToValueAtTime(top, t + Math.max(p.attack, 0.001));
-    f.frequency.exponentialRampToValueAtTime(base, t + Math.max(p.attack, 0.001) + p.decay);
+    attackDecay(f.frequency, t, elapsed, base, top, base, Math.max(p.attack, 0.001), p.decay, true);
   }
 
   const bus = ctx.createGain();
@@ -124,8 +123,7 @@ export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null) 
     lfo.frequency.value = p.lfoRate;
     if (p.vibrato > 0.005) {
       const vib = ctx.createGain();
-      vib.gain.setValueAtTime(0, t);
-      vib.gain.linearRampToValueAtTime(p.vibrato * 60, t + p.attack + 0.3); // cents
+      attackRamp(vib.gain, t, elapsed, 0, p.vibrato * 60, p.attack + 0.3); // cents
       lfo.connect(vib);
       for (const o of detunable) vib.connect(o.detune);
     }
@@ -138,9 +136,7 @@ export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null) 
     sources.push(lfo);
   }
 
-  out.gain.setValueAtTime(0.0001, t);
-  out.gain.linearRampToValueAtTime(peak, t + p.attack);
-  out.gain.exponentialRampToValueAtTime(Math.max(peak * sus, 0.0001), t + p.attack + p.decay);
+  attackDecay(out.gain, t, elapsed, 0.0001, peak, Math.max(peak * sus, 0.0001), p.attack, p.decay);
 
   sources.push(bend);
   const voice = heldVoice(ctx, t, out, sources, p.release);
@@ -175,7 +171,7 @@ export function playSynth(ctx, dest, pitch, t, dur, vel, semis, p, from = null) 
 // FM: carrier <- modulator 1 <- modulator 2 (a DX-style stack). The modulation index decays on its own
 // envelope, which is what gives FM its bright-to-mellow "struck" character.
 // ---------------------------------------------------------------------------
-export function playFm(ctx, dest, pitch, t, dur, vel, semis, p) {
+export function playFm(ctx, dest, pitch, t, dur, vel, semis, p, elapsed = 0) {
   const freq = midiToFreq(pitch + semis);
   const out = ctx.createGain();
   const peak = 0.2 * (0.25 + vel * 0.75);
@@ -193,8 +189,9 @@ export function playFm(ctx, dest, pitch, t, dur, vel, semis, p) {
   // frequency deviation = index x modulator frequency; clamp it so very high notes cannot alias into noise
   const shape = (g, index, modFreq) => {
     const dev = Math.min(index * modFreq * velScale, 9000);
-    g.gain.setValueAtTime(dev, t);
-    g.gain.setTargetAtTime(dev * p.indexSus, t, Math.max(p.indexDecay, 0.01) / 3);
+    const tau = Math.max(p.indexDecay, 0.01) / 3;
+    g.gain.setValueAtTime(approach(dev, dev * p.indexSus, elapsed, tau), t);
+    g.gain.setTargetAtTime(dev * p.indexSus, t, tau);
   };
   shape(m1g, p.index, freq * p.ratio);
   const pitched = [carrier.detune, m1.detune];
@@ -242,9 +239,7 @@ export function playFm(ctx, dest, pitch, t, dur, vel, semis, p) {
     out.connect(dest);
   }
 
-  out.gain.setValueAtTime(0.0001, t);
-  out.gain.linearRampToValueAtTime(peak, t + Math.max(p.attack, 0.001));
-  out.gain.exponentialRampToValueAtTime(Math.max(peak * sus, 0.0001), t + p.attack + p.decay);
+  attackDecay(out.gain, t, elapsed, 0.0001, peak, Math.max(peak * sus, 0.0001), Math.max(p.attack, 0.001), p.decay);
 
   const voice = heldVoice(ctx, t, out, sources, p.release);
   voice.pitchParams = pitched;
@@ -279,7 +274,7 @@ export function drawbarWeights(p) {
   return w;
 }
 
-export function playOrgan(ctx, dest, pitch, t, dur, vel, semis, p) {
+export function playOrgan(ctx, dest, pitch, t, dur, vel, semis, p, elapsed = 0) {
   const freq = midiToFreq(pitch + semis);
   const out = ctx.createGain();
   const peak = 0.2 * (0.35 + vel * 0.65);
@@ -292,24 +287,24 @@ export function playOrgan(ctx, dest, pitch, t, dur, vel, semis, p) {
   const pitched = [o.detune];
   o.connect(out);
 
-  if (p.perc !== 'off') { // percussion: a decaying 2nd or 3rd harmonic at the front of the note
+  if (p.perc !== 'off' && elapsed < 1) { // percussion: a decaying 2nd or 3rd harmonic at the front of the note
     const po = ctx.createOscillator();
     po.frequency.value = freq * (p.perc === '3rd' ? 3 : 2);
     const pg = ctx.createGain();
-    pg.gain.setValueAtTime(0.5, t);
+    pg.gain.setValueAtTime(approach(0.5, 0, elapsed, 0.09), t);
     pg.gain.setTargetAtTime(0, t, 0.09);
     po.connect(pg).connect(out);
     sources.push(po);
     pitched.push(po.detune);
   }
-  if (p.click > 0.005) {
+  if (p.click > 0.005 && elapsed < 0.05) {
     const n = noise(ctx);
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = 2600;
     bp.Q.value = 0.8;
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(p.click * 0.5, t);
+    ng.gain.setValueAtTime(approach(p.click * 0.5, 0, elapsed, 0.004), t);
     ng.gain.setTargetAtTime(0, t, 0.004);
     n.connect(bp).connect(ng).connect(out);
     sources.push(n);
@@ -335,8 +330,7 @@ export function playOrgan(ctx, dest, pitch, t, dur, vel, semis, p) {
   tail.connect(dest);
 
   const attack = Math.max(p.attack, 0.002);
-  out.gain.setValueAtTime(0.0001, t);
-  out.gain.linearRampToValueAtTime(peak, t + attack);
+  attackRamp(out.gain, t, elapsed, 0.0001, peak, attack);
 
   const voice = heldVoice(ctx, t, out, sources, p.release);
   voice.pitchParams = pitched;
@@ -430,9 +424,10 @@ function pluckBuffer(ctx, freq, p, vel) {
   return buf;
 }
 
-export function playPluck(ctx, dest, pitch, t, dur, vel, semis, p) {
+export function playPluck(ctx, dest, pitch, t, dur, vel, semis, p, elapsed = 0) {
   const freq = clamp(midiToFreq(pitch + semis), 30, ctx.sampleRate / 4);
   const buf = pluckBuffer(ctx, freq, p, vel);
+  if (elapsed >= buf.duration) return null;
   const src = ctx.createBufferSource();
   src.buffer = buf;
   const out = ctx.createGain();
@@ -448,8 +443,8 @@ export function playPluck(ctx, dest, pitch, t, dur, vel, semis, p) {
     tail = eq;
   }
   tail.connect(out).connect(dest);
-  src.start(t);
-  const voice = { nodes: [src], out, end: t + buf.duration + 0.05, released: false, pitchParams: [src.detune] };
+  src.start(t, elapsed);
+  const voice = { nodes: [src], out, end: t + (buf.duration - elapsed) + 0.05, released: false, pitchParams: [src.detune] };
   voice.release = (when) => { // the string is damped when the note ends, like a muted or lifted finger
     if (voice.released) return;
     voice.released = true;
@@ -457,7 +452,7 @@ export function playPluck(ctx, dest, pitch, t, dur, vel, semis, p) {
     out.gain.cancelAndHoldAtTime(rt);
     out.gain.setTargetAtTime(0.0001, rt, Math.max(p.release, 0.01) / 3);
     const stopAt = rt + p.release * 1.6 + 0.05;
-    src.stop(Math.min(stopAt, t + buf.duration + 0.05));
+    src.stop(Math.min(stopAt, voice.end));
     voice.end = Math.min(stopAt, voice.end);
   };
   if (Number.isFinite(dur)) voice.release(t + dur);

@@ -75,6 +75,27 @@
     await tune(`wavetable "${table}"`, 'wavetable', { table, position: 0.5, cutoff: 18000, envAmt: 0, attack: 0.001, sustain: 1 });
   }
 
+  // Compare short windows after resuming inside each stage. Oscillators
+  // can restart with a different phase, but should keep their envelope.
+  for (const type of ['synth', 'fm', 'wavetable', 'organ', 'pluck']) {
+    const params = {
+      ...inst.defaultParams(type), attack: 0.4, decay: type === 'pluck' ? 3 : 0.35, sustain: 0.32, cutoff: 18000, envAmt: 0,
+      wave1: 'sine', mix: 0, index: 0, index2: 0, unison: 1, posEnv: 0, posLfo: 0, rotor: 'off', click: 0, perc: 'off',
+    };
+    const at = (elapsed) => render((ctx, dest) => play[type](ctx, dest, 69, 0, 1 - elapsed, 0.9, 0, params,
+      ...(type === 'synth' ? [null, elapsed] : [elapsed])), 1.1 - elapsed);
+    const full = await at(0);
+    const power = (d, from) => {
+      let sum = 0;
+      const start = Math.round((from + 0.01) * SR);
+      for (let i = start; i < start + SR / 20; i++) sum += d[i] ** 2;
+      return sum;
+    };
+    const ratios = [];
+    for (const elapsed of [0.2, 0.5, 0.8]) ratios.push(power(await at(elapsed), 0) / power(full, elapsed));
+    ok(type + ' resumes at the current envelope level', ratios.every((r) => Math.abs(1 - r) < 0.03), JSON.stringify(ratios));
+  }
+
   // the wavetable position morphs: sine (0) is dull, square (1) is bright
   const bright = async (position) => {
     const d = await render((ctx, dest) => inst.playWavetable(ctx, dest, 57, 0, Infinity, 0.8, 0, { ...inst.defaultParams('wavetable'), table: 'Basic shapes', position, cutoff: 18000, envAmt: 0, attack: 0.001, sustain: 1 }), 0.5);

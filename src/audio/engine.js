@@ -766,7 +766,7 @@ export class Engine {
    * -1..1: filter cutoff and resonance) and `sl` (a slide note: it bends the notes already sounding on the channel to
    * its pitch over its length instead of playing a note of its own).
    */
-  playNote(ch, pitch, vel, when, dur, note = null) {
+  playNote(ch, pitch, vel, when, dur, note = null, elapsed = 0) {
     const node = this._channelNode(ch);
     const fine = note?.fine ? note.fine / 100 : 0;
     const semis = (this.store.project.masterPitch || 0) + fine;
@@ -815,13 +815,13 @@ export class Engine {
         return last.voice;
       }
       if (p.mono && last?.voice && last.voice.end > t) last.voice.cut?.(t);
-      v = playSynth(this.ctx, dest, pitch, t, dur, vel, semis, p, p.glide > 0 && last ? last.pitch : null);
+      v = playSynth(this.ctx, dest, pitch, t, dur, vel, semis, p, !elapsed && p.glide > 0 && last ? last.pitch : null, elapsed);
       if (p.mono || p.glide > 0) this.lastNote.set(ch.id, { voice: v, pitch: abs, until: t + dur });
     }
-    else if (ch.type === 'fm') v = playFm(this.ctx, dest, pitch, t, dur, vel, semis, ch.params);
-    else if (ch.type === 'organ') v = playOrgan(this.ctx, dest, pitch, t, dur, vel, semis, ch.params);
-    else if (ch.type === 'pluck') v = playPluck(this.ctx, dest, pitch, t, dur, vel, semis, ch.params);
-    else if (ch.type === 'wavetable') v = playWavetable(this.ctx, dest, pitch, t, dur, vel, semis, ch.params);
+    else if (ch.type === 'fm') v = playFm(this.ctx, dest, pitch, t, dur, vel, semis, ch.params, elapsed);
+    else if (ch.type === 'organ') v = playOrgan(this.ctx, dest, pitch, t, dur, vel, semis, ch.params, elapsed);
+    else if (ch.type === 'pluck') v = playPluck(this.ctx, dest, pitch, t, dur, vel, semis, ch.params, elapsed);
+    else if (ch.type === 'wavetable') v = playWavetable(this.ctx, dest, pitch, t, dur, vel, semis, ch.params, elapsed);
     else if (ch.type === 'sfx') v = playSfx(this.ctx, dest, t, dur, vel, pitch - ROOT_NOTE + semis, ch.params);
     else if (ch.type === 'sampler') {
       if (ch.zones?.length) {
@@ -829,12 +829,12 @@ export class Engine {
         const parts = [];
         for (const z of pickZones(ch.zones, pitch, vel)) {
           const s = this.store.samples.get(z.sampleId);
-          if (s?.buffer) { const p = playSample(this.ctx, dest, s.buffer, pitch, t, dur, vel, semis, ch.params, z.root); if (p) parts.push(p); }
+          if (s?.buffer) { const p = playSample(this.ctx, dest, s.buffer, pitch, t, dur, vel, semis, ch.params, z.root, null, elapsed); if (p) parts.push(p); }
         }
         v = parts.length > 1 ? layered(parts) : parts[0] ?? null;
       } else {
         const s = this.store.samples.get(ch.sampleId);
-        if (s?.buffer) v = playSample(this.ctx, dest, s.buffer, pitch, t, dur, vel, semis, ch.params, ch.rootPitch ?? ROOT_NOTE, ch.slices);
+        if (s?.buffer) v = playSample(this.ctx, dest, s.buffer, pitch, t, dur, vel, semis, ch.params, ch.rootPitch ?? ROOT_NOTE, ch.slices, elapsed);
       }
     } else if (ch.type === 'sf' && sharedSoundfont) {
       const preset = this._preset(ch);
@@ -842,12 +842,13 @@ export class Engine {
         // regions are chosen by whole keys, so fine tuning goes in as cents
         const key = (ch.fixedKey != null ? ch.fixedKey + (pitch - ROOT_NOTE) : pitch) + (semis - fine);
         const params = fine ? { ...ch.params, tune: (ch.params.tune || 0) + fine } : ch.params;
-        v = playSoundfont(this.ctx, dest, sharedSoundfont, preset, key, vel, t, dur, params, this.exclusive, ch.id);
+        v = playSoundfont(this.ctx, dest, sharedSoundfont, preset, key, vel, t, dur, params, this.exclusive, ch.id, elapsed);
       }
     }
     if (v) {
       v.channelId = ch.id;
       v.t0 = t;
+      if (elapsed) v.elapsed = elapsed;
       v.noteEnd = t + dur;
       v.pitchAbs = pitch + semis;
       if (pad) {
