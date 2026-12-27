@@ -119,7 +119,7 @@ export function spectrumView(engine, live, eq = false) {
     g.fill();
   }
 
-  function draw(overlay, message) {
+  function draw(overlay, message, hint) {
     if (!w || !height) return;
     const fx = live(), analyser = fx?.analyser;
     const tilt = eq ? 3 : fx?.params?.slope ?? 3;
@@ -140,6 +140,7 @@ export function spectrumView(engine, live, eq = false) {
     let text = w < 450
       ? (eq ? 'Drag to edit · Scroll for Q' : 'Point to inspect')
       : (eq ? 'Drag a band · Scroll for Q · Shift-drag to listen' : 'Move across the spectrum to inspect a frequency');
+    if (hint) text = hint;
     if (pointer && pointer.x >= left && pointer.x <= right && pointer.y >= top && pointer.y <= bottom) {
       const hz = frequency(pointer.x);
       const i = Math.round(hz * (samples?.length ?? 0) * 2 / rate());

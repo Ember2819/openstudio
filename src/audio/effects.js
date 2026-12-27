@@ -176,6 +176,7 @@ EFFECT_DEFS.gate = {
 };
 EFFECT_DEFS.multiband = {
   name: 'Multiband compressor',
+  view: 'multiband',
   params: [
     { key: 'lowX', label: 'Low / mid', min: 60, max: 1000, def: 200, log: true, fmt: hzFmt },
     { key: 'highX', label: 'Mid / high', min: 1000, max: 12000, def: 3000, log: true, fmt: hzFmt },

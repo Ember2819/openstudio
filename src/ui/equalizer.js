@@ -4,6 +4,7 @@ import { EQ_SLOPES, EQ_TYPES, hasGain, isCut } from '../audio/equalizer.js';
 import { bandColors, eqGraph } from './eqgraph.js';
 import { spectrumView, hzText } from './spectrum.js';
 import { showMenu, showMenuBelow } from './menu.js';
+import { holdToListen } from './effectlisten.js';
 import { icon } from './icons.js';
 
 const keys = EFFECT_DEFS.peq.params;
@@ -161,31 +162,16 @@ export function equalizerEditor(app, root, slot, live, knobFor, set, bypassed, i
     audition.setAttribute('aria-pressed', 'false');
   }
   function stop() { graph.stop(); release(); }
-  audition.addEventListener('pointerdown', (e) => {
-    if (!e.button && !solo && listen()) audition.setPointerCapture(e.pointerId);
-  });
-  for (const event of ['pointerup', 'lostpointercapture', 'pointercancel', 'blur']) audition.addEventListener(event, release);
-  function key(e) {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    e.preventDefault(); e.stopPropagation();
-    if (e.type === 'keyup') release();
-    else if (!e.repeat) listen();
-  }
-  audition.addEventListener('keydown', key);
-  audition.addEventListener('keyup', key);
+  const unbind = holdToListen(audition, listen, release, stop);
   function shiftUp(e) {
     if (e.key === 'Shift' && graph.sweeping()) stop();
   }
-  function hide() { if (document.hidden) stop(); }
-  window.addEventListener('blur', stop);
   window.addEventListener('keyup', shiftUp, true);
-  document.addEventListener('visibilitychange', hide);
   function dispose() {
     stop();
     spectrum.dispose();
-    window.removeEventListener('blur', stop);
+    unbind();
     window.removeEventListener('keyup', shiftUp, true);
-    document.removeEventListener('visibilitychange', hide);
   }
   function update() {
     if (solo && solo.fx !== live()) stop();

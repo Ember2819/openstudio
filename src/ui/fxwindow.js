@@ -5,6 +5,7 @@ import { h, clamp } from '../util.js';
 import { effectPrograms } from './effectpresets.js';
 import { effectControl } from './effectcontrols.js';
 import { delayEditor } from './delay.js';
+import { multibandEditor } from './multiband.js';
 import { equalizerEditor } from './equalizer.js';
 import { spectrumView } from './spectrum.js';
 import { EFFECT_DEFS, defaultEffectParams } from '../audio/effects.js';
@@ -59,7 +60,7 @@ export function createEffectWindow(app) {
   }
 
   function render() {
-    const band = view?.current?.();
+    const band = displayed?.type === cur?.type ? view?.current?.() : undefined;
     view?.dispose();
     view = programs = null;
     knobs.clear();
@@ -104,8 +105,9 @@ export function createEffectWindow(app) {
     root.append(h('div', { class: 'fxw-head' }, power, h('span', { class: 'fxw-name' }, def.name), trackLabel, bypass, programs.presets, programs.compare, reset));
     updateHeader(slot);
 
-    if (def.view === 'eq') {
-      view = equalizerEditor(app, root, slot, live, knobFor, setParam, () => !!store.project.mixer[cur.track]?.bypass, band);
+    if (def.view === 'eq' || def.view === 'multiband') {
+      const editor = def.view === 'eq' ? equalizerEditor : multibandEditor;
+      view = editor(app, root, slot, live, knobFor, setParam, () => !!store.project.mixer[cur.track]?.bypass, band);
     } else if (def.view === 'delay') {
       view = delayEditor(app, root, slot, live, knobFor, setParam);
     } else {
@@ -124,8 +126,9 @@ export function createEffectWindow(app) {
     if (!win.autoPlace || win.maximized || wm.tiling) return;
     const def = EFFECT_DEFS[type];
     const units = def.params.reduce((n, p) => n + (p.type ? 2 : 1), 0);
-    const w = def.view === 'eq' ? 730 : def.view ? 660 : clamp(units * 98 + 22, 410, 710);
-    const h = def.view === 'eq' ? 480 : def.view ? 385 : units <= 7 ? 220 : 307;
+    const large = def.view === 'eq' || def.view === 'multiband';
+    const w = large ? 730 : def.view ? 660 : clamp(units * 98 + 22, 410, 710);
+    const h = large ? 480 : def.view ? 385 : units <= 7 ? 220 : 307;
     win.setRect(Math.round((wm.desktop.clientWidth - w) / 2), Math.round((wm.desktop.clientHeight - h) / 2), w, h);
     win.clampToDesktop();
   }
