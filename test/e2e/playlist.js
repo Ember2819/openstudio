@@ -127,6 +127,9 @@
   ok('typing piano off enables the Paint shortcut', tool() === 'paint');
   gesture(48.25, 0, 1, 0);
   ok('Paint fills skipped cells on a backwards drag', positions() === '0,16,32,48');
+  pointer('down', 17.5, -0.4);
+  ok('the source icon opens clip editing without moving the clip', document.querySelector('.menu')?.textContent.includes('Make unique'));
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   key('t', 'KeyT');
   pointer('down', 2, 0);
   pointer('move', 60, 0);

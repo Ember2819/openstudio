@@ -1,6 +1,7 @@
-import { h, clamp, shade, rgba, COLORS } from '../util.js';
+import { h, clamp, rgba, COLORS } from '../util.js';
 import { isAudioFile } from '../samples.js';
 import { icon } from './icons.js';
+import { clipColors } from './clipcolors.js';
 import { createTrackHeaders } from './playlisttracks.js';
 import { showMenu, showMenuBelow } from './menu.js';
 import { promptDialog, formDialog, messageDialog } from './dialog.js';
@@ -21,7 +22,7 @@ import { clipBounds, copyClips, paintStarts, sliceClip, slipOffset, sweptClips, 
 import { fitSelection, laneHeight, overviewScale, playlistGrid, MIN_SCALE, MAX_SCALE } from './playlistview.js';
 
 const RULER_H = 26;
-const CLIP_HEAD = 17;
+const CLIP_HEAD = 18;
 
 const TOOLS = [
   ['draw', 'pencil', 'P', 'Draw', 'Place one pattern · Drag to move or trim · Shift-drag to copy'],
@@ -424,29 +425,55 @@ export function createPlaylist(app) {
     return auto ? { color: auto.color, name: describeTarget(store, auto.target), muted, auto } : null;
   }
 
+  // Reuse the swatches across repeated clips and playhead updates.
+  const swatches = new Map();
+  function swatch(look) {
+    const key = look.muted ? 'muted' : look.color || T.accent;
+    if (!swatches.has(key)) swatches.set(key, clipColors(T.gridA, look.muted ? T.clipMuted : key, look.muted));
+    return swatches.get(key);
+  }
+
+  function glyph(ctx, x, y, type, muted) {
+    if (muted) {
+      ctx.beginPath();
+      ctx.moveTo(x, y + 1); ctx.lineTo(x + 8, y + 9);
+      ctx.moveTo(x, y + 9); ctx.lineTo(x + 8, y + 1);
+      ctx.stroke();
+    } else if (type === 'pattern') {
+      ctx.fillRect(x, y + 1, 7, 2);
+      ctx.fillRect(x + 3, y + 4, 6, 2);
+      ctx.fillRect(x, y + 7, 4, 2);
+    } else if (type === 'audio') {
+      for (const [i, size] of [4, 6, 10, 4, 8].entries()) ctx.fillRect(x + i * 2, y + 5 - size / 2, 1, size);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(x, y + 9); ctx.lineTo(x + 3, y + 3); ctx.lineTo(x + 6, y + 7); ctx.lineTo(x + 9, y + 1);
+      ctx.stroke();
+    }
+  }
+
   function drawClip(ctx, c, x, y, w, hh, px, patInfo, gw, solo) {
     const look = clipLook(c, solo);
     if (!look) return;
     const sel = S.selection.has(c.id);
-    const color = look.muted ? T.clipMuted : look.color;
+    const colors = swatch(look);
     const bodyY = y + CLIP_HEAD;
     const bodyH = hh - CLIP_HEAD;
     const type = typeOf(c);
 
-    ctx.fillStyle = shade(color, look.muted ? -0.45 : -0.68);
-    roundRect(ctx, x, y, Math.max(2, w), hh, 3);
-    ctx.fill();
+    const left = Math.round(x), width = Math.max(2, Math.round(x + w) - left - 1);
     ctx.save();
-    roundRect(ctx, x, y, Math.max(2, w), hh, 3);
+    roundRect(ctx, left, y, width, hh, 3);
     ctx.clip();
-    ctx.fillStyle = look.muted ? T.clipMuted : shade(color, 0.14);
-    ctx.fillRect(x, y, Math.max(2, w), CLIP_HEAD);
-    ctx.restore();
-
+    ctx.fillStyle = colors.body;
+    ctx.fillRect(left, y, width, hh);
+    ctx.fillStyle = colors.bar;
+    ctx.fillRect(left, y, width, CLIP_HEAD);
     ctx.save();
-    roundRect(ctx, x, bodyY, Math.max(2, w), bodyH, 2);
+    ctx.beginPath();
+    ctx.rect(left, bodyY, width, bodyH);
     ctx.clip();
-    const ink = look.muted ? T.textDim : shade(color, 0.6);
+    const ink = colors.note;
     ctx.fillStyle = ink;
     if (type === 'pattern') drawMiniNotes(ctx, c, look.pat, x, bodyY, w, bodyH, px, patInfo, gw, ink);
     else if (type === 'audio') {
@@ -461,38 +488,40 @@ export function createPlaylist(app) {
     } else drawAutomationCurve(ctx, c, look.auto, x, bodyY, w, bodyH, px, gw, ink);
     ctx.restore();
 
-    if (w > 28) {
-      ctx.save();
-      ctx.beginPath(); ctx.rect(x + 2, y, w - 4, CLIP_HEAD); ctx.clip();
-      ctx.font = '500 11px "Noto Sans", sans-serif';
+    if (w > 20) {
+      ctx.font = '600 11px Inter, "Noto Sans", sans-serif';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = look.muted ? T.text : '#10181c';
-      ctx.fillText(look.name, Math.max(x, 0) + 6, y + CLIP_HEAD / 2 + 0.5);
-      ctx.restore();
+      ctx.fillStyle = ctx.strokeStyle = colors.label;
+      const tx = Math.max(left, 0) + 6;
+      const showGlyph = w >= 58;
+      if (showGlyph) glyph(ctx, tx, y + 4, type, look.muted);
+      if (w > 25) ctx.fillText(look.name, tx + (showGlyph ? 14 : 0), y + CLIP_HEAD / 2 + 0.5);
+      if (c.group != null) ctx.fillRect(left + 2, y + 3, 2, CLIP_HEAD - 6);
     }
-
-    ctx.strokeStyle = sel ? T.noteSelOutline : 'rgba(0,0,0,.65)';
+    ctx.restore();
+    ctx.strokeStyle = sel ? colors.selected : colors.border;
     ctx.lineWidth = sel ? 2 : 1;
-    roundRect(ctx, x + 0.5, y + 0.5, Math.max(2, w) - 1, hh - 1, 3);
+    roundRect(ctx, left + 0.5, y + 0.5, width - 1, hh - 1, 3);
     ctx.stroke();
     ctx.lineWidth = 1;
-    if (c.group != null) {
-      // a tick on the title bar marks clips that belong to a group
-      ctx.fillStyle = look.muted ? T.textDim : rgba(T.textBright || T.text, 0.8);
-      ctx.fillRect(x + 2, y + 3, 2, CLIP_HEAD - 6);
-    }
   }
 
   function drawMiniNotes(ctx, c, pat, x, bodyY, w, bodyH, px, patInfo, gw, ink) {
     let info = patInfo.get(pat.id);
     if (!info) {
       let min = 127, max = 0, count = 0;
-      const rows = Object.values(pat.notes).filter((list) => list.length);
+      const rows = Object.values(pat.notes).map((list) => list.filter((n) => !n.m)).filter((list) => list.length);
       for (const list of rows) for (const n of list) { min = Math.min(min, n.p); max = Math.max(max, n.p); count++; }
       info = { min, max, rows, count, len: store.patternSteps(pat) };
       patInfo.set(pat.id, info);
     }
     if (!info.count) return;
+    // Below one pixel per repeat, show compact rows instead of overdraw.
+    if (info.len * px < 1 && c.len > info.len * 2) {
+      const rows = Math.min(Math.max(1, Math.floor(bodyH / 3)), info.rows.length);
+      for (let i = 0; i < rows; i++) ctx.fillRect(x, Math.round(bodyY + (i + 0.5) / rows * bodyH), w, 1);
+      return;
+    }
     // Drum channels often share a single pitch. Give them separate rows in the clip preview.
     const drums = info.max === info.min;
     const range = drums ? info.rows.length : Math.max(12, info.max - info.min + 1);
@@ -503,18 +532,18 @@ export function createPlaylist(app) {
       for (const [row, list] of info.rows.entries()) {
         for (const n of list) {
           const t = n.s - c.offset + k * info.len;
-          if (t + n.l < 0 || t >= c.len) continue;
+          if (t + n.l <= 0 || t >= c.len) continue;
           const nx = x + Math.max(0, t) * px;
           if (nx > gw || x + (t + n.l) * px < 0) continue;
           const nw = Math.max(1.5, (Math.min(t + n.l, c.len) - Math.max(0, t)) * px - 0.5);
           const line = drums ? (row + 0.5) / range : 0.5 - (n.p - (info.min + info.max) / 2) / (range - 1);
-          const ny = bodyY + 3 + (bodyH - 6 - nh) * line;
-          ctx.fillRect(nx, ny, nw, nh);
+          const ny = bodyY + 2 + (bodyH - 4 - nh) * line;
+          ctx.fillRect(Math.round(nx), Math.round(ny), Math.max(1, Math.round(nw)), Math.max(1, Math.round(nh)));
         }
       }
       const bx = x + (k * info.len - c.offset) * px;
       if (k > 0 && bx > x && bx < x + w) {
-        ctx.fillStyle = 'rgba(255,255,255,.08)';
+        ctx.fillStyle = rgba(ink, 0.17);
         ctx.fillRect(bx, bodyY, 1, bodyH);
         ctx.fillStyle = ink;
       }
@@ -549,9 +578,7 @@ export function createPlaylist(app) {
     const { gw } = sizes;
     const sx = scroller.scrollLeft;
     const px = pxStep();
-    const grad = ctx.createLinearGradient(0, 0, 0, RULER_H);
-    grad.addColorStop(0, T.rulerA); grad.addColorStop(1, T.rulerB);
-    ctx.fillStyle = grad;
+    ctx.fillStyle = T.rulerA;
     ctx.fillRect(0, 0, gw, RULER_H);
 
     const loop = store.project.loop;
@@ -670,6 +697,11 @@ export function createPlaylist(app) {
     }
     return null;
   }
+  const onGlyph = (c, step) => {
+    const px = pxStep();
+    const dx = step * px - Math.max(scroller.scrollLeft, c.start * px);
+    return c.len * px >= 58 && dx >= 5 && dx < 18;
+  };
   const edgeOf = (c, step) => {
     const px = pxStep();
     if (c.len * px < 18) return null;
@@ -759,7 +791,9 @@ export function createPlaylist(app) {
     const hit = clipAt(step, track);
     const sz = e.altKey ? 0 : snap();
     let tool = S.tool;
-    if (e.button === 2 && hit && w.y - hit.track * trackHeight <= CLIP_HEAD + 1) {
+    const onTitle = hit && w.y - hit.track * trackHeight <= CLIP_HEAD + 1;
+    if (onTitle && (e.button === 2 || (!e.ctrlKey && !e.metaKey && !e.shiftKey &&
+      (tool === 'draw' || tool === 'paint') && onGlyph(hit, step)))) {
       // right-click on a clip's title bar: clip menu (right-click on the body deletes, as in FL Studio)
       showClipMenu(hit, e.clientX, e.clientY);
       return;
@@ -842,6 +876,10 @@ export function createPlaylist(app) {
       if (onScrollbar(e)) return;
       const hit = clipAt(step, trackAt(w.y));
       const edge = hit && (S.tool === 'draw' || S.tool === 'select') ? edgeOf(hit, step) : null;
+      if (hit && (S.tool === 'draw' || S.tool === 'paint') && onGlyph(hit, step) && w.y - hit.track * trackHeight <= CLIP_HEAD + 1) {
+        scroller.style.cursor = 'pointer';
+        return;
+      }
       const cursor = { delete: 'crosshair', mute: 'pointer', slice: 'col-resize', slip: hit ? 'ew-resize' : 'default' };
       scroller.style.cursor = cursor[S.tool] ?? (edge ? 'ew-resize' : hit ? 'grab' : 'crosshair');
       return;
@@ -1085,7 +1123,7 @@ export function createPlaylist(app) {
   };
   for (const el of [scroller, cRuler, heads]) el.addEventListener('wheel', wheelZoom, { passive: false });
   scroller.addEventListener('scroll', invalidate);
-  appearance.on('change', invalidate);
+  appearance.on('change', () => { swatches.clear(); invalidate(); });
   heads.addEventListener('wheel', (e) => {
     if (!e.defaultPrevented) { e.preventDefault(); scroller.scrollTop += e.deltaY; }
   }, { passive: false });
@@ -1250,6 +1288,7 @@ export function createPlaylist(app) {
   // ---------------------------------------------------------------- wiring
   store.on('project', () => {
     pruneGroups(store);
+    swatches.clear();
     S.selection.clear();
     S.band = drag = null;
     if (pointer != null && scroller.hasPointerCapture(pointer)) scroller.releasePointerCapture(pointer);
@@ -1270,7 +1309,7 @@ export function createPlaylist(app) {
   store.on('notes', invalidate);
   store.on('loop', invalidate);
   store.on('sampleReady', invalidate);
-  store.on('patterns', () => { buildPicker(); invalidate(); });
+  store.on('patterns', () => { swatches.clear(); buildPicker(); invalidate(); });
   store.on('selection', refreshPicker);
   transport.on('change', invalidate);
   app.on('snap', invalidate);

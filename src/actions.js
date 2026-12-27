@@ -704,7 +704,7 @@ function loadDemo(store, transport) {
   const [kick, clap, hat, snare] = p.channels;
   const bass = store._addChannel({ name: 'Synth Bass', type: 'sf', bank: 0, program: 38, mixer: 5, color: '#c4824f' });
   const keys = store._addChannel({ name: 'Electric Piano', type: 'sf', bank: 0, program: 4, mixer: 6, color: '#5b8bc4' });
-  const lead = store._addChannel({ name: 'Vibraphone', type: 'sf', bank: 0, program: 11, mixer: 7, color: '#92a95c' });
+  const lead = store._addChannel({ name: 'Vibraphone', type: 'sf', bank: 0, program: 11, mixer: 7, color: '#ae89d3' });
   ['Kick', 'Clap', 'Hat', 'Snare', 'Bass', 'Keys', 'Lead'].forEach((n, i) => { p.mixer[i + 1].name = n; });
   p.mixer[3].vol = 0.7;
   p.mixer[6].fx[0] = { type: 'reverb', params: { ...defaultEffectParams('reverb'), size: 2.6, damp: 0.5, mix: 0.28 }, on: true };
@@ -712,6 +712,7 @@ function loadDemo(store, transport) {
 
   const drums = p.patterns[0];
   drums.name = 'Drums';
+  drums.color = '#4eae9e';
   const note = (s, pitch, l = 1, v = 0.8) => ({ p: pitch, s, l, v });
   drums.notes[kick.id] = [0, 4, 8, 12].map((s) => note(s, 60, 1, 0.95));
   drums.notes[clap.id] = [4, 12].map((s) => note(s, 60, 1, 0.85));
@@ -727,7 +728,7 @@ function loadDemo(store, transport) {
     ...chord(0, [57, 60, 64], 6), ...chord(8, [57, 60, 64], 4),
     ...chord(16, [53, 57, 60], 6), ...chord(24, [55, 59, 62], 8),
   ];
-  const leadP = mk('Lead melody', '#92a95c', 2);
+  const leadP = mk('Lead melody', '#ae89d3', 2);
   leadP.notes[lead.id] = [[0, 72, 2], [2, 71, 2], [4, 69, 4], [10, 67, 2], [12, 69, 3], [16, 65, 2], [18, 67, 2], [20, 69, 4], [26, 72, 2], [28, 71, 4]]
     .map(([s, pi, l]) => note(s, pi, l, 0.8));
 
