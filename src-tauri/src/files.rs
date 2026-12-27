@@ -3,6 +3,7 @@
 //! sample folders the user added — and write where a save dialog (or the folder picked for stems) points.
 
 use std::collections::HashSet;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -77,7 +78,7 @@ impl Files {
 
 async fn save_json(dirs: &Dirs, name: &str, value: &Value) {
     let _ = tokio::fs::create_dir_all(&dirs.config).await;
-    if let Err(err) = tokio::fs::write(dirs.config.join(name), value.to_string()).await {
+    if let Err(err) = write_file(&dirs.config.join(name), value.to_string().into_bytes()).await {
         eprintln!("Could not save {name}: {err}");
     }
 }
@@ -208,30 +209,42 @@ pub async fn project_save(window: WebviewWindow, request: Request<'_>, files: St
             }
         }
     };
-    write_file(&target, &data).await?;
+    write_file(&target, data).await?;
     files.remember(&dirs, &target).await;
     Ok(Some(to_str(&target)))
 }
 
-/// Replace a file only once the new contents are completely on disk, so a full disk or a crash can't destroy the
-/// project that was there.
-async fn write_file(target: &Path, data: &[u8]) -> Result<()> {
-    // write through a link, not over it
-    let real = tokio::fs::canonicalize(target).await.unwrap_or_else(|_| target.to_path_buf());
-    let temp = real.with_file_name(format!(".{}.saving", file_name(&real)));
-    let staged = async {
-        tokio::fs::write(&temp, data).await?;
-        if let Ok(meta) = tokio::fs::metadata(&real).await {
-            tokio::fs::set_permissions(&temp, meta.permissions()).await?;
-        }
-        tokio::fs::rename(&temp, &real).await
+/// Keep the original intact on a short write, full disk or failed rename. Each writer
+/// owns a unique file on the destination filesystem, cleaned up on every error path.
+fn replace_file(target: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<()> {
+    // Follow an existing symlink, but never replace a dangling one.
+    let real = match std::fs::symlink_metadata(target) {
+        Ok(meta) if meta.is_symlink() => std::fs::canonicalize(target)?,
+        Ok(_) => target.to_owned(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => target.to_owned(),
+        Err(e) => return Err(e),
     };
-    if staged.await.is_ok() {
-        return Ok(());
+    let parent = real.parent().ok_or_else(|| io::Error::other("Choose a file name"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    match std::fs::metadata(&real) {
+        Ok(meta) => {
+            if !meta.is_file() || meta.permissions().readonly() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Choose a writable file"));
+            }
+            temp.as_file().set_permissions(meta.permissions())?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
-    // a folder that takes no new files can still hold a writable file
-    let _ = tokio::fs::remove_file(&temp).await;
-    tokio::fs::write(&real, data).await.map_err(|e| describe(target, e))
+    write(temp.as_file_mut())?;
+    temp.as_file().sync_all()?;
+    temp.persist(real)?;
+    Ok(())
+}
+
+pub async fn write_file(target: &Path, data: Vec<u8>) -> Result<()> {
+    let path = target.to_owned();
+    tokio::task::spawn_blocking(move || replace_file(&path, |f| f.write_all(&data))).await.map_err(|e| e.to_string())?.map_err(|e| describe(target, e))
 }
 
 #[tauri::command]
@@ -365,7 +378,7 @@ struct WriteFile {
 pub async fn file_write(window: WebviewWindow, request: Request<'_>) -> Result<Option<String>> {
     let (meta, data) = request_parts::<WriteFile>(&request)?;
     let Some(target) = ask_save(&window, &meta.suggested_name, &meta.filters).await? else { return Ok(None) };
-    write_file(&target, &data).await?;
+    write_file(&target, data).await?;
     Ok(Some(to_str(&target)))
 }
 
@@ -401,7 +414,7 @@ pub async fn dir_write(request: Request<'_>, files: State<'_, Files>) -> Result<
     let (meta, data) = request_parts::<WriteInDir>(&request)?;
     let dir = files.export_dir.lock().unwrap().clone().filter(|d| to_str(d) == meta.dir).ok_or("Pick the export folder first")?;
     let file = dir.join(export_name(&meta.name).ok_or("Invalid file name")?);
-    tokio::fs::write(&file, data).await.map_err(|e| describe(&file, e))?;
+    write_file(&file, data).await?;
     Ok(to_str(&file))
 }
 
@@ -560,11 +573,51 @@ mod tests {
     async fn saving_replaces_the_file_and_leaves_nothing_behind() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("song.osp");
-        write_file(&file, b"one").await.unwrap();
-        write_file(&file, b"two").await.unwrap();
+        write_file(&file, b"one".to_vec()).await.unwrap();
+        write_file(&file, b"two".to_vec()).await.unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
-        assert!(write_file(&tmp.path().join("missing/song.osp"), b"x").await.unwrap_err().contains("song.osp"));
+        assert!(write_file(&tmp.path().join("missing/song.osp"), b"x".to_vec()).await.unwrap_err().contains("song.osp"));
+    }
+
+    #[tokio::test]
+    async fn saves_do_not_reuse_an_existing_staging_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let existing = tmp.path().join(".song.osp.saving");
+        std::fs::write(&existing, b"another save").unwrap();
+        write_file(&tmp.path().join("song.osp"), b"mine".to_vec()).await.unwrap();
+        assert_eq!(std::fs::read(existing).unwrap(), b"another save");
+    }
+
+    #[test]
+    fn partial_writes_never_truncate_the_original() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("project.osp");
+        std::fs::write(&file, b"original").unwrap();
+        let result = replace_file(&file, |writer| {
+            writer.write_all(b"partial")?;
+            Err(io::Error::other("out of space"))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "out of space");
+        assert_eq!(std::fs::read(file).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn saving_through_a_link_preserves_the_link_and_file_mode() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("original.osp");
+        let link = tmp.path().join("link.osp");
+        symlink(&file, &link).unwrap();
+        assert!(write_file(&link, vec![1]).await.is_err());
+        std::fs::write(&file, b"one").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_file(&link, b"two".to_vec()).await.unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o640);
     }
 
     #[test]

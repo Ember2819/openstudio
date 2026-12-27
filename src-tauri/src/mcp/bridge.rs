@@ -17,7 +17,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 use super::server::{self, Backend, RpcError, Server};
-use crate::files::{describe, request_parts, resolve_user_path};
+use crate::files::{describe, request_parts, resolve_user_path, write_file};
 use crate::snapshot;
 
 pub const DEFAULT_PORT: u16 = 6736;
@@ -245,7 +245,7 @@ pub async fn agent_write_file(request: Request<'_>) -> Result<String, String> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(|e| describe(dir, e))?;
     }
-    tokio::fs::write(&path, data).await.map_err(|e| describe(&path, e))?;
+    write_file(&path, data).await?;
     Ok(path.to_string_lossy().into_owned())
 }
 
