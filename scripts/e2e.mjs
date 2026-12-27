@@ -2,7 +2,7 @@
 // Builds and launches the real app (headless via xvfb when there is no display), runs test/e2e/smoke.js inside it
 // (through the harness in src-tauri/src/harness.rs) and fails on any "FAIL" line or renderer error.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildDebugApp, launcher, root } from './app.mjs';
@@ -11,17 +11,26 @@ import { buildDebugApp, launcher, root } from './app.mjs';
 // `npm run test:e2e -- voices` runs only the scripts whose names contain one of the arguments
 const only = process.argv.slice(2);
 const scripts = readdirSync(join(root, 'test/e2e')).filter((f) => f.endsWith('.js') && (!only.length || only.some((o) => f.includes(o)))).sort();
-const shot = join(mkdtempSync(join(tmpdir(), 'openstudio-e2e-')), 'screenshot.png');
+if (!scripts.length) throw new Error(`No desktop tests matched ${only.join(', ')}`);
 
 const app = buildDebugApp();
 
 function runScript(name) {
   const script = readFileSync(join(root, 'test/e2e', name), 'utf8');
-  const [cmd, args] = launcher(app, [`--user-data-dir=${mkdtempSync(join(tmpdir(), 'openstudio-ud-'))}`,
-    '--no-mcp', `--screenshot=${shot}`, '--wait=2500', `--eval=${script}`, '--after=300',
-    '--fake-audio-input']); // a test tone instead of a microphone, for the audio-recording test
-
-  const res = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', timeout: 600000 });
+  const work = mkdtempSync(join(tmpdir(), 'openstudio-e2e-'));
+  let res;
+  try {
+    const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`,
+      '--no-mcp', `--screenshot=${join(work, 'screenshot.png')}`, '--wait=2500', `--eval=${script}`, '--after=300',
+      '--fake-audio-input']); // a test tone instead of a microphone, for the audio-recording test
+    res = spawnSync(cmd, args, { cwd: root, encoding: 'utf8', timeout: 600000 });
+  } finally {
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+  if (res.error) {
+    console.error(`E2E: ${name}: ${res.error.message}`);
+    return false;
+  }
   const out = `${res.stdout}\n${res.stderr}`;
   const evalLine = out.split('\n').find((l) => l.startsWith('[eval] '));
   const errors = out.split('\n').filter((l) => l.startsWith('[renderer]') && !/ResizeObserver loop/.test(l));
