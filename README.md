@@ -8,9 +8,8 @@ OpenStudio is an open-source DAW built with Tauri, plain JavaScript modules and 
 
 ![OpenStudio](docs/screenshot.png)
 
-> [Download v2.1.0](https://github.com/Ember2819/openstudio/releases/tag/v2.1.0) for Windows, macOS or Linux.
-> The screenshots and instructions below cover the development version. See the
-> [unreleased changes](CHANGELOG.md#unreleased) or [run it from source](#getting-started).
+> [Download OpenStudio](https://github.com/Ember2819/openstudio/releases/latest) for Windows, macOS or Linux.
+> See [what’s new in 2.2.0](CHANGELOG.md#220) or [run it from source](#getting-started).
 
 ## Try the demo
 

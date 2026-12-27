@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
 
 ## [Unreleased]
 
+## [2.2.0]
+
 ### Added
 - **Ctrl+K** finds commands, shortcuts and project items. The Browser searches nested sample folders
   and previews waveforms. Drag the divider to resize the rack and Playlist together.
