@@ -1,5 +1,6 @@
 import { h } from '../util.js';
 import { PARAM_META } from '../audio/instruments.js';
+import { drawbar, instrumentLayout, isDrawbar } from './instrumentlayout.js';
 import { createKnob } from './knob.js';
 import { enterParameter } from './parameterentry.js';
 import { showMenuBelow } from './menu.js';
@@ -52,11 +53,11 @@ export function instrumentControls(store, ch) {
     } else {
       const format = sampler && position.includes(key) ? (v) => +(100 * v).toFixed(2) + '%' :
         meta.fmt ?? ((v) => String(+v.toFixed(3)));
-      const knob = createKnob({
+      const knob = isDrawbar(ch, key) ? drawbar(store, ch, meta, set) : createKnob({
         ...meta, value: read(), fmt: format, size: 36, bipolar: meta.min === -meta.max, onStart: () => store.checkpoint(),
         target: { kind: 'chparam', id: ch.id, key }, onChange: (v) => set(v, true),
       });
-      const value = h('button', { class: 'cs-value', 'data-hint': 'Enter an exact value · Double-click the knob to reset' });
+      const value = h('button', { class: 'cs-value', 'data-hint': 'Enter an exact value · Double-click the control to reset' });
       value.addEventListener('click', () => enterParameter(meta, item, read, set));
       item.append(knob, value);
       sync.push(() => {
@@ -69,7 +70,8 @@ export function instrumentControls(store, ch) {
       });
     }
   }
+  const rows = instrumentLayout(store, ch, grid, sync);
   const refresh = () => { for (const fn of sync) fn(); };
   refresh();
-  return { grid, refresh, count: controls.length };
+  return { grid, refresh, rows, count: controls.length };
 }

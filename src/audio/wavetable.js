@@ -53,7 +53,7 @@ const TABLES = {
 export const WAVETABLES = Object.keys(TABLES);
 
 /** Normalised harmonic weights of one frame. */
-function frameWeights(table, f) {
+export function frameWeights(table, f) {
   const recipe = TABLES[table] ?? TABLES['Basic shapes'];
   const w = new Float32Array(H + 1);
   let sum = 0;

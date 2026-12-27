@@ -82,14 +82,19 @@ function cachedWave(ctx, key, build) {
   return w;
 }
 
-/** A PeriodicWave for a named recipe (see CUSTOM_WAVES). */
+/** Use the same harmonic coefficients for the oscillator and its editor. */
+export function waveCoefficients(name) {
+  const f = WAVE_RECIPES[name];
+  const real = new Float32Array(HARMONICS + 1);
+  const imag = new Float32Array(HARMONICS + 1);
+  const target = COSINE_PHASE.has(name) ? real : imag;
+  for (let n = 1; n <= HARMONICS; n++) target[n] = f(n);
+  return { real, imag };
+}
+
 export function customWave(ctx, name) {
   return cachedWave(ctx, name, () => {
-    const f = WAVE_RECIPES[name];
-    const real = new Float32Array(HARMONICS + 1);
-    const imag = new Float32Array(HARMONICS + 1);
-    const target = COSINE_PHASE.has(name) ? real : imag;
-    for (let n = 1; n <= HARMONICS; n++) target[n] = f(n);
+    const { real, imag } = waveCoefficients(name);
     return ctx.createPeriodicWave(real, imag);
   });
 }

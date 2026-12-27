@@ -1,4 +1,4 @@
-import { DRUM_KIT, ENGINES } from '../audio/instruments.js';
+import { defaultParams, DRUM_KIT, ENGINES } from '../audio/instruments.js';
 import { matchingPreset, presetsFor } from '../presets.js';
 import { h } from '../util.js';
 import { confirmDialog, messageDialog, promptDialog } from './dialog.js';
@@ -59,6 +59,7 @@ function programs(app, ch) {
 
 export function presetPicker(app, ch, audition) {
   const generator = !!ENGINES[ch.type];
+  const initial = generator && { type: ch.type, params: defaultParams(ch.type), name: 'Initial sound' };
   const label = h('span');
   const picker = h('button', { class: 'dd cs-preset', 'aria-haspopup': 'menu', onClick: menu }, label, icon('chevronDown'));
   const previous = h('button', { class: 'tbtn cs-previous', 'data-hint': 'Previous preset · Left', onClick: () => step(-1) }, icon('chevronRight'));
@@ -70,9 +71,11 @@ export function presetPicker(app, ch, audition) {
   function refresh(reload = false) {
     if (reload || !items) items = programs(app, ch);
     if (generator) {
-      if (reload || !current || !matchingPreset(ch, [current])) current = matchingPreset(ch, items);
+      if (reload || !current || !matchingPreset(ch, [current])) {
+        current = matchingPreset(ch, items) ?? matchingPreset(ch, [initial]);
+      }
     } else current = items.find((p) => p.active);
-    if (current) anchor = current;
+    if (current && current !== initial) anchor = current;
     const kit = ch.bank === 128 && current?.category;
     const name = current ? (kit ? kit + ' · ' : '') + current.name : generator ? 'Custom' : 'Instrument';
     if (label.textContent !== name) {
@@ -120,7 +123,8 @@ export function presetPicker(app, ch, audition) {
       list.push({ label: item.name, checked: item === current, action: () => apply(item) });
     }
     if (generator) {
-      rows.push({ separator: true }, { label: 'Save preset as…', action: () => savePreset(app, ch, current) });
+      rows.push({ separator: true }, { label: 'Reset to initial sound', disabled: !!matchingPreset(ch, [initial]), action: () => apply(initial) },
+        { label: 'Save preset as…', action: () => savePreset(app, ch, current) });
       if (current?.user) rows.push({ label: 'Delete “' + current.name + '”…', action: () => deletePreset(app, current) });
     }
     showMenuBelow(picker, rows);
