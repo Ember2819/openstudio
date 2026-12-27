@@ -1,5 +1,6 @@
 import { checkCancelled } from './encode.js';
 import { playbackClips } from './crossfades.js';
+import { latencyProfile, mixerLatency } from './latency.js';
 import { renderPlan } from './render-plan.js';
 import { Engine } from './engine.js';
 import { scheduleStep } from './transport.js';
@@ -18,7 +19,7 @@ import { TempoMap } from '../tempo.js';
  */
 export async function renderSteps(store, steps, {
   tail = 3, sampleRate = 44100, from = 0, configure, onProgress, signal,
-  channels = 2, only = null, frameCount, until,
+  channels = 2, only = null, frameCount, until, stemTracks = [], view = false, limiter = true,
 } = {}) {
   if (![from, steps, sampleRate, tail].every(Number.isFinite) || from < 0 || steps <= from || sampleRate <= 0 || tail < 0) {
     throw new RangeError('Choose a valid render range with an end after its start.');
@@ -28,13 +29,18 @@ export async function renderSteps(store, steps, {
   const tempo = new TempoMap(store);
   const t0 = tempo.timeAt(from);
   const at = (step) => tempo.timeAt(step) - t0;
-  const seconds = at(steps) + tail;
-  const frames = frameCount ?? Math.ceil(seconds * sampleRate);
-  if (!Number.isSafeInteger(frames) || frames <= 0 || frames > 0x7fffffff || !Number.isSafeInteger(Math.ceil(steps))) {
+  const frames = frameCount ?? Math.ceil((at(steps) + tail) * sampleRate);
+  const plan = renderPlan(store, from, steps, only);
+  plan.profile = await latencyProfile(sampleRate);
+  if (signal?.aborted) throw cancelled();
+  const warmup = Math.ceil(0.16 * sampleRate / 128) * 128;
+  plan.timing = mixerLatency(store.project.mixer, plan.routing.keys, plan.profile, plan.tracks, warmup, limiter);
+  const extra = Math.max(plan.timing[0].end, ...stemTracks.map((i) => plan.timing[i].end));
+  const seconds = (frames + extra) / sampleRate;
+  if (!Number.isSafeInteger(frames) || frames <= 0 || frames + extra > 0x7fffffff || !Number.isSafeInteger(Math.ceil(steps))) {
     throw new RangeError('The render is too long. Choose a shorter range.');
   }
-  const ctx = new OfflineAudioContext(channels, frames, sampleRate);
-  const plan = renderPlan(store, from, steps, only);
+  const ctx = new OfflineAudioContext(channels, frames + extra, sampleRate);
   const engine = new Engine(store, ctx, plan);
   let active = true;
   let rejectTask;
@@ -57,6 +63,7 @@ export async function renderSteps(store, steps, {
   }
   const abort = () => abandon(cancelled());
   try {
+    if (!limiter) engine.bypassLimiter();
     configure?.(engine);
     if (signal?.aborted) throw cancelled();
     signal?.addEventListener('abort', abort, { once: true });
@@ -86,6 +93,16 @@ export async function renderSteps(store, steps, {
         return ctx.resume();
       }).catch(abandon);
     }
+    // WebKit initializes its compressor with gain reduction even at 1:1.
+    // Settle it quickly during silence, then restore the requested release
+    // before music or parameter automation can reach the processor.
+    if (extra >= warmup) {
+      const nodes = [engine.limiter];
+      for (const { fx } of engine.fxInstances.values()) if (fx.dynamics) nodes.push(...fx.dynamics);
+      const levels = nodes.map((c) => c.release.value);
+      nodes.forEach((c) => { c.release.value = 0.005; });
+      enqueue((warmup - 128) / sampleRate, () => nodes.forEach((c, i) => { c.release.value = levels[i]; }));
+    }
     engine.atRenderTime = enqueue;
     const first = Math.floor(from);
     let next = first;
@@ -113,7 +130,20 @@ export async function renderSteps(store, steps, {
     schedule();
     const out = await Promise.race([ctx.startRendering(), failed]);
     onProgress?.(1);
-    return out;
+    if (!extra) return out;
+    // Each tap has its own path through the mixer. Trim that path only.
+    // Encoders can read a bounded view into the multichannel render, while
+    // clips need an AudioBuffer they can pass to a BufferSource later.
+    const offsets = [engine.preMaster ? plan.timing[0].start : plan.timing[0].end,
+      ...stemTracks.map((i) => plan.timing[i].end)];
+    const getChannelData = (c) => {
+      const start = offsets[Math.floor(c / 2)] ?? offsets[0];
+      return out.getChannelData(c).subarray(start, start + frames);
+    };
+    if (view) return { numberOfChannels: channels, sampleRate, length: frames, duration: frames / sampleRate, getChannelData };
+    const trimmed = new AudioBuffer({ numberOfChannels: channels, length: frames, sampleRate });
+    for (let c = 0; c < channels; c++) trimmed.copyToChannel(getChannelData(c), c);
+    return trimmed;
   } finally {
     active = false;
     signal?.removeEventListener('abort', abort);
@@ -150,7 +180,7 @@ export async function renderStems(store, steps, tracks, opts = {}) {
     const n = 2 + batch.length * 2;
     const out = await renderSteps(store, steps, {
       ...opts,
-      channels: n,
+      channels: n, stemTracks: batch, view: true,
       onProgress: opts.onProgress && ((f) => opts.onProgress((b + f) / batches.length)),
       configure: (engine) => {
         const ctx = engine.ctx;

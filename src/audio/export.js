@@ -75,9 +75,8 @@ export function exportStore(store, plan, solo) {
 export function renderOptions(plan) {
   const { sampleRate, from, tail, frameCount, bodyFrames, limiter, to, steps } = plan;
   return {
-    sampleRate, from, tail, frameCount,
+    sampleRate, from, tail, frameCount, limiter,
     until: to < steps ? bodyFrames / sampleRate : undefined,
-    configure: limiter ? undefined : (engine) => engine.bypassLimiter(),
   };
 }
 
@@ -115,7 +114,7 @@ export async function exportBuffer(raw, plan, { master = true, signal } = {}) {
 }
 
 export async function renderExport(snapshot, plan, { signal, onProgress } = {}) {
-  const raw = await renderSteps(snapshot, plan.to, { ...renderOptions(plan), signal, onProgress });
+  const raw = await renderSteps(snapshot, plan.to, { ...renderOptions(plan), signal, onProgress, view: true });
   return exportBuffer(raw, plan, { signal });
 }
 

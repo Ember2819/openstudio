@@ -174,6 +174,11 @@ export function resizeAutomation(store, auto, len) {
 
 /** Apply `value` (real units) to the target. Audio params are ramped to value1 at time1 when given. */
 export function applyTarget(store, engine, t, value, time, value1 = null, time1 = null) {
+  if (t.track != null && engine.controlDelay) {
+    const delay = engine.controlDelay(t.track, t.slot);
+    time += delay;
+    if (time1 != null) time1 += delay;
+  }
   const ramp = (param, v0, v1) => {
     if (!engine.offline) (engine.automatedParams ??= new Set()).add(param);
     param.setValueAtTime(v0, time);

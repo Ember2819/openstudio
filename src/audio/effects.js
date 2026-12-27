@@ -1,4 +1,5 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { alignLink } from './latency.js';
 import { hashSeed, rng } from '../random.js';
 
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -32,7 +33,7 @@ export const EFFECT_DEFS = {
       { key: 'tone', label: 'Tone', min: 500, max: 16000, def: 7000, log: true, fmt: (v) => `${Math.round(v)} Hz` },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.6, fmt: pct },
     ],
-    create: (ctx, p) => createDistortion(ctx, p),
+    create: (ctx, p, instance, delay) => createDistortion(ctx, p, delay),
   },
   chorus: {
     name: 'Chorus',
@@ -182,7 +183,7 @@ EFFECT_DEFS.multiband = {
     { key: 'high', label: 'High gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'mix', label: 'Mix', min: 0, max: 1, def: 1, fmt: pct },
   ],
-  create: (ctx, p) => createMultiband(ctx, p),
+  create: (ctx, p, instance, delay) => createMultiband(ctx, p, delay),
 };
 
 EFFECT_DEFS.sidechain = {
@@ -305,12 +306,13 @@ export function compressorMakeupDb(threshold, knee, ratio) {
   return -0.6 * full;
 }
 
-function mixer(ctx) {
+function mixer(ctx, dryDelay = 0) {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const dry = ctx.createGain();
   const wet = ctx.createGain();
-  input.connect(dry).connect(output);
+  alignLink(ctx, null, input, dry, dryDelay);
+  dry.connect(output);
   // up to 50% the dry signal eases off gently; beyond that it fades to nothing, so 100% is fully wet (send buses)
   const setMix = (m) => { dry.gain.value = m <= 0.5 ? 1 - m * 0.7 : 1.3 * (1 - m); wet.gain.value = m; };
   return { input, output, dry, wet, setMix };
@@ -426,8 +428,8 @@ function createDelay(ctx, p) {
   return { input: m.input, output: m.output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
-function createDistortion(ctx, p) {
-  const m = mixer(ctx);
+function createDistortion(ctx, p, delay) {
+  const m = mixer(ctx, delay);
   const shaper = ctx.createWaveShaper();
   shaper.oversample = '4x';
   const pre = ctx.createGain();
@@ -481,7 +483,7 @@ function createCompressor(ctx, p) {
     makeup.gain.value = Math.pow(10, (p.gain - compressorMakeupDb(p.threshold, 6, p.ratio)) / 20);
   };
   apply();
-  return { input: c, output: makeup, set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input: c, output: makeup, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createChorus(ctx, p) {
@@ -677,7 +679,7 @@ function createLimiter(ctx, p) {
     }
   };
   apply();
-  return { input: pre, output: clip, set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input: pre, output: clip, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createPeq(ctx, p) {
@@ -896,8 +898,8 @@ function createShaper(ctx, p) {
 }
 
 /** Three bands split by Linkwitz-Riley crossovers, each through its own compressor, then summed. */
-function createMultiband(ctx, p) {
-  const m = mixer(ctx);
+function createMultiband(ctx, p, delay) {
+  const m = mixer(ctx, delay);
   const lr = (type) => { const a = ctx.createBiquadFilter(); const b = ctx.createBiquadFilter(); a.type = b.type = type; a.Q.value = b.Q.value = Math.SQRT1_2; a.connect(b); return [a, b]; };
   const [lowA, lowB] = lr('lowpass');
   const [midHpA, midHpB] = lr('highpass');
@@ -925,10 +927,10 @@ function createMultiband(ctx, p) {
     m.setMix(p.mix);
   };
   apply();
-  return { input: m.input, output: m.output, set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input: m.input, output: m.output, dynamics: comps, set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
-export function createEffect(ctx, type, params, instance = '') {
+export function createEffect(ctx, type, params, instance = '', delay = 0) {
   const def = EFFECT_DEFS[type];
-  return def.create(ctx, { ...defaultEffectParams(type), ...params }, instance);
+  return def.create(ctx, { ...defaultEffectParams(type), ...params }, instance, delay);
 }

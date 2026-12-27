@@ -624,7 +624,7 @@ export function createActions(app) {
       const renderStore = store.renderCopy({ mode: 'song' });
       const result = await exportProgress('Render to audio', async (signal, progress) => {
         const buf = await renderSteps(renderStore, end, {
-          from: start, tail, only: new Set(sel.map((c) => c.id)), configure: (e) => e.bypassMaster(),
+          from: start, tail, limiter: false, only: new Set(sel.map((c) => c.id)), configure: (e) => e.bypassMaster(),
           signal, onProgress: progress('Rendering', 0, 0.85),
         });
         const data = await encodeWavAsync(buf, { float: true, signal, onProgress: progress('Encoding WAV', 0.85, 0.15) });

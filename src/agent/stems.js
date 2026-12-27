@@ -80,7 +80,7 @@ export function stemCopy(store, only) {
 
 export async function measure(app, { from, to, only = null, sampleRate = 22050, withSpectrum = false, unlimited = false }) {
   const store = stemCopy(app.store, only);
-  const buf = await renderSteps(store, to, { from, signal: app.signal, tail: 1, sampleRate, configure: unlimited ? (engine) => engine.bypassLimiter() : undefined });
+  const buf = await renderSteps(store, to, { from, signal: app.signal, view: true, limiter: !unlimited, tail: 1, sampleRate });
   const out = levelsOf(buf);
   if (withSpectrum && out.peakDb > -80) {
     const L = buf.getChannelData(0), R = buf.getChannelData(1);

@@ -66,6 +66,12 @@ handles by rebuilding.
 - `engine.js` — owns the `AudioContext`. Graph: *channel gain → pan → mixer track input → [FX chain] → pan →
   fader → mute gate → master*. Sends tap the gate and feed another track's input. `playNote()` dispatches to a
   voice implementation and tracks voices (pruned by end time, stolen over 160). `playAudio()` plays audio clips.
+- `latency.js` measures the local compressor and 4× oversampler delays with an isolated pulse at the output
+  rate. At each insert, shorter input paths wait for the longest one. A sidechain key aligns with its own
+  slot. Effect automation follows the input of the effect and volume automation follows the output.
+  Offline dynamics receive a silent lead-in to avoid attenuating the opening attack. Each stem and the
+  master lose their individual processing delay before encoding. The timing of echoes, pitch effects and
+  reverb reflections is intentional and stays in the audio.
 - `transport.js` — a look-ahead scheduler (25 ms timer, 120 ms horizon). `scheduleStep()` fires everything that
   starts on a step and is shared with offline export, so exported audio matches playback. UI positions are
   derived from the audio clock, not from timers.

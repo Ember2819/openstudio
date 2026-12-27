@@ -10,6 +10,7 @@ import { pickZones } from './zones.js';
 import { playSoundfont } from './soundfont.js';
 import { createEffect, loadEffectWorklets, pendingEffectWorklets, compressorMakeupDb } from './effects.js';
 import { faderToGain, channelGain, ROOT_NOTE } from '../util.js';
+import { alignLink, defaultLatency, effectLatency, latencyProfile, mixerLatency } from './latency.js';
 import { mixerRouting } from './routing.js';
 import { MIXER_TRACKS } from '../state.js';
 
@@ -95,6 +96,7 @@ export class Engine {
     this.ctx = ctx;
     this.offline = typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
     this.plan = plan;
+    this.profile = plan?.profile ?? defaultLatency(ctx.sampleRate);
     this.tracks = [];
     this.routing = { keys: new Map(), solo: null };
     this.levels = new WeakMap();
@@ -111,9 +113,22 @@ export class Engine {
     this.meterBuf = new Float32Array(512);
     this.clickBuffer = null;
 
+    // WebKit can detach a chain when its final source finishes even
+    // though a downstream delay still holds the last buffers. A shared
+    // zero-valued input keeps the topology stable while tails drain.
+    this.silence = ctx.createConstantSource();
+    this.silence.offset.value = 0;
+    this.silence.start();
     this._buildMaster();
     this.syncAll();
-    this.ready = this.offline ? pendingEffectWorklets(ctx) : loadEffectWorklets(ctx);
+    this.ready = this.offline ? pendingEffectWorklets(ctx) : Promise.all([
+      loadEffectWorklets(ctx),
+      latencyProfile(ctx.sampleRate).then((profile) => {
+        if (this.disposed) return;
+        this.profile = profile;
+        this.syncAll();
+      }),
+    ]);
 
     this.unsubscribe = [
       store.on('project', () => {
@@ -135,6 +150,10 @@ export class Engine {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.silence.stop();
+    this.silence.disconnect();
     this.resetAutomation();
     this.unsubscribe.forEach((off) => off());
     this._releaseEffects();
@@ -179,7 +198,8 @@ export class Engine {
       t.split.connect(t.aL, 0);
       t.split.connect(t.aR, 1);
     }
-    t.source.connect(t.input).connect(t.pan);
+    this.silence.connect(t.source);
+    t.input.connect(t.pan);
     return t;
   }
 
@@ -241,7 +261,7 @@ export class Engine {
   _buildTrack(i) {
     const t = this._newStrip(i);
     t.direct = this.ctx.createGain();
-    t.gate.connect(t.direct).connect(this.tracks[0].input);
+    t.gate.connect(t.direct);
     this.tracks[i] = t;
     this._rebuildFxChain(i);
     this._applyStrip(i);
@@ -272,9 +292,11 @@ export class Engine {
         if (inst) { this._dropFx(inst); this.fxInstances.delete(key); }
         return;
       }
-      if (!inst || inst.type !== slot.type) {
+      const frames = effectLatency(slot.type, this.profile);
+      if (!inst || inst.type !== slot.type || inst.frames !== frames) {
         if (inst) this._dropFx(inst);
-        inst = { type: slot.type, fx: createEffect(this.ctx, slot.type, slot.params, key), applied: { ...slot.params } };
+        const fx = createEffect(this.ctx, slot.type, slot.params, key, frames);
+        inst = { type: slot.type, fx, track: i, slot: k, frames, applied: { ...slot.params } };
         this.fxInstances.set(key, inst);
       } else {
         // keep the live effect in step with the project (undo/redo, loading)
@@ -350,38 +372,52 @@ export class Engine {
    * after its fader). Skipped when it would make a loop (the keyed track feeding its own key source).
    */
   _wireKey(inst, want) {
-    if (inst.keyFrom === want) return;
-    if (inst.keyFrom != null) { try { this.tracks[inst.keyFrom]?.gate.disconnect(inst.fx.key); } catch { /* already gone */ } }
+    let frames = 0;
+    if (want != null) {
+      const to = this.timing[inst.track];
+      frames = to.start + (to.slots[inst.slot]?.offset ?? 0) - this.timing[want].end;
+    }
+    inst.keyLink = alignLink(this.ctx, inst.keyLink, want == null ? null : this.track(want).gate, inst.fx.key, frames);
     inst.keyFrom = want;
-    if (want != null) this.track(want).gate.connect(inst.fx.key);
+  }
+
+  /** Time for a scheduled change at a given point on the signal path. */
+  controlDelay(track, slot, output = false) {
+    const timing = this.timing?.[track];
+    if (!timing) return 0;
+    if (slot == null) return timing.end / this.ctx.sampleRate;
+    const at = timing.slots[slot];
+    return (timing.start + (at?.offset ?? 0) + (output ? at?.frames ?? 0 : 0)) / this.ctx.sampleRate;
   }
 
   /** Called by the scheduler for every step: tempo-synced effects schedule their envelopes. */
   stepEffects(step, time, stepDur) {
     for (const [key, inst] of this.stepped) {
       if (this.fxInstances.get(key) !== inst) { this.stepped.delete(key); continue; }
-      inst.fx.onStep(step, time, stepDur);
+      inst.fx.onStep(step, time + this.controlDelay(inst.track, inst.slot), stepDur);
     }
   }
 
   _dropFx(inst) {
-    if (inst.keyFrom != null) { try { this.tracks[inst.keyFrom]?.gate.disconnect(inst.fx.key); } catch { /* already gone */ } }
+    if (inst.keyLink) this._wireKey(inst, null);
     inst.fx.dispose();
   }
 
   syncAll() {
     this.routing = this.plan?.routing ?? mixerRouting(this.store.project.mixer);
+    this.timing = this.plan?.timing ?? mixerLatency(this.store.project.mixer, this.routing.keys, this.profile);
     for (let i = 0; i < MIXER_TRACKS; i++) this._rebuildFxChain(i);
     if (!this.plan) {
       for (const c of this.store.project.playlist.clips) if (c.type === 'audio') this.ensureSample(c.sampleId);
     }
-    this.syncMixer(this.routing);
+    this.syncMixer(this.routing, this.timing);
     this.syncChannels();
   }
 
-  syncMixer(routing = mixerRouting(this.store.project.mixer)) {
+  syncMixer(routing = mixerRouting(this.store.project.mixer), timing) {
     const mixer = this.store.project.mixer;
     this.routing = routing;
+    this.timing = timing ?? mixerLatency(mixer, routing.keys, this.profile, this.plan?.tracks);
     mixer.forEach((m, i) => { if (!this._stripIdle(i)) this._applyStrip(i); });
     this._applyChannelMuting();
     this._syncRouting();
@@ -402,6 +438,9 @@ export class Engine {
     const { solo } = this.routing;
     const output = !solo || solo.outputs.has(i);
     const input = !solo || solo.inputs.has(i);
+    const path = this.timing[i];
+    t.feed = alignLink(this.ctx, t.feed, t.source, t.input, path.start);
+    if (t.direct) t.main = alignLink(this.ctx, t.main, t.direct, this.tracks[0].input, this.timing[0].start - path.end);
     this._level(t.pan.pan, m.pan);
     this._level(t.fader.gain, faderToGain(m.vol));
     this._level(t.source.gain, input ? 1 : 0);
@@ -424,10 +463,11 @@ export class Engine {
         if (!entry) {
           const node = this.ctx.createGain();
           this.track(i).gate.connect(node);
-          node.connect(this.track(Number(dest)).input);
           entry = { from: i, node };
           this.sendNodes.set(key, entry);
         }
+        const to = Number(dest);
+        entry.link = alignLink(this.ctx, entry.link, entry.node, this.track(to).input, this.timing[to].start - this.timing[i].end);
         const live = !solo || solo.outputs.has(i) || solo.inputs.has(Number(dest));
         this._level(entry.node.gain, live ? faderToGain(level) : 0);
       }
@@ -435,7 +475,7 @@ export class Engine {
     for (const [key, entry] of this.sendNodes) {
       if (want.has(key)) continue;
       this.tracks[entry.from]?.gate.disconnect(entry.node);
-      entry.node.disconnect();
+      alignLink(this.ctx, entry.link, null, null, 0);
       this.sendNodes.delete(key);
     }
     for (const [key, source] of keys) {
