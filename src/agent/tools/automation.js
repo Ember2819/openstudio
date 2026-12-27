@@ -1,6 +1,7 @@
 import { COLOR, arr, choice, int, num, obj, str } from '../schema.js';
 import { automationOf, channelOf, edit, fail, mixerTrackOf, round } from '../helpers.js';
-import { describeTarget, readTarget, targetValid, normToValue, valueToNorm } from '../../automation.js';
+import { pruneGroups } from '../../playlistops.js';
+import { resizeAutomation, describeTarget, readTarget, targetValid, normToValue, valueToNorm } from '../../automation.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -37,6 +38,10 @@ function checkTarget(store, t) {
 function toPoints(store, target, points, len) {
   const sorted = [...points].sort((a, b) => a.step - b.step);
   for (const p of sorted) if (p.step > len + 1e-6) fail(`Point at step ${p.step} is past the end of the automation (length ${len}) — increase length`);
+  if (sorted.length === 1) {
+    const y = valueToNorm(store, target, sorted[0].value);
+    return [{ x: 0, y }, { x: len, y }];
+  }
   return sorted.map((p) => ({ x: p.step, y: valueToNorm(store, target, p.value), ...(p.curve && p.curve !== 'linear' ? { curve: p.curve } : {}) }));
 }
 
@@ -71,7 +76,7 @@ export const tools = [
       const points = a.points ? toPoints(store, target, a.points, len) : null;
       const made = edit(store, () => {
         const auto = store.addAutomation({ name: a.name?.trim() || describeTarget(store, target), target, value: valueToNorm(store, target, readTarget(store, target)), len });
-        if (points) auto.points = points.length === 1 ? [points[0], { ...points[0], x: len }] : points;
+        if (points) auto.points = points;
         if (a.color) auto.color = a.color;
         const track = a.track ?? store.freePlaylistTracks(start, len)[0] ?? fail('No free playlist track. Choose another time or specify a track.');
         store.addClip({ type: 'auto', autoId: auto.id, track, start, len });
@@ -92,7 +97,7 @@ export const tools = [
   {
     name: 'update_automation',
     title: 'Update automation',
-    description: 'Rename an automation, change its length, or replace its curve (`points` replaces all points). Clips that matched the old length follow the new one.',
+    description: 'Rename an automation, change its length, or replace its curve (`points` replaces all points). Untrimmed clips matching the old length follow the new one. Shortening the curve keeps the value at the cut.',
     inputSchema: obj({
       id: int('Automation id'),
       name: str('New name'),
@@ -109,15 +114,8 @@ export const tools = [
       edit(store, () => {
         if (a.name !== undefined) auto.name = a.name.trim() || auto.name;
         if (a.color) auto.color = a.color;
-        if (len !== auto.len) {
-          for (const c of store.project.playlist.clips) if (c.type === 'auto' && c.autoId === auto.id && c.len === auto.len) c.len = len;
-          auto.len = len;
-          if (!points) {
-            auto.points = auto.points.filter((p) => p.x <= len);
-            if (auto.points.length < 2) auto.points.push({ x: len, y: auto.points[0]?.y ?? 0 });
-          }
-        }
-        if (points) auto.points = points.length === 1 ? [points[0], { ...points[0], x: len }] : points;
+        resizeAutomation(store, auto, len);
+        if (points) auto.points = points;
         store.emit('playlist');
       });
       return describe(store, auto);
@@ -135,6 +133,7 @@ export const tools = [
       edit(store, () => {
         store.project.automations = store.project.automations.filter((x) => x !== auto);
         store.project.playlist.clips = store.project.playlist.clips.filter((c) => !(c.type === 'auto' && c.autoId === auto.id));
+        pruneGroups(store);
         store.emit('playlist');
       });
       return { removed: auto.id };

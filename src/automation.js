@@ -62,6 +62,7 @@ export function normToValue(store, t, n) {
 export function valueToNorm(store, t, v) {
   const r = range(store, t);
   if (!r) return 0;
+  v = clamp(v, r.min, r.max);
   return clamp(r.log ? Math.log(v / r.min) / Math.log(r.max / r.min) : (v - r.min) / (r.max - r.min), 0, 1);
 }
 
@@ -156,6 +157,23 @@ export function curveAt(points, x, before = false) {
   const t = (x - a.x) / (b.x - a.x);
   const k = a.curve === 'smooth' ? t * t * (3 - 2 * t) : t;
   return a.y + (b.y - a.y) * k;
+}
+
+/**
+ * Trim at the curve value under the cut, or extend at the last value. Only unsliced
+ * instances that covered the whole curve follow the change in its length.
+ */
+export function resizeAutomation(store, auto, len) {
+  if (auto.len === len) return;
+  const end = curveAt(auto.points, len);
+  const first = curveAt(auto.points, 0);
+  for (const c of store.project.playlist.clips) {
+    if (c.type === 'auto' && c.autoId === auto.id && c.len === auto.len && !c.offset) c.len = len;
+  }
+  auto.len = len;
+  auto.points = auto.points.filter((pt) => pt.x <= len);
+  if (!auto.points.length || auto.points[0].x > 0) auto.points.unshift({ x: 0, y: first });
+  if (auto.points.at(-1).x < len) auto.points.push({ x: len, y: end });
 }
 
 /** Apply `value` (real units) to the target. Audio params are ramped to value1 at time1 when given. */

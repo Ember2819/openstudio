@@ -46,3 +46,35 @@ test('a hold jumps exactly on its keyframe without ramping up to the jump', () =
   assert.equal(curveAt(points, 2), 0.9);
   assert.equal(curveAt(points, 2.5), 0.95);
 });
+
+test('negative values clamp to the low end of logarithmic automation instead of generating NaN', () => {
+  const s = new Store();
+  const t = { kind: 'chparam', id: s.selectedChannel.id, key: 'cutoff' };
+  assert.equal(valueToNorm(s, t, -200), 0);
+  assert.equal(valueToNorm(s, t, 0), 0);
+  assert.equal(valueToNorm(s, t, 1e6), 1);
+});
+
+test('trimming an automation curve keeps the interpolated end and leaves sliced clips alone', async () => {
+  const { makeApp, call } = await import('./agent-fixture.mjs');
+  const app = makeApp();
+  const target = { kind: 'channel', id: 1, param: 'vol' };
+  const a = await call(app, 'create_automation', { target, points: [{ step: 0, value: 0 }, { step: 16, value: 1 }] });
+  const sliced = app.store.addClip({ type: 'auto', autoId: a.id, track: 2, start: 16, len: 16, offset: 4 });
+  const shorter = await call(app, 'update_automation', { id: a.id, length: 8 });
+  assert.deepEqual(shorter.points.map((p) => [p.step, p.value]), [[0, 0], [8, 0.5]]);
+  assert.equal(shorter.clips[0].length, 8);
+  assert.equal(sliced.len, 16);
+  const longer = await call(app, 'update_automation', { id: a.id, length: 24 });
+  assert.deepEqual(longer.points.map((p) => [p.step, p.value]), [[0, 0], [8, 0.5], [24, 0.5]]);
+});
+
+test('a lone automation point, including one on the end boundary, describes a flat curve', async () => {
+  const { makeApp, call } = await import('./agent-fixture.mjs');
+  const app = makeApp();
+  const target = { kind: 'mixer', track: 1, param: 'pan' };
+  const a = await call(app, 'create_automation', { target, points: [{ step: 16, value: 0.2 }] });
+  assert.deepEqual(a.points.map((p) => [p.step, p.value]), [[0, 0.2], [16, 0.2]]);
+  const trim = await call(app, 'update_automation', { id: a.id, length: 1 });
+  assert.deepEqual(trim.points.map((p) => [p.step, p.value]), [[0, 0.2], [1, 0.2]]);
+});

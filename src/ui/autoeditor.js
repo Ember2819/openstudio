@@ -3,7 +3,7 @@ import { T, appearance } from '../theme.js';
 import { showMenu } from './menu.js';
 import { sizeCanvas } from './draw.js';
 import { snapSize, snapRound } from './snap.js';
-import { curveAt, describeTarget, formatTarget, normToValue, targetValid } from '../automation.js';
+import { curveAt, resizeAutomation, describeTarget, formatTarget, normToValue, targetValid } from '../automation.js';
 import { barSteps, beatSteps } from '../state.js';
 
 const PAD_L = 46;
@@ -184,14 +184,10 @@ export function createAutomationEditor(app) {
   function setLen(delta) {
     const a = auto();
     if (!a) return;
-    const next = Math.max(BAR(), a.len + delta);
+    const next = Math.max(Math.min(a.len, BAR()), a.len + delta);
     if (next === a.len) return;
     store.checkpoint();
-    const old = a.len;
-    a.len = next;
-    for (const c of store.project.playlist.clips) if (c.type === 'auto' && c.autoId === a.id && c.len === old) c.len = next;
-    if (next < old) a.points = a.points.filter((p) => p.x <= next);
-    if (a.points.length < 2) a.points.push({ x: next, y: a.points[0].y });
+    resizeAutomation(store, a, next);
     refreshHeader();
     touch();
   }
@@ -208,7 +204,8 @@ export function createAutomationEditor(app) {
     const a = auto();
     if (!a) { title.textContent = ''; lenLabel.textContent = ''; return; }
     title.textContent = describeTarget(store, a.target);
-    lenLabel.textContent = `${a.len / BAR()} bar${a.len / BAR() === 1 ? '' : 's'}`;
+    const bars = a.len / BAR();
+    lenLabel.textContent = Number.isInteger(bars) ? `${bars} bar${bars === 1 ? '' : 's'}` : `${Number(a.len.toFixed(3))} steps`;
     win.setTitle(`Automation — ${describeTarget(store, a.target)}`);
   }
 
