@@ -1,13 +1,15 @@
 import { h, clamp } from '../util.js';
 import { automationName, describeTarget } from '../automation.js';
 import { icon } from './icons.js';
-import { ENGINE_PRESETS, ENGINES, DRUM_KIT, defaultParams } from '../audio/instruments.js';
+import { ENGINES, DRUM_KIT, defaultParams } from '../audio/instruments.js';
 import { newSlot } from '../mixerroutes.js';
 import { EFFECT_DEFS, EFFECT_GROUPS } from '../audio/effects.js';
 import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
 import { soundQuery } from '../soundquery.js';
 import { browserTree } from './browsertree.js';
+import { deletePreset, loadPreset } from './presetpicker.js';
+import { showToast } from './toast.js';
 import { browserPlayer } from './browserplayer.js';
 import { browserFiles } from './browserfiles.js';
 import { filterBrowser } from './browserfilter.js';
@@ -58,8 +60,43 @@ export function createBrowser(app) {
   root.append(header, h('div', { class: 'br-query' }, icon('search'), search), h('div', { class: 'br-tabs' }, tabs), status, tree, player.el);
 
   const spec = (type, extra) => ({ type, params: defaultParams(type), ...extra });
-  /** Audition low sounds low, so a bass preset is judged where it will be played. */
-  const previewPitch = (type, cat) => (cat === 'Bass' || /bass/i.test(cat) ? 48 : type === 'sfx' ? 60 : 60);
+  function generatorNode(p) {
+    const info = ENGINES[p.type];
+    const add = () => actions.addChannel(p.type, p);
+    return {
+      label: p.name, icon: info.icon, preset: p,
+      hint: 'Drag to add a channel · Shift-drop on a ' + info.label + ' channel to replace its sound',
+      onClick: () => engine.previewSpec({ type: p.type, params: { ...p.params } }, /bass/i.test(p.category) ? 48 : 60),
+      onDbl: add,
+      onContext: (e) => {
+        const target = store.selectedChannel;
+        showMenu([
+          { label: 'Add as new channel', action: add },
+          ...(target?.type === p.type ? [{ label: 'Load in ' + target.name, action: () => loadPreset(app, target, p) }] : []),
+          ...(p.user ? [{ separator: true }, { label: 'Delete saved preset…', action: () => deletePreset(app, p) }] : []),
+        ], e.clientX, e.clientY);
+      },
+    };
+  }
+
+  function generatorFolders() {
+    const saved = [], factory = [];
+    for (const [type, info] of Object.entries(ENGINES)) {
+      const mine = [], groups = new Map();
+      for (const p of app.presets.entries) {
+        if (p.type !== type) continue;
+        if (p.user) { mine.push(generatorNode(p)); continue; }
+        if (!groups.has(p.category)) groups.set(p.category, []);
+        groups.get(p.category).push(generatorNode(p));
+      }
+      if (mine.length) saved.push({ label: info.label, icon: info.icon, children: mine });
+      factory.push({
+        label: info.label + ' presets', icon: 'folder',
+        children: [...groups].map(([label, children]) => ({ label, icon: 'folder', children })),
+      });
+    }
+    return { saved, factory };
+  }
 
   function soundfontNodes() {
     const cat = actions.catalog();
@@ -164,19 +201,10 @@ export function createBrowser(app) {
   const byFavorite = new Map();
   function soundNodes() {
     if (sounds) return sounds;
+    const { saved, factory } = generatorFolders();
     sounds = [
-      ...soundfontNodes(),
-      ...Object.entries(ENGINE_PRESETS).map(([type, cats]) => ({
-        label: type === 'synth' ? 'Synth presets' : `${ENGINES[type].label} presets`, icon: 'folder',
-        children: Object.entries(cats).map(([cat, list]) => ({
-          label: cat, icon: 'folder',
-          children: list.map((p) => ({
-            label: p.name, icon: ENGINES[type].icon,
-            onClick: () => engine.previewSpec({ type, params: { ...defaultParams(type), ...p.params } }, previewPitch(type, cat)),
-            onDbl: () => actions.addChannel(type, p),
-          })),
-        })),
-      })),
+      ...(saved.length ? [{ label: 'My presets', icon: 'folder', children: saved }] : []),
+      ...soundfontNodes(), ...factory,
       {
         label: 'Drum voices', icon: 'drum',
         children: DRUM_KIT.map((d) => ({
@@ -194,7 +222,7 @@ export function createBrowser(app) {
           })),
           { label: 'Drum pads', icon: 'drum', hint: 'Open the two-bank drum sampler', onDbl: () => actions.addPads(),
             onClick: () => engine.previewSpec({ type: 'drum', voice: 'kick', params: defaultParams('drum') }) },
-          { label: 'Sampler…', icon: 'sampler', onDbl: () => actions.addSamplerFromFile(), onClick: () => {} },
+          { label: 'Sampler…', icon: 'sampler', picker: true, onDbl: () => actions.addSamplerFromFile(), hint: 'Double-click to choose a sample' },
         ],
       },
       {
@@ -215,6 +243,7 @@ export function createBrowser(app) {
         if (node.children) index(node.children, path);
         else if (node.onDbl) {
           node.favorite = `sound:${path}`;
+          if (!node.dragEffect && !node.picker) node.dragSound = node.favorite;
           byFavorite.set(node.favorite, node);
         }
       }
@@ -334,16 +363,34 @@ export function createBrowser(app) {
   for (const evt of ['project', 'channels', 'patterns']) store.on(evt, () => { if (showProject()) render(); });
   store.on('sampleReady', () => { if (showProject() && sampleCount !== store.samples.size) render(); });
   for (const evt of ['playlist', 'mixer', 'pads']) store.on(evt, () => { if (showProject() && outline !== projectKey()) render(); });
-  store.on('soundfontReady', () => {
+  function rebuildSounds() {
     sounds = null;
     byFavorite.clear();
     if (tab === 'All' || tab === 'Starred') render();
-  });
+  }
+  store.on('soundfontReady', rebuildSounds);
+  app.presets.on('change', rebuildSounds);
   render();
 
   installDivider(root, splitter);
 
-  return { render, readFile: files.readFile, audioFile: files.audioFile, focusSearch, library: files.library };
+  function dropSound(key, target, replace) {
+    soundNodes();
+    const node = byFavorite.get(key);
+    if (!node?.dragSound) { showToast('Select the sound again in the Browser.'); return; }
+    player.clear();
+    if (!replace) { node.onDbl(); return; }
+    if (!node.preset || node.preset.type !== target?.type) {
+      showToast('Drop on a matching generator to load a preset, or drop without Shift to add a channel.');
+      return;
+    }
+    if (loadPreset(app, target, node.preset)) {
+      store.selectChannel(target.id);
+      showToast('Loaded “' + node.label + '” in ' + target.name + '.');
+    }
+  }
+
+  return { render, dropSound, readFile: files.readFile, audioFile: files.audioFile, focusSearch, library: files.library };
 }
 
 function installDivider(root, splitter) {

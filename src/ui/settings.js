@@ -10,7 +10,8 @@ import { instrumentControls } from './instrumentcontrols.js';
 import { samplerWave } from './samplerwave.js';
 import { createKnob } from './knob.js';
 import { showMenu } from './menu.js';
-import { ENGINES, ENGINE_PRESETS, defaultParams } from '../audio/instruments.js';
+import { ENGINES } from '../audio/instruments.js';
+import { presetPicker } from './presetpicker.js';
 import { zoneStrip } from './zonemap.js';
 import { zoneEditor } from './zoneeditor.js';
 import { appearance } from '../theme.js';
@@ -28,7 +29,13 @@ export function createSettings(app) {
   win.body.classList.add('cs-body');
 
   let chId = null, editor = null, wave = null, strip = null, controls = null;
+  let picker, voice;
   const padMemory = new Map();
+  function audition(ch, pitch = ch.rootPitch ?? 60) {
+    if (store.channel(ch.id) !== ch) return;
+    engine.stopPreview(voice);
+    voice = engine.preview(ch, pitch, 0.8, 0.8);
+  }
   let session = store.session;
   let knobs = new Map(); // param key (or 'vol' / 'pan') -> knob, to follow changes made elsewhere
   const channel = () => store.channel(chId);
@@ -54,7 +61,7 @@ export function createSettings(app) {
     editor = null;
     wave?.dispose();
     strip?.dispose();
-    strip = wave = controls = null;
+    strip = wave = controls = picker = null;
     win.body.replaceChildren();
     win.body.classList.toggle('cs-sampling', ch?.type === 'sampler');
     win.body.classList.toggle('cs-pads', ch?.type === 'pads');
@@ -68,9 +75,9 @@ export function createSettings(app) {
     const pan = createKnob({ value: ch.pan, min: -1, max: 1, def: 0, size: 38, bipolar: true, label: 'Panning', target: { kind: 'channel', id: ch.id, param: 'pan' }, fmt: (v) => (Math.abs(v) < 0.01 ? 'Centered' : `${Math.round(Math.abs(v) * 100)}% ${v < 0 ? 'left' : 'right'}`), onStart: () => store.checkpoint(), onChange: (v) => { ch.pan = v; store.emit('channelMix'); } });
     knobs.set('vol', vol);
     knobs.set('pan', pan);
+    if (ch.type !== 'sampler' && ch.type !== 'pads') picker = presetPicker(app, ch, (pitch) => audition(ch, pitch));
     const head = h('div', { class: 'cs-head' },
-      nameBtn,
-      ch.type === 'sf' ? presetPicker(ch) : ENGINE_PRESETS[ch.type] ? enginePicker(ch) : h('span', { class: 'cs-type' }, ch.type === 'drum' ? `${TYPE_LABEL.drum} · ${ch.voice}` : TYPE_LABEL[ch.type]),
+      nameBtn, picker?.el ?? h('span', { class: 'cs-type' }, TYPE_LABEL[ch.type]),
       h('div', { class: 'tb-flex' }),
       h('div', { class: 'cs-knob' }, vol, h('span', {}, 'Vol')),
       h('div', { class: 'cs-knob' }, pan, h('span', {}, 'Pan')));
@@ -92,8 +99,8 @@ export function createSettings(app) {
 
     controls = instrumentControls(store, ch);
     win.body.append(controls.grid);
-    const test = h('button', { class: 'btn cs-test' }, icon('play'), 'Test note');
-    test.addEventListener('click', () => engine.preview(ch, ch.rootPitch ?? 60, 0.85, 0.6));
+    const test = h('button', { class: 'btn cs-test', 'aria-label': 'Test note', 'data-hint': 'Play a test note' }, icon('play'), h('span', {}, 'Test note'));
+    test.addEventListener('click', () => audition(ch));
     head.querySelector('.tb-flex').after(test);
     if (!wm.tiling && !win.maximized) {
       const room = wm.desktop.clientHeight;
@@ -104,62 +111,6 @@ export function createSettings(app) {
         win.clampToDesktop();
       }
     }
-  }
-
-  /** Preset chooser for SoundFont channels (instrument family → preset, or drum kit → piece). */
-  function presetPicker(ch) {
-    const cat = actions.catalog();
-    const isDrum = ch.bank === 128;
-    const kit = cat?.kits.find((k) => k.program === ch.program);
-    const current = isDrum
-      ? `${kit?.name ?? 'Drum kit'}${ch.fixedKey != null ? ` · ${kit?.pieces.find((p) => p.key === ch.fixedKey)?.name ?? ch.fixedKey}` : ''}`
-      : (cat?.families.flatMap((f) => f.presets).find((p) => p.bank === ch.bank && p.program === ch.program)?.name ?? 'Instrument');
-    const btn = h('button', { class: 'dd cs-preset', 'data-hint': 'Change the sound' }, h('span', {}, current), h('span', { class: 'caret' }, '▼'));
-    btn.addEventListener('click', () => {
-      if (!cat) return;
-      const r = btn.getBoundingClientRect();
-      const apply = (patch) => { store.checkpoint(); Object.assign(ch, patch); touchChannel(ch); };
-      const items = isDrum
-        ? cat.kits.map((k) => ({
-            label: k.name,
-            checked: k.program === ch.program,
-            submenu: [
-              ...(ch.fixedKey == null ? [] : []),
-              ...k.pieces.filter((p) => p.key >= 27).map((p) => ({ label: p.name, checked: ch.fixedKey === p.key && k.program === ch.program, action: () => apply({ program: k.program, ...(ch.fixedKey != null ? { fixedKey: p.key, name: p.name } : {}) }) })),
-            ],
-          }))
-        : cat.families.map((f) => ({
-            label: f.name,
-            submenu: f.presets.map((p) => ({ label: p.name, checked: p.bank === ch.bank && p.program === ch.program, action: () => apply({ bank: p.bank, program: p.program, name: p.name }) })),
-          }));
-      showMenu(items, r.left, r.bottom);
-    });
-    return btn;
-  }
-
-  /** Preset chooser for the built-in generators: replaces the channel's parameters with the preset's. */
-  function enginePicker(ch) {
-    const cats = ENGINE_PRESETS[ch.type];
-    const all = Object.values(cats).flat();
-    const same = (p) => Object.entries(p.params).every(([k, v]) => ch.params[k] === v);
-    const current = all.find(same);
-    const btn = h('button', { class: 'dd cs-preset', 'data-hint': `Load a ${TYPE_LABEL[ch.type].toLowerCase()} preset` }, h('span', {}, current?.name ?? `${TYPE_LABEL[ch.type]} · custom`), h('span', { class: 'caret' }, '▼'));
-    btn.addEventListener('click', () => {
-      const r = btn.getBoundingClientRect();
-      showMenu(Object.entries(cats).map(([cat, list]) => ({
-        label: cat,
-        submenu: list.map((p) => ({
-          label: p.name, checked: same(p),
-          action: () => { store.checkpoint(); ch.params = { ...defaultParams(ch.type), ...p.params }; touch(); render(); engine.preview(ch, ch.type === 'sfx' ? 60 : /bass/i.test(cat) ? 48 : 60, 0.8, 0.8); },
-        })),
-      })), r.left, r.bottom);
-    });
-    return btn;
-  }
-
-  function touchChannel(ch) {
-    store.emit('channels');
-    engine.preview(ch, ch.fixedKey != null || ch.bank === 128 ? (ch.rootPitch ?? 60) : 60, 0.8, 0.8);
   }
 
   function samplerPanel(ch) {
@@ -325,6 +276,7 @@ export function createSettings(app) {
   store.on('channelParams', (id) => {
     const ch = channel();
     if (!win.visible || id !== chId || !ch) return;
+    picker?.refresh();
     editor?.syncParams();
     controls?.refresh();
     wave?.refresh();
@@ -338,13 +290,14 @@ export function createSettings(app) {
   store.on('selection', () => { if (win.visible && store.selectedChannel && store.selectedChannel.id !== chId) { chId = store.selectedChannel.id; render(); } });
   store.on('channels', () => { if (win.visible) render(); });
   appearance.on('change', () => { if (win.visible) render(); });
+  app.presets.on('change', () => picker?.refresh(true));
   store.on('soundfontReady', () => { if (win.visible && channel()?.type === 'sf') render(); });
   store.on('sampleReady', (id) => { if (win.visible && channel()?.sampleId === id) wave?.refresh(); });
   store.on('project', () => {
     if (session !== store.session) { padMemory.clear(); session = store.session; }
     if (win.visible) { chId = store.selectedChannel?.id ?? null; render(); }
   });
-  win.on('hide', () => { editor?.dispose(); editor = null; wave?.dispose(); wave = null; strip?.dispose(); strip = null; });
+  win.on('hide', () => { engine.stopPreview(voice); voice = null; editor?.dispose(); editor = null; wave?.dispose(); wave = null; strip?.dispose(); strip = null; });
   win.on('show', () => {
     if (!editor && !wave && ['sampler', 'pads'].includes(channel()?.type)) render();
   });

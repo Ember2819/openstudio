@@ -207,13 +207,35 @@ export function createChannelRack(app) {
 
   // drop samples (browser sample folders, the project's samples, or files from the desktop): onto a sampler row it
   // replaces that channel's sample, anywhere else it makes a new sampler channel
-  scroll.addEventListener('dragover', (e) => { if (acceptsAudio(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  const sound = 'text/openstudio-sound';
+  let highlighted;
+  const highlight = (el) => {
+    if (highlighted === el) return;
+    highlighted?.classList.remove('cr-drop');
+    highlighted = el;
+    el?.classList.add('cr-drop');
+  };
+  scroll.addEventListener('dragover', (e) => {
+    const preset = e.dataTransfer.types.includes(sound);
+    if (!preset && !acceptsAudio(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    highlight(preset && e.shiftKey ? e.target.closest?.('.cr-row') : null);
+  });
+  scroll.addEventListener('dragleave', (e) => { if (!scroll.contains(e.relatedTarget)) highlight(null); });
+  window.addEventListener('dragend', () => highlight(null));
   scroll.addEventListener('drop', async (e) => {
+    highlight(null);
+    const target = store.channel(Number(e.target.closest?.('.cr-row')?.dataset.ch));
+    if (e.dataTransfer.types.includes(sound)) {
+      e.preventDefault();
+      app.browser.dropSound(e.dataTransfer.getData(sound), target, e.shiftKey);
+      return;
+    }
     if (!acceptsAudio(e.dataTransfer)) return;
     const samples = droppedAudio(e.dataTransfer, app.browser);
     if (!samples.length) return;
     e.preventDefault();
-    const target = store.channel(Number(e.target.closest?.('.cr-row')?.dataset.ch));
     if (target?.type === 'pads') {
       const loaded = await actions.loadPads(target, 0, 'empty', samples);
       if (loaded.length) {

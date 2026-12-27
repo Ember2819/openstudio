@@ -19,6 +19,7 @@
 .cr-rows:focus { outline: none; }
 .cr-rows:focus .cursor { outline: 2px solid var(--accent); outline-offset: -1px; }
 .cr-rows { min-width: max-content; padding: 3px 0; }
+.cr-row.cr-drop { outline: 1px solid var(--accent); outline-offset: -1px; }
 .cr-row { display: flex; align-items: center; height: var(--rack-row, 35px); position: relative; }
 .cr-left-head, .cr-row .cr-left { display: grid; grid-template-columns: 14px 24px 24px 28px minmax(0, 1fr) 12px 22px; gap: 4px; padding: 0 8px; }
 .cr-row .cr-left { height: 100%; background: var(--surface); }
@@ -353,7 +354,17 @@
 .cs-name span, .cs-load span { overflow: hidden; text-overflow: ellipsis; }
 .cs-name .ico { width: 14px; height: 14px; color: var(--text-dim); }
 .cs-type { color: var(--text-dim); font-size: 11px; white-space: nowrap; }
-.cs-preset { min-width: 85px; max-width: 38%; flex-shrink: 1; }
+.cs-program { display: flex; align-items: center; gap: 1px; min-width: 145px; flex: 1 1 206px; max-width: 380px; }
+.cs-program .tbtn { height: 26px; width: 24px; }
+.cs-program .ico { width: 13px; height: 13px; }
+.cs-previous .ico { transform: rotate(180deg); }
+.cs-preset { min-width: 0; flex: 1; height: 26px; }
+.cs-preset .ico { color: var(--text-dim); }
+@container (max-width: 595px) {
+  .cs-head:has(.cs-program) { gap: 5px; padding-inline: 7px; }
+  .cs-head:has(.cs-program) .cs-test { width: 28px; padding: 0; }
+  .cs-head:has(.cs-program) .cs-test span, .cs-head:has(.cs-program) .cs-knob span { display: none; }
+}
 .cs-knob { display: flex; flex-direction: row-reverse; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); }
 .cs-test { font-size: 11px; }
 .cs-test .ico { width: 12px; height: 12px; color: var(--green); }

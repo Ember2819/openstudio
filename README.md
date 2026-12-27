@@ -23,6 +23,10 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   FM synth, a tonewheel organ, Karplus-Strong plucked strings and a Sound FX generator (risers, impacts, sweeps,
   textures); 26 synthesized drum voices (808, punchy, acoustic-style); and a sampler for your own audio (root note,
   start / end, loop region, Slicex-style slicing at the hits, and multi-sample key / velocity zones).
+- **Instrument presets**. Use the arrows beside the sound name to audition the next or previous patch.
+  Save settings from any of the six built-in generators under **My presets** in the Browser. Drag a sound
+  to the rack to add it, or Shift-drop a preset on the same kind of generator to keep the channel's notes
+  and mixer route. Saved sounds are local. Projects keep a copy of their settings.
 - **Drum pads** with two banks of 16 pads, up to 32 layers per pad, MIDI learn, choke groups and individual
   mixer outputs. Choose **Add → Drum pads** for a playable starter kit or build one from samples. Drop files onto
   a pad to replace consecutive sounds. Shift-drop to layer them on one pad. Drop onto the rack channel to fill

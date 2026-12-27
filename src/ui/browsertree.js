@@ -31,6 +31,7 @@ export function browserTree(tree, { expanded, toggle, load, starred, star, choos
       : node.dragSample != null ? ['sample', node.dragSample]
       : node.dragPattern != null ? ['pattern', node.dragPattern]
       : node.dragAutomation != null ? ['automation', node.dragAutomation]
+      : node.dragSound ? ['sound', node.dragSound]
       : node.dragEffect ? ['effect', node.dragEffect] : null;
     const btn = node.favorite && h('button', {
       class: 'br-star', tabIndex: -1, 'aria-label': 'Star ' + node.label, 'data-hint': 'Toggle favorite · *',
