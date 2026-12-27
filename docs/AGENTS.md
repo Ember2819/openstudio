@@ -140,6 +140,21 @@ Every channel is one of:
 | `sampler` | Plays an audio file, slices or zones |
 | `pads` | Two banks of 16 drum pads, with layered samples or synthesized drums |
 
+### Edit a whole song section
+
+`edit_time` works across every track and marker in `[start, end)`, in steps. Use `insert` to
+open that much empty time at the start, `delete` to close the gap or `duplicate` to insert
+a second copy immediately after the range. Clips crossing an edit boundary are split at
+the source position. The original patterns, recordings and automation curves remain shared.
+Copied clip groups have their own IDs. The response includes the new clip IDs in `copies`.
+
+For example, preview a repeat of bars 5–8 in 4/4 with `apply_edits`. Commit the same edits
+with the returned `revision` as `expectedRevision`.
+
+```json
+{"dryRun":true,"edits":[{"tool":"edit_time","arguments":{"action":"duplicate","start":64,"end":128}}]}
+```
+
 ### Position audio across tempo changes
 
 `edit_clips` move and duplicate keep the same section of a recording, including its

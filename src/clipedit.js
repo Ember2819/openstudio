@@ -70,6 +70,29 @@ export function slipOffset(store, clip, steps, map) {
   return Math.min(Math.max(max, clip.offset || 0), next);
 }
 
+// Work on copies so a range edit can inspect several intervals in the
+// original tempo map before shifting any of the tempo clips themselves.
+function split(store, left, at, map) {
+  const into = at - left.start;
+  const right = { ...left, start: at, len: left.len - into, offset: sourceOffset(store, left, into) };
+  left.len = into;
+  if (left.type === 'audio') splitFades(left, right, map);
+  return right;
+}
+
+/** Keep just the material between two absolute positions. */
+export function clipSegment(store, clip, from, to, map) {
+  // Half the timeline's smallest unit absorbs arithmetic like 0.1 + 0.2
+  // without dropping a one-unit recording on either side of the boundary.
+  const eps = 5e-7;
+  const end = clip.start + clip.len;
+  if (to <= from || clip.start >= to - eps || end <= from + eps) return null;
+  let part = { ...clip };
+  if (from > part.start + eps) part = split(store, part, from, map);
+  if (to < end - eps) split(store, part, to, map);
+  return part;
+}
+
 /** Keep the left id, make a new right id, and keep groups and source continuity. */
 export function sliceClip(store, clip, at, layout) {
   if (!(at > clip.start + 1e-6 && at < clip.start + clip.len - 1e-6)) return null;
@@ -78,12 +101,12 @@ export function sliceClip(store, clip, at, layout) {
     fixCrossfade(layout, clip, 'fadeIn');
     fixCrossfade(layout, clip, 'fadeOut');
   }
-  const into = at - clip.start;
-  const right = store.addClip({ ...structuredClone(clip), start: at, len: clip.len - into,
-    offset: sourceOffset(store, clip, into) });
-  clip.len = into;
-  if (clip.type === 'audio') splitFades(clip, right, new TempoMap(store, 'song'));
-  return right;
+  const left = { ...clip };
+  const right = split(store, left, at, new TempoMap(store, 'song'));
+  const made = store.addClip(structuredClone(right));
+  for (const k of Object.keys(clip)) if (!Object.hasOwn(left, k)) delete clip[k];
+  Object.assign(clip, left);
+  return made;
 }
 
 const natural = (c) => c.type === 'audio' && !c.stretch;

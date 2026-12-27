@@ -1,9 +1,10 @@
 import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
-import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
+import { automationOf, clipOf, edit, fail, guardRecording, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
 import { markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
 import { movePlan, clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
+import { editTime, TIME_EDITS } from '../../timeedit.js';
 import { MAX_STEP } from '../../timeline.js';
 import { FADE_CURVES, FADE_KEYS, crossfade, crossfadePair, setFade } from '../../audio/clipfades.js';
 import { applyTiming, retimeAudio, sourceRange } from '../../audio/cliprange.js';
@@ -71,6 +72,21 @@ const CLIP_PATCH = obj({
 }, ['id']);
 
 export const tools = [
+  {
+    name: 'edit_time',
+    title: 'Edit a song section',
+    description: 'Insert a blank interval at start, delete the interval and close the gap, or duplicate its contents immediately after end. All playlist tracks and markers shift together. Positions are steps. The end is exclusive. Use apply_edits with dryRun to preview.',
+    inputSchema: obj({
+      action: choice(TIME_EDITS, 'Operation on the whole song'),
+      start: step('First step of the range'),
+      end: step('First step after the range'),
+    }, ['action', 'start', 'end']),
+    annotations: { ...WRITE, destructiveHint: true, title: 'Edit a song section' },
+    run({ action, start, end }, app) {
+      guardRecording(app);
+      return editTime(app.store, action, start, end);
+    },
+  },
   {
     name: 'markers',
     title: 'Time markers',

@@ -10,7 +10,7 @@ const editable = [
   'set_project', 'add_channel', 'update_channel', 'set_pads', 'set_zones', 'slice_sample', 'manage_channel',
   'add_pattern', 'update_pattern', 'pattern_action', 'set_notes', 'add_notes',
   'set_steps', 'edit_steps', 'remove_notes', 'transform_notes', 'markers', 'add_clips',
-  'update_clips', 'edit_clips', 'update_playlist_track', 'create_automation',
+  'update_clips', 'edit_clips', 'edit_time', 'update_playlist_track', 'create_automation',
   'update_automation', 'remove_automation', 'update_mixer_track', 'set_effect',
   'move_effect', 'set_send', 'reset_mixer', 'setup_song', 'compose', 'build_song', 'arrange',
 ];
