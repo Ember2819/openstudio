@@ -122,7 +122,7 @@ referred to by id (channels and patterns also by unique name).
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track` (incl. `toMaster`), `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `update_automation`, `remove_automation` |
-| Hear & see | `render_audio` (offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV per mixer track + master), `screenshot`, `show_window`, `set_selection` |
+| Hear & see | `render_audio` (offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `set_selection` |
 
 ### Instruments
 
@@ -211,6 +211,40 @@ the preview. A conflict means the project or selection changed. Read the project
 A successful batch adds one undo step. A failed batch reports which edit needs attention and preserves
 the project and redo history. The tool schema lists supported edits. Keep playback, recording, files
 and renders separate. Import audio first and refer to it by sample ID.
+
+### Preview a render or export a loop
+
+`render_audio` and `export_stems` accept the same range and quality settings. For example,
+preview a 24-bit export of bars 5–8 in 4/4 with the release folded back into the start.
+
+```json
+{
+  "scope": "song",
+  "range": { "start": 64, "end": 128 },
+  "tailMode": "wrap",
+  "tail": 2,
+  "sampleRate": 48000,
+  "bits": 24,
+  "path": "~/Music/loop.wav",
+  "dryRun": true
+}
+```
+
+Check `frames`, `renderSeconds` and `destination`. To write the file, pass the returned `revision`
+as `expectedRevision` and remove `dryRun`. For mixer stems, replace `path` with `dir` and
+`format`. A stem preview lists all `destinations` and creates no folders. Check for existing
+files before writing to a folder you use for other work.
+
+- `scope` accepts `auto`, `song`, `pattern` and `loop`. Loop reads the playlist ruler selection.
+  An explicit `range` starts at the given step and excludes its end. Both endpoints can be fractional.
+  `fromStep` and `toStep` narrow the analysis within that region and leave the file length unchanged.
+- `tailMode` accepts `leave` (the default, two extra seconds), `cut` and `wrap`. Up to 20
+  seconds of decay can be rendered. The 900-second MCP limit counts the chosen region plus decay.
+- Choose 16 or 24 bits for WAV or FLAC, or 32 for floating-point WAV. `dither` is optional
+  for integer output. For MP3 choose `bitrate` in kbps. Use WAV or FLAC for sample-aligned loops.
+- `insertEffects`, `masterEffects` and the final `limiter` can be disabled independently without
+  changing the live mix. The master accounts for the final limiter's look-ahead. Wrapped peaks
+  above full scale are reduced together on both sides when that limiter is enabled.
 
 ### Safety rails
 

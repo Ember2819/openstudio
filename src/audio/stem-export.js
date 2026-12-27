@@ -1,5 +1,5 @@
 import { renderStems } from './render.js';
-import { encodeWavAsync } from './wav.js';
+import { renderOptions, exportBuffer, encodeExport } from './export.js';
 import { checkCancelled } from './encode.js';
 
 // Bound each part independently. In particular, preserve the track number even
@@ -16,35 +16,36 @@ function filePart(name) {
   return out.trim() || 'Untitled';
 }
 
-export function stemName(project, track) {
+export function stemName(project, track, format = 'wav') {
   const suffix = track ? String(track).padStart(2, '0') + ' ' + filePart(project.mixer[track].name) : 'Master';
-  return filePart(project.name) + ' - ' + suffix + '.wav';
+  return filePart(project.name) + ' - ' + suffix + '.' + format;
 }
 
-/** Render and stage one WAV at a time. Desktop and MCP provide their own destination. */
-export async function exportStemFiles(store, steps, tracks, { exportBatch, write, tail, signal, onProgress }) {
+/** Render and stage one file at a time. Desktop and MCP provide their own destination. */
+export async function exportStemFiles(store, plan, tracks, { exportBatch, write, signal, onProgress }) {
   const files = [];
-  let seconds = 0, rendered = 0;
+  let rendered = 0;
   const total = tracks.length + 1;
   checkCancelled(signal);
   return exportBatch(async (batch) => {
-    await renderStems(store, steps, tracks, {
-      tail, signal,
+    await renderStems(store, plan.to, tracks, {
+      ...renderOptions(plan), signal,
       onProgress(f) {
         rendered = f;
         onProgress?.(rendered * 0.8 + (files.length / total) * 0.2);
       },
-      async onStem(track, buffer) {
-        const name = stemName(store.project, track);
-        seconds = Math.round(buffer.duration * 100) / 100;
-        const data = await encodeWavAsync(buffer, {
-          signal, onProgress: (f) => onProgress?.(rendered * 0.8 + ((files.length + f) / total) * 0.2, name),
+      async onStem(track, raw) {
+        const name = stemName(store.project, track, plan.format);
+        const buffer = await exportBuffer(raw, plan, { master: track === 0, signal });
+        const data = await encodeExport(buffer, plan, {
+          signal, ditherSeed: track,
+          onProgress: (f) => onProgress?.(rendered * 0.8 + ((files.length + f) / total) * 0.2, name),
         });
         checkCancelled(signal);
         files.push(await write(name, data, batch));
       },
     });
     checkCancelled(signal);
-    return { tracks, files, seconds };
+    return { tracks, files, seconds: plan.seconds };
   });
 }

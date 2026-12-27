@@ -472,11 +472,15 @@ fn export_name(name: &str) -> Option<String> {
     let base: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let (stem, ext) = base.rsplit_once('.')?;
     let ext = ext.to_lowercase();
-    if !matches!(ext.as_str(), "wav" | "mid") || stem.is_empty() || stem.starts_with('.') {
+    if !matches!(ext.as_str(), "wav" | "flac" | "mp3" | "mid") || stem.is_empty() || stem.starts_with('.') {
         return None;
     }
-    // long names are cut in the middle, not at the extension
-    Some(format!("{}.{ext}", stem.chars().take(116).collect::<String>()))
+    // Keep the extension and respect both the character and byte limits of a file name.
+    let mut stem: String = stem.chars().take(119 - ext.len()).collect();
+    while stem.len() + 1 + ext.len() > 255 {
+        stem.pop();
+    }
+    Some(format!("{stem}.{ext}"))
 }
 
 #[tauri::command]
@@ -599,6 +603,10 @@ mod tests {
         assert_eq!(export_name("Song - 01 Kick.wav").as_deref(), Some("Song - 01 Kick.wav"));
         assert_eq!(export_name("../../etc/x.wav"), None);
         assert_eq!(export_name("a/b\\c.WAV").as_deref(), Some("a_b_c.wav"));
+        assert_eq!(export_name("Mix.FLAC").as_deref(), Some("Mix.flac"));
+        assert_eq!(export_name("Preview.mp3").as_deref(), Some("Preview.mp3"));
+        let unicode = export_name(&format!("{}.flac", "🎧".repeat(180))).unwrap();
+        assert!(unicode.ends_with(".flac") && unicode.len() <= 255);
         assert_eq!(export_name("run.sh"), None);
         assert_eq!(export_name(".wav"), None);
         let long = export_name(&format!("{}.wav", "x".repeat(300))).unwrap();

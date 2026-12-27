@@ -189,6 +189,27 @@ try {
   ok('all mixer stems and the master are published as separate WAVs', split.files.length === split.tracks.length + 1 &&
     new Set(split.files).size === split.files.length && split.files.every((file) => readFileSync(file).subarray(0, 4).toString() === 'RIFF'));
 
+  const crop = { scope: 'song', range: { start: 16, end: 20.5 }, sampleRate: 48000, bits: 24,
+    dither: true, tailMode: 'wrap', tail: 0.25, limiter: false, masterEffects: false };
+  const cropped = join(work, 'region.wav');
+  const quote = await must('render_audio', { ...crop, path: cropped, dryRun: true });
+  ok('an export preview predicts exact frames and leaves no file', quote.frames === 27000 && !existsSync(cropped));
+  const excerpt = await must('render_audio', { ...crop, path: cropped, expectedRevision: quote.revision, fromStep: 16.5, toStep: 18.5 });
+  const region = readFileSync(cropped);
+  ok('a partial render writes the requested 24-bit region and measures a narrower interval', excerpt.seconds === 0.25 &&
+    excerpt.frames === quote.frames && excerpt.steps === 4.5 && region.length === 44 + 27000 * 6 &&
+    region.readUInt16LE(34) === 24 && region.readUInt32LE(24) === crop.sampleRate && !excerpt.silent);
+  const multi = { ...crop, format: 'flac', dir: join(work, 'lossless') };
+  const list = await must('export_stems', { ...multi, dryRun: true });
+  ok('a stem preview does not create the target folder', !existsSync(multi.dir) && list.destinations.length === split.files.length);
+  const made = await must('export_stems', { ...multi, expectedRevision: list.revision });
+  ok('the preview and staged 24-bit FLAC files agree', made.files.length === list.destinations.length &&
+    made.files.every((file, i) => {
+      const data = readFileSync(file);
+      return file === list.destinations[i] && data.subarray(0, 4).toString() === 'fLaC' &&
+        ((data.readUInt16BE(20) >> 4) & 31) === 23 && data.readUInt32BE(22) === quote.frames;
+    }));
+
   // transport
   await must('transport', { action: 'seek', bar: 1 });
   const playing = await must('transport', { action: 'play' });

@@ -8,8 +8,7 @@ import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
 import { exportStemFiles } from './audio/stem-export.js';
 import { encodeWav, encodeWavAsync } from './audio/wav.js';
-import { encodeFlac } from './audio/flac.js';
-import { encodeMp3 } from './audio/mp3.js';
+import { exportPlan, exportStore, renderExport, encodeExport } from './audio/export.js';
 import { STEPS_PER_BAR, validTimeSig } from './state.js';
 import { ENGINES, ENGINE_PRESETS, SYNTH_PRESETS } from './audio/instruments.js';
 import { getSoundfont } from './audio/engine.js';
@@ -150,11 +149,15 @@ export function createActions(app) {
     }
   }
 
-  async function exportSnapshot() {
+  async function exportSnapshot(opts) {
     const { session } = store;
     transport.stop();
     if (app.recorder?.capturing) await app.recorder.whenFinished();
-    return store.session === session ? store.renderCopy() : null;
+    if (store.session !== session) return null;
+    return tryFile('Cannot export', () => {
+      const plan = exportPlan(store, opts);
+      return { plan, snapshot: exportStore(store, plan) };
+    });
   }
 
   const a = {
@@ -651,13 +654,12 @@ export function createActions(app) {
       return [...used].filter((i) => i > 0 && i < p.mixer.length).sort((x, y) => x - y);
     },
 
-    /** Export one WAV per used mixer track plus the master into a folder (FL Studio's "split mixer tracks"). */
-    async exportStems() {
-      const snapshot = await exportSnapshot();
-      if (!snapshot) return null;
+    /** Export one file per used mixer track plus the master. */
+    async exportStems(opts = {}) {
+      const job = await exportSnapshot(opts);
+      if (!job) return null;
+      const { plan, snapshot } = job;
       const proj = snapshot.project;
-      const steps = proj.mode === 'song' ? snapshot.playlistEndStep() : snapshot.patternSteps(snapshot.currentPattern);
-      if (steps <= 0) { messageDialog('Nothing to export', 'The playlist is empty — switch to pattern mode or add clips first.'); return null; }
       const tracks = a.stemTracks(proj);
       if (!tracks.length) { messageDialog('Export stems', 'Nothing is routed to a mixer insert, so there are no stems to export.\n\nRoute channels to their own mixer tracks first (channel rack → the track number box).'); return null; }
       const api = window.studioAPI;
@@ -665,7 +667,7 @@ export function createActions(app) {
       const dir = await tryFile('Export failed', () => api.pickFolder({ title: 'Export stems into…' }));
       if (!dir || store.session !== session) return null;
       const result = await exportProgress('Exporting stems', (signal, progress) =>
-        exportStemFiles(snapshot, steps, tracks, {
+        exportStemFiles(snapshot, plan, tracks, {
           signal, exportBatch: api.exportBatch,
           write: (name, data, batch) => api.writeInFolder({ dir, name, data, batch }),
           onProgress: (f, name) => progress(name ? 'Encoding ' + name : `Rendering ${tracks.length} stems`)(f),
@@ -693,18 +695,14 @@ export function createActions(app) {
 
     /** Render the song (or pattern) and save it as WAV, FLAC or MP3 (`opts.bitrate` in kbps). */
     async exportAudio(format = 'wav', opts = {}) {
-      const snapshot = await exportSnapshot();
-      if (!snapshot) return;
+      const job = await exportSnapshot({ ...opts, format });
+      if (!job) return;
+      const { plan, snapshot } = job;
       const proj = snapshot.project;
-      const steps = proj.mode === 'song' ? snapshot.playlistEndStep() : snapshot.patternSteps(snapshot.currentPattern);
-      if (steps <= 0) { messageDialog('Nothing to export', 'The playlist is empty — switch to pattern mode or add clips first.'); return; }
       const data = await exportProgress('Exporting audio', async (signal, progress) => {
-        const rendered = await renderSteps(snapshot, steps, { signal, onProgress: progress('Rendering', 0, 0.8) });
-        const label = format === 'mp3' ? `MP3 (${opts.bitrate ?? 320} kbps)` : format.toUpperCase();
-        const options = { signal, onProgress: progress('Encoding ' + label, 0.8, 0.2) };
-        if (format === 'flac') return encodeFlac(rendered, options);
-        if (format === 'mp3') return encodeMp3(rendered, { bitrate: opts.bitrate ?? 320, ...options });
-        return encodeWavAsync(rendered, options);
+        const rendered = await renderExport(snapshot, plan, { signal, onProgress: progress('Rendering', 0, 0.8) });
+        const label = format === 'mp3' ? `MP3 (${plan.bitrate} kbps)` : format.toUpperCase();
+        return encodeExport(rendered, plan, { signal, onProgress: progress('Encoding ' + label, 0.8, 0.2) });
       });
       if (!data) return;
       const filters = {
