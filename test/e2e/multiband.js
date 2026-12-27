@@ -2,6 +2,7 @@
 // every blend. Check the actual three compressor outputs, including latency.
 (async () => {
   const { Store } = await import('./src/state.js');
+  const { crossoverKernel } = await import('./src/audio/crossover.js');
   const { renderSteps } = await import('./src/audio/render.js');
   const { defaultEffectParams } = await import('./src/audio/effects.js');
   const { valueToNorm } = await import('./src/automation.js');
@@ -67,12 +68,33 @@
   const tones = [50, 800, 8000];
   const spectrum = (t) => tones.reduce((v, f) => v + 0.025 * Math.sin(2 * Math.PI * f * t), 0);
   const { store } = fixture(rate, { low: 6, mid: -6, high: 3 }, 1, spectrum);
-  const pcm = (await render(store, rate)).getChannelData(0);
-  const levels = tones.map((hz) => {
-    let sum = 0;
-    for (let i = rate / 4; i < rate * 3 / 4; i++) sum += Math.sin(2 * Math.PI * hz * i / rate) * pcm[i];
-    return 20 * Math.log10(sum * 4 / rate / 0.025);
-  });
+  async function measure(params) {
+    Object.assign(store.project.mixer[1].fx[0].params, params);
+    const pcm = (await render(store, rate)).getChannelData(0);
+    return tones.map((hz) => {
+      let sum = 0;
+      for (let i = rate / 4; i < rate * 3 / 4; i++) sum += Math.sin(2 * Math.PI * hz * i / rate) * pcm[i];
+      return 20 * Math.log10(sum * 4 / rate / 0.025);
+    });
+  }
+  const levels = await measure({});
   check('each makeup control targets its own band', levels.every((v, i) => Math.abs(v - [6, -6, 3][i]) < 1.6), levels);
+  const split = await measure({ low: 0, mid: 0, high: 0, highLinked: false, highThreshold: -55, highRatio: 12, highKnee: 0 });
+  // The passbands overlap. Check the uncompressed sum at 800 Hz
+  // against the upper crossover's response, including the small
+  // contribution that returns from the heavily compressed high band.
+  const taps = crossoverKernel(rate, 3000);
+  const pass = taps.reduce((n, v, i) => n + v * Math.cos((i - (taps.length >> 1)) * 2 * Math.PI * tones[1] / rate), 0);
+  const predicted = 20 * Math.log10(pass + (1 - pass) * 10 ** (split[2] / 20));
+  check('hard-knee compression reduces just the highs with the expected overlap',
+    Math.abs(split[0]) < 0.01 && Math.abs(split[1] - predicted) < 0.025 && split[2] < -15, { split, predicted });
+  const mute = await measure({ midMode: 'mute', highMode: 'bypass', high: -9 });
+  check('mute removes the middle, bypass leaves the highs at unity', Math.abs(mute[0]) < 1 && mute[1] < -20 && Math.abs(mute[2]) < 0.4, mute);
+  const bypass = fixture(rate, {
+    lowMode: 'bypass', midMode: 'bypass', highMode: 'bypass', low: -6, mid: 8, high: 3,
+    threshold: -60, ratio: 20, knee: 18, mix: 0.8,
+  }, 0.75);
+  const clean = difference(await render(bypass.store, rate), bypass.input);
+  check('bypassed bands skip compression and makeup without losing a sample', clean.error < 0.0001, clean);
   return log.join('\n');
 })()

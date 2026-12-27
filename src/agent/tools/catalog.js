@@ -8,6 +8,9 @@ import { MIXER_TRACKS } from '../../state.js';
 
 const effectReference = () => Object.entries(EFFECT_DEFS).map(([type, def]) => ({
   type, name: def.name,
+  ...(type === 'multiband' ? {
+    note: 'Bands use shared threshold, ratio, knee, attack and release until detached. Set lowLinked, midLinked or highLinked to false to copy the shared controls, then override individual keys such as lowRatio in the same edit. Each gain and mode is always independent. Bypass skips both compression and gain.',
+  } : {}),
   params: def.params.map((m) => ({
     key: m.key, label: m.label, ...(m.type === 'toggle' ? { type: 'boolean' } : m.options ? { options: m.options } : { min: m.min, max: m.max }), default: m.def, ...(m.log ? { logarithmic: true } : {}),
   })),

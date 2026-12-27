@@ -52,6 +52,8 @@ const programs = {
   ],
   multiband: [
     ['Tight lows', { lowX: 145, highX: 2800, threshold: -22, ratio: 3, release: 0.15, low: -1.2, mix: 0.56 }],
+    ['Smooth highs', { lowX: 215, highX: 5300, ratio: 1, highLinked: false, highThreshold: -30, highRatio: 5, highAttack: 0.002, highKnee: 9, highRelease: 0.09 }],
+    ['Bass control', { lowX: 155, highX: 2700, ratio: 1, lowLinked: false, lowThreshold: -21, lowRatio: 3, lowAttack: 0.024, lowRelease: 0.18, low: 1.5 }],
     ['Drum parallel', { lowX: 125, highX: 3700, threshold: -32, ratio: 7, attack: 0.02, release: 0.065, low: 1, high: 1.5, mix: 0.38 }],
   ],
   sidechain: [

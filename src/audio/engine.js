@@ -101,9 +101,24 @@ function slotBlend(ctx, fx, slot, frames) {
   const input = ctx.createGain(), output = ctx.createGain();
   const dry = ctx.createGain(), wet = ctx.createGain();
   input.connect(fx.input);
-  fx.output.connect(wet).connect(output);
+  // A held Listen control should isolate the band even at a low slot
+  // blend. Keep both automated gain nodes running underneath the audition.
+  let sum = output;
+  if (fx.audition) {
+    sum = ctx.createGain();
+    const monitor = ctx.createGain(), audition = fx.audition.bind(fx);
+    monitor.gain.value = 0;
+    sum.connect(output);
+    fx.output.connect(monitor).connect(output);
+    fx.audition = (selection) => {
+      audition(selection);
+      monitor.gain.setTargetAtTime(selection ? 1 : 0, ctx.currentTime, 0.003);
+      sum.gain.setTargetAtTime(selection ? 0 : 1, ctx.currentTime, 0.003);
+    };
+  }
+  fx.output.connect(wet).connect(sum);
   alignLink(ctx, null, input, dry, frames);
-  dry.connect(output);
+  dry.connect(sum);
   return { input, output, dry, wet, slot };
 }
 

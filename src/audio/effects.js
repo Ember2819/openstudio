@@ -1,5 +1,6 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
-import { crossover, crossoverFrames } from './crossover.js';
+import { compressorMakeupDb, kneeControl, multibandParams, createMultiband } from './compression.js';
+export { compressorMakeupDb } from './compression.js';
 import { createDelay, ECHO_STEPS } from './delay.js';
 import { EQ_TYPES, PEQ_BANDS, EQ_SLOPES, createPeq } from './equalizer.js';
 import { MIXER_TRACKS } from '../limits.js';
@@ -126,6 +127,7 @@ export const EFFECT_DEFS = {
     params: [
       { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -20, fmt: (v) => `${v.toFixed(0)} dB` },
       { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: (v) => `${v.toFixed(1)}:1` },
+      kneeControl,
       { key: 'attack', label: 'Attack', min: 0.001, max: 0.3, def: 0.01, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
       { key: 'release', label: 'Release', min: 0.02, max: 1.2, def: 0.2, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
       { key: 'gain', label: 'Makeup', min: 0, max: 18, def: 3, fmt: (v) => `${v.toFixed(1)} dB` },
@@ -177,16 +179,13 @@ EFFECT_DEFS.multiband = {
   params: [
     { key: 'lowX', label: 'Low / mid', min: 60, max: 1000, def: 200, log: true, fmt: hzFmt },
     { key: 'highX', label: 'Mid / high', min: 1000, max: 12000, def: 3000, log: true, fmt: hzFmt },
-    { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -24, fmt: (v) => `${v.toFixed(0)} dB` },
-    { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 4, fmt: (v) => `${v.toFixed(1)}:1` },
-    { key: 'attack', label: 'Attack', min: 0.001, max: 0.2, def: 0.005, log: true, fmt: (v) => `${(v * 1000).toFixed(1)} ms` },
-    { key: 'release', label: 'Release', min: 0.02, max: 1, def: 0.12, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
+    ...multibandParams,
     { key: 'low', label: 'Low gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'mid', label: 'Mid gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'high', label: 'High gain', min: -12, max: 12, def: 0, fmt: dbFmt },
     { key: 'mix', label: 'Mix', min: 0, max: 1, def: 1, fmt: pct },
   ],
-  create: (ctx, p, instance, delay) => createMultiband(ctx, p, delay),
+  create: (ctx, p, instance, delay) => createMultiband(ctx, p, delay, mixer),
 };
 
 EFFECT_DEFS.sidechain = {
@@ -280,34 +279,6 @@ export const EFFECT_GROUPS = {
 export const effectMenu = (item) => Object.entries(EFFECT_GROUPS).map(([label, types]) => ({ label, submenu: types.map((t) => item(t, EFFECT_DEFS[t])) }));
 
 export const defaultEffectParams = (type) => Object.fromEntries(EFFECT_DEFS[type].params.map((m) => [m.key, m.def]));
-
-/**
- * The makeup gain (dB) that a Web Audio DynamicsCompressorNode adds on its own: the spec makes up 0.6 × the gain it
- * takes off a full-scale signal. Effects divide it back out so their own "makeup" / "ceiling" mean what they say.
- * Mirrors the spec's static curve, including the soft-knee solve.
- */
-export function compressorMakeupDb(threshold, knee, ratio) {
-  const lin = (d) => Math.pow(10, d / 20);
-  const db = (x) => 20 * Math.log10(Math.max(1e-9, x));
-  const thr = lin(threshold);
-  const slope = 1 / ratio;
-  const kneeCurve = (x, k) => (x < thr ? x : thr + (1 - Math.exp(-k * (x - thr))) / k);
-  const slopeAt = (x, k) => {
-    if (x < thr) return 1;
-    const x2 = x * 1.001;
-    return (db(kneeCurve(x2, k)) - db(kneeCurve(x, k))) / (db(x2) - db(x));
-  };
-  const kneeThr = lin(threshold + knee);
-  let minK = 0.1;
-  let maxK = 10000;
-  let k = 5;
-  for (let i = 0; i < 15; i++) {
-    if (slopeAt(kneeThr, k) < slope) maxK = k; else minK = k;
-    k = Math.sqrt(minK * maxK);
-  }
-  const full = 1 >= kneeThr ? db(kneeCurve(kneeThr, k)) + slope * (0 - (threshold + knee)) : db(kneeCurve(1, k));
-  return -0.6 * full;
-}
 
 function mixer(ctx, dryDelay = 0) {
   const input = ctx.createGain();
@@ -432,19 +403,21 @@ function createEq(ctx, p) {
 }
 
 function createCompressor(ctx, p) {
+  const input = ctx.createGain();
   const c = ctx.createDynamicsCompressor();
-  c.knee.value = 6;
+  input.connect(c);
   const makeup = ctx.createGain();
   c.connect(makeup);
   const apply = () => {
     c.threshold.value = p.threshold;
+    c.knee.value = p.knee;
     c.ratio.value = p.ratio;
     c.attack.value = p.attack;
     c.release.value = p.release;
-    makeup.gain.value = Math.pow(10, (p.gain - compressorMakeupDb(p.threshold, 6, p.ratio)) / 20);
+    makeup.gain.value = Math.pow(10, (p.gain - compressorMakeupDb(p.threshold, p.knee, p.ratio)) / 20);
   };
   apply();
-  return { input: c, output: makeup, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input, output: makeup, params: p, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createChorus(ctx, p) {
@@ -660,7 +633,7 @@ function createLimiter(ctx, p) {
     }
   };
   apply();
-  return { input: pre, output: guard.output, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
+  return { input: pre, output: guard.output, params: p, dynamics: [c], set(k, v) { p[k] = v; apply(); }, dispose() {} };
 }
 
 function createAnalyzer(ctx, p) {
@@ -835,51 +808,6 @@ function createShaper(ctx, p) {
     reset() { vca.gain.cancelScheduledValues(0); vca.gain.setValueAtTime(1, ctx.currentTime); },
     set(k, v) { p[k] = v; },
     dispose() {},
-  };
-}
-
-// Split by subtraction: L + (H − L) + (delayed input − H). Uncompressed
-// bands add back to the exact delayed waveform, even with close crossovers,
-// automation, an internal blend and a parallel dry path in the mixer.
-function createMultiband(ctx, p, delay) {
-  const frames = crossoverFrames(ctx.sampleRate);
-  const m = mixer(ctx, delay || frames + Math.floor(ctx.sampleRate * 0.006));
-  const low = crossover(ctx, m.input, p.lowX);
-  const high = crossover(ctx, m.input, p.highX);
-  const comps = [0, 1, 2].map(() => { const c = ctx.createDynamicsCompressor(); c.knee.value = 6; return c; });
-  const gains = [0, 1, 2].map(() => ctx.createGain());
-  const subtract = (from, to) => {
-    const inverse = ctx.createGain();
-    inverse.gain.value = -1;
-    from.connect(inverse).connect(to);
-  };
-  low.output.connect(comps[0]);
-  high.output.connect(comps[1]);
-  subtract(low.output, comps[1]);
-  alignLink(ctx, null, m.input, comps[2], frames);
-  subtract(high.output, comps[2]);
-  comps.forEach((c, i) => c.connect(gains[i]).connect(m.wet));
-  m.wet.connect(m.output);
-  const apply = () => {
-    low.tune(p.lowX);
-    high.tune(p.highX);
-    for (const c of comps) {
-      c.threshold.value = p.threshold;
-      c.ratio.value = p.ratio;
-      c.attack.value = p.attack;
-      c.release.value = p.release;
-    }
-    // no automatic makeup: below the threshold the bands sum back to the input; the band gains are the makeup
-    const auto = compressorMakeupDb(p.threshold, 6, p.ratio);
-    [p.low, p.mid, p.high].forEach((db, i) => { gains[i].gain.value = Math.pow(10, (db - auto) / 20); });
-    m.dry.gain.value = 1 - p.mix;
-    m.wet.gain.value = p.mix;
-  };
-  apply();
-  return {
-    input: m.input, output: m.output, dynamics: comps,
-    set(k, v) { p[k] = v; apply(); },
-    dispose() { low.dispose(); high.dispose(); },
   };
 }
 

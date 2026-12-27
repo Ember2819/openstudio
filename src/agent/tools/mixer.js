@@ -2,6 +2,7 @@ import { COLOR, arr, bool, choice, int, maybe, num, obj, ref, str } from '../sch
 import { channelOf, checkParam, edit, fail, guardRecording, mixerTrackOf } from '../helpers.js';
 import { mixerTrackInfo } from '../describe.js';
 import { compareEffect, findEffectPreset } from '../../effectpresets.js';
+import { bands, separateBand } from '../../audio/compression.js';
 import { EFFECT_DEFS } from '../../audio/effects.js';
 import { feedbackSources } from '../../audio/routing.js';
 import { routeChannels } from '../../channelbatch.js';
@@ -181,7 +182,14 @@ export const tools = [
           if (a.compare) compareEffect(fx, a.compare);
           if (preset) Object.assign(fx.params, preset.params);
           const meta = EFFECT_DEFS[fx.type].params;
-          for (const [key, value] of Object.entries(a.params || {})) fx.params[key] = checkParam(meta, key, value, EFFECT_DEFS[fx.type].name);
+          const patch = Object.fromEntries(Object.entries(a.params || {}).map(([k, v]) => [k, checkParam(meta, k, v, EFFECT_DEFS[fx.type].name)]));
+          if (fx.type === 'multiband') {
+            for (const band of bands) {
+              const link = band + 'Linked';
+              if (fx.params[link] && patch[link] === false) Object.assign(fx.params, separateBand({ ...fx.params, ...patch }, band));
+            }
+          }
+          Object.assign(fx.params, patch);
           if (blocked?.has(fx.params.source)) fail('That key input would create a feedback loop.');
           if (a.on !== undefined) fx.on = a.on;
           if (a.wet !== undefined) fx.wet = a.wet;
