@@ -172,7 +172,7 @@ export function loadProjectData(store, base, raw, samples) {
     tracks: base.playlist.tracks.map((t, i) => {
       const saved = pl?.tracks?.[i];
       if (!record(saved)) return t;
-      return { ...t, ...saved, name: label(saved.name, t.name), color: color(saved.color), mute: saved.mute === true, mixer: index(saved.mixer, p.mixer) };
+      return { ...t, ...saved, name: label(saved.name, t.name), color: color(saved.color), mute: saved.mute === true, solo: saved.solo === true, mixer: index(saved.mixer, p.mixer) };
     }),
     clips: (Array.isArray(pl?.clips) ? pl.clips : []).filter((c) => Number.isFinite(c?.start) && Number.isFinite(c.len) && c.len > 0),
   };

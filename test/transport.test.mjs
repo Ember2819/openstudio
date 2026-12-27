@@ -113,7 +113,7 @@ test('song mode with nothing placed falls back to the edited pattern', () => {
   assert.equal(t.effectiveMode, 'song');
 });
 
-test('a fully muted song still falls back to the edited pattern', () => {
+test('muting the last song clip leaves silence even when the rack has notes', () => {
   const store = songStore([[0, 60]]);
   store.project.mode = 'song';
   const clip = store.addClip({ pat: store.currentPattern.id, track: 0, start: 0, len: 16 });
@@ -121,10 +121,16 @@ test('a fully muted song still falls back to the edited pattern', () => {
   store.emit('playlist');
   const engine = makeEngine();
   const t = new Transport(store, engine);
-  assert.equal(t.effectiveMode, 'pattern');
+  assert.equal(t.effectiveMode, 'song');
   withPlaying(t, () => {
     t.play();
-    assert.ok(noteAt(engine.calls, 60));
+    assert.equal(noteCalls(engine.calls).length, 0);
+  });
+  clip.mute = false;
+  store.project.playlist.tracks[0].mute = true;
+  withPlaying(t, () => {
+    t.play();
+    assert.equal(noteCalls(engine.calls).length, 0);
   });
 });
 

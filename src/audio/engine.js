@@ -27,10 +27,28 @@ export function loadSoundfont() {
 const MAX_VOICES = 160;
 const SILENT = Object.freeze([0, 0]);
 
+function fadeVoice(v, when, fade) {
+  if (v.cutAt != null && v.cutAt <= when) return;
+  v.cutAt = when;
+  for (const output of v.outputs ?? [v.out]) {
+    try {
+      const g = output.gain;
+      if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(when);
+      else g.cancelScheduledValues(when);
+      if (v.t0 >= when) g.setValueAtTime(0, when);
+      else g.setTargetAtTime(0, when, fade / 3);
+    } catch { /* an already released layer */ }
+  }
+  for (const n of v.nodes) {
+    try { n.stop(when + fade * 2); } catch { /* already stopped */ }
+  }
+  v.end = when + fade * 2;
+}
+
 /** Several voices that start and stop together (layered sampler zones) as one. */
 function layered(parts) {
   const v = {
-    nodes: parts.flatMap((p) => p.nodes), out: parts[0].out, released: false,
+    nodes: parts.flatMap((p) => p.nodes), out: parts[0].out, outputs: parts.map((p) => p.out), released: false,
     pitchParams: parts.flatMap((p) => p.pitchParams ?? []),
     get end() { return Math.max(...parts.map((p) => p.end)); },
     set end(_) { /* each part keeps its own */ },
@@ -510,7 +528,7 @@ export class Engine {
     src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).source);
     if (opts.rates) { src.start(t, offset); src.stop(t + length); }
     else src.start(t, offset, length * rate);
-    const v = { nodes: [src], out: g, end: t + length + 0.02, audio: true, release() {} };
+    const v = { nodes: [src], out: g, t0: t, end: t + length + 0.02, audio: true, release() {} };
     this.voices.add(v);
     return v;
   }
@@ -521,16 +539,16 @@ export class Engine {
    * one. Notes are left to ring out as before.
    */
   cutAudio(when, fade = 0.005) {
+    for (const v of this.voices) if (v.audio && v.end > when) fadeVoice(v, when, fade);
+  }
+
+  cutPlaylist(ids, when, fade = 0.005) {
     for (const v of this.voices) {
-      if (!v.audio || v.end <= when) continue;
-      try {
-        const g = v.out.gain;
-        // hold a clip fade that is part-way through instead of jumping back to where it started
-        if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(when); else g.cancelScheduledValues(when);
-        g.setTargetAtTime(0, when, fade / 3);
-        for (const n of v.nodes) n.stop(when + fade * 2);
-      } catch { /* already stopped */ }
-      v.end = when + fade * 2;
+      if (v.end <= when || !ids.has(v.clipId)) continue;
+      fadeVoice(v, when, fade);
+      // A loop cut in the look-ahead window can still be superseded by
+      // an earlier mute, stop or edit before the scheduled pass plays.
+      if (when <= this.ctx.currentTime) this.voices.delete(v);
     }
   }
 
@@ -731,13 +749,7 @@ export class Engine {
     const now = this.ctx.currentTime;
     this.lastNote.clear();
     for (const inst of this.stepped.values()) inst.fx.reset?.();
-    for (const v of this.voices) {
-      try {
-        v.out.gain.cancelScheduledValues(now);
-        v.out.gain.setTargetAtTime(0, now, fade / 3);
-        for (const n of v.nodes) n.stop(now + fade * 2 + 0.01);
-      } catch { /* node already stopped */ }
-    }
+    for (const v of this.voices) fadeVoice(v, now, fade);
     this.voices.clear();
   }
 

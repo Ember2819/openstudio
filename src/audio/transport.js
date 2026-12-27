@@ -1,7 +1,8 @@
-import { checkStep } from '../timeline.js';
+import { checkStep, clipMuted, playlistSolo } from '../timeline.js';
 import { Emitter } from '../util.js';
 import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
+import { playlistSources, refreshPlaylist } from './playlist-live.js';
 import { TempoMap } from '../tempo.js';
 import { secondsBetween, startAudioClip } from './cliptime.js';
 
@@ -100,7 +101,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   let lanes;
   const hits = [];
   // play the notes of a pattern between `lo` and `hi` (song steps, at most one apart); `local` is where `lo` is in it
-  const emit = (pat, local, lo, hi) => {
+  const emit = (pat, local, lo, hi, clipId = 0) => {
     const len = lengthOf(pat);
     const ix = noteIndex(store, pat, gen);
     const span = hi - lo;
@@ -143,14 +144,18 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         // slide notes bend what is sounding, so they go after the notes that start with them
         const duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
         if (n.sl) (slides ??= []).push([n, at, duration]);
-        else engine.playNote(channelAt(store, lanes, ch, lo + into), n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
+        else {
+          const voice = engine.playNote(channelAt(store, lanes, ch, lo + into), n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
+          if (voice && typeof voice === 'object' && proj.mode === 'song') voice.clipId = clipId;
+        }
       }
       if (slides) for (const [n, at, duration] of slides) engine.playNote(ch, n.p, n.v, at, duration, n);
     }
   };
 
-  // song mode with nothing that can sound: play the edited pattern, so Play is never silent
-  const songFallback = proj.mode === 'song' && !engine.offline && !opts.only && !proj.playlist.clips.some((c) => !c.mute && (c.type || 'pattern') !== 'auto' && !proj.playlist.tracks[c.track]?.mute);
+  // An empty arrangement can preview the edited pattern. Muting the last
+  // clip or track must leave silence, including during live playback.
+  const songFallback = proj.mode === 'song' && !engine.offline && !opts.only && !proj.playlist.clips.length;
   if (proj.mode === 'pattern' || songFallback) {
     const pat = store.currentPattern;
     if (pat) emit(pat, (step + over) % lengthOf(pat), step + over, stepEnd);
@@ -160,22 +165,22 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   lanes = automationLanes(store, gen, engine.preMaster);
   scheduleControls(store, engine, lanes, step + over, stepEnd, time, sd, opts.first);
 
+  const solo = playlistSolo(proj);
   for (const clip of proj.playlist.clips) {
     // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
     const lo = Math.max(step + over, clip.start);
     const hi = Math.min(stepEnd, clip.start + clip.len);
-    if (clip.mute || hi - lo < 1e-6) continue;
+    if (hi - lo < 1e-6 || clipMuted(proj, clip, solo)) continue;
     const when = time + (lo - step - over) * sd;
     // opts.only: render just these clips (automation keeps applying)
     if (opts.only && clip.type !== 'auto' && !opts.only.has(clip.id)) continue;
     const track = proj.playlist.tracks[clip.track];
-    if (track?.mute) continue;
     const type = clip.type || 'pattern';
     if (type === 'pattern') {
       const pat = store.pattern(clip.pat);
       if (!pat) continue;
       const len = lengthOf(pat);
-      emit(pat, (((lo - clip.start + clip.offset) % len) + len) % len, lo, hi);
+      emit(pat, (((lo - clip.start + clip.offset) % len) + len) % len, lo, hi, clip.id);
     } else if (type === 'audio') {
       if (clip.start < step + over - 1e-6 && !opts.first) continue; // already playing
       const sample = store.samples.get(clip.sampleId);
@@ -211,6 +216,8 @@ export class Transport extends Emitter {
     this.openRecordNotes = new Map();
     this.tempo = new TempoMap(store);
     this.songTempo = new TempoMap(store, 'song');
+    store.on('playlist', () => refreshPlaylist(this));
+    store.on('sampleReady', () => refreshPlaylist(this));
     // a new or loaded project stops playback; undo / redo keeps it going (the scheduler reads the project afresh on every step)
     let session = store.session;
     store.on('project', (e) => {
@@ -222,6 +229,7 @@ export class Transport extends Emitter {
         this.recording = this.loopEnabled = false;
         this.stop();
       } else if (this.playing && !e?.history) this.stop();
+      else refreshPlaylist(this);
     });
   }
 
@@ -234,18 +242,9 @@ export class Transport extends Emitter {
   currentBpm() { return this.tempo.bpm(this.position()); }
   get mode() { return this.store.project.mode; }
 
-  /**
-   * The mode playback actually runs in. Song mode with nothing that can sound (no clips, or every clip and
-   * track muted) falls back to the edited pattern, so hitting Play is never silent.
-   */
+  /** Preview the edited pattern only when there is no arrangement yet. */
   get effectiveMode() {
-    if (this.mode !== 'song') return this.mode;
-    const proj = this.store.project;
-    for (const c of proj.playlist.clips) {
-      if (c.mute || (c.type || 'pattern') === 'auto') continue;
-      if (!proj.playlist.tracks[c.track]?.mute) return 'song';
-    }
-    return 'pattern';
+    return this.mode === 'song' && !this.store.project.playlist.clips.length ? 'pattern' : this.mode;
   }
 
   setMode(mode) {
@@ -263,6 +262,7 @@ export class Transport extends Emitter {
     if (!Number.isFinite(bpm)) throw new RangeError('Tempo must be a finite number');
     this.store.project.bpm = Math.min(522, Math.max(10, Math.round(bpm * 1000) / 1000));
     this.store.dirty = true;
+    refreshPlaylist(this);
     this.emit('bpm');
   }
 
@@ -290,6 +290,7 @@ export class Transport extends Emitter {
    * instead of re-playing it from the start (which made the playhead jump back on every Play / Seek).
    */
   _arm(step) {
+    this.playlist = this.mode === 'song' ? playlistSources(this.store) : null;
     this._point(step);
     this.elapsed = 0;
     this.queue = [];
@@ -323,7 +324,7 @@ export class Transport extends Emitter {
 
   /**
    * How far the song runs, in steps: the last bar that has clips in song mode (the loop end while a loop is
-   * on), the whole pattern in pattern mode — and in song mode with nothing that can sound, where the edited
+   * on), the whole pattern in pattern mode — and in song mode with an empty playlist, where the edited
    * pattern is what plays. 0 when there is nothing to play.
    */
   get lengthSteps() {
@@ -359,6 +360,7 @@ export class Transport extends Emitter {
     clearInterval(this.timer);
     this.timer = null;
     this.playing = false;
+    this.playlist = null;
     this.engine.killAll();
   }
 
@@ -440,7 +442,7 @@ export class Transport extends Emitter {
       this._scheduleStep(this.nextStep, this.nextTime, dur, to);
       // resuming part-way into a step: the queue reports the exact position and only the rest of the step remains
       const start = this.from ?? this.nextStep;
-      this.queue.push({ time: this.nextTime, step: start, elapsed: this.elapsed, dur });
+      this.queue.push({ time: this.nextTime, step: start, to: to ?? this.nextStep + 1, jump: this.jumped, elapsed: this.elapsed, dur });
       const span = (to ?? this.nextStep + 1) - start;
       this.elapsed += span;
       this.nextTime += span * dur;
@@ -467,7 +469,10 @@ export class Transport extends Emitter {
     const len = this.store.patternSteps(pat);
     if (this.effectiveMode === 'pattern') return { pat, pos: this.patternPosition(), len };
     const pos = this.position();
-    const clip = this.store.project.playlist.clips.find((c) => (c.type || 'pattern') === 'pattern' && c.pat === pat.id && !c.mute && !this.store.project.playlist.tracks[c.track]?.mute && pos >= c.start && pos < c.start + c.len);
+    const project = this.store.project;
+    const solo = playlistSolo(project);
+    const clip = project.playlist.clips.find((c) => (c.type || 'pattern') === 'pattern' && c.pat === pat.id &&
+      !clipMuted(project, c, solo) && pos >= c.start && pos < c.start + c.len);
     if (!clip) return null;
     return { pat, pos: (((pos - clip.start + clip.offset) % len) + len) % len, len };
   }

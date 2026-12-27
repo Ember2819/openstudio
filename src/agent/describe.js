@@ -114,7 +114,7 @@ export function summarize(app, detail = 'full') {
   const perTrack = new Map();
   for (const c of p.playlist.clips) perTrack.set(c.track, (perTrack.get(c.track) || 0) + 1);
   p.playlist.tracks.forEach((t, i) => {
-    if (perTrack.has(i) || t.mute || t.mixer || t.color || t.name !== `Track ${i + 1}`) usedTracks.push({ track: i, name: t.name, mute: t.mute, mixer: t.mixer, clips: perTrack.get(i) || 0 });
+    if (perTrack.has(i) || t.mute || t.solo || t.mixer || t.color || t.name !== `Track ${i + 1}`) usedTracks.push({ track: i, name: t.name, mute: t.mute, solo: !!t.solo, mixer: t.mixer, clips: perTrack.get(i) || 0 });
   });
   const mixer = [];
   const used = store.usedMixerTracks();

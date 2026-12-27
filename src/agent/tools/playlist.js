@@ -90,8 +90,8 @@ export const tools = [
       });
       const clips = page.take(matches, (x, y) => x.track - y.track || x.start - y.start).map(clipInfo);
       const tracks = store.project.playlist.tracks
-        .map((t, i) => ({ track: i, name: t.name, mute: t.mute, mixer: t.mixer, color: t.color }))
-        .filter((t) => used.has(t.track) || t.mute || t.mixer || t.color || t.name !== `Track ${t.track + 1}`);
+        .map((t, i) => ({ track: i, name: t.name, mute: t.mute, solo: !!t.solo, mixer: t.mixer, color: t.color }))
+        .filter((t) => used.has(t.track) || t.mute || t.solo || t.mixer || t.color || t.name !== `Track ${t.track + 1}`);
       const end = store.playlistEndStep();
       return { endStep: end, endBar: end / store.barSteps, tracks, clips, ...page.meta() };
     },
@@ -315,8 +315,8 @@ export const tools = [
   {
     name: 'update_playlist_track',
     title: 'Update playlist track',
-    description: 'Name, colour or mute a playlist track, or route all its audio clips to a mixer track.',
-    inputSchema: obj({ track: TRACK, name: str('Track name'), color: COLOR, mute: bool('Mute the whole track'), mixer: int('Mixer track for audio clips on this track', { minimum: 0, maximum: 125 }) }, ['track']),
+    description: 'Name, colour, mute or solo a playlist track, or route its audio clips to a mixer insert. Solo isolates sound sources and keeps automation and tempo active. Mute takes precedence.',
+    inputSchema: obj({ track: TRACK, name: str('Track name'), color: COLOR, mute: bool('Mute the whole track'), solo: bool('Solo this track along with other soloed tracks'), mixer: int('Mixer track for audio clips on this track', { minimum: 0, maximum: 125 }) }, ['track']),
     annotations: { ...WRITE, idempotentHint: true, title: 'Update playlist track' },
     run(a, app) {
       const { store } = app;
@@ -325,10 +325,11 @@ export const tools = [
         if (a.name !== undefined) t.name = a.name.trim() || t.name;
         if (a.color) t.color = a.color;
         if (a.mute !== undefined) t.mute = a.mute;
+        if (a.solo !== undefined) t.solo = a.solo;
         if (a.mixer !== undefined) t.mixer = a.mixer;
         store.emit('playlist');
       });
-      return { track: a.track, name: t.name, color: t.color, mute: t.mute, mixer: t.mixer };
+      return { track: a.track, name: t.name, color: t.color, mute: t.mute, solo: !!t.solo, mixer: t.mixer };
     },
   },
 ];

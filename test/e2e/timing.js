@@ -52,6 +52,13 @@
     const seek = await render(s, 6, { from: 3.5 });
     check(mode + ' seek uses the same pitch', Math.abs(hz(seek, 0.05, 0.55) - f) < 4);
   }
+  s.project.playlist.tracks[1].solo = true;
+  const isolated = await render(s, 6);
+  check('playlist solo excludes audio from other lanes', volume(isolated, 0, 1) === 0);
+  s.project.playlist.tracks[0].solo = true;
+  const alongside = await render(s, 6);
+  check('multiple soloed tracks retain tempo automation from a separate lane', volume(alongside, 1.1, 1.2) > 0.14);
+  s.project.playlist.tracks[0].solo = s.project.playlist.tracks[1].solo = false;
   const solo = await render(s.renderCopy({ solo: 1 }), 6);
   check('a channel stem excludes unconnected playlist audio', volume(solo, 0, 1) === 0);
   s.addNote(s.currentPattern, 1, { s: 0, l: 1, p: 60, v: 1 });

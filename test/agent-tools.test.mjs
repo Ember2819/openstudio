@@ -588,3 +588,19 @@ test('edit_clips rejects an ambiguous or out-of-range move before modifying any 
   const result = await call(app, 'edit_clips', { ids, action: 'duplicate' });
   assert.deepEqual(result.added.map((c) => c.start), [3.125, 3.125]);
 });
+
+test('playlist solo and mute survive save, reload, undo and the compact project index', async () => {
+  const app = makeApp();
+  const track = 37;
+  const result = await call(app, 'update_playlist_track', { track, solo: true, mute: false });
+  assert.equal(result.solo, true);
+  const list = await call(app, 'get_playlist');
+  assert.equal(list.tracks.find((t) => t.track === track).solo, true);
+  const project = await call(app, 'get_project', { detail: 'index' });
+  assert.equal(project.playlist.tracks.find((t) => t.track === track).solo, true);
+  const raw = app.store.snapshot();
+  app.store.undo();
+  assert.equal(app.store.project.playlist.tracks[track].solo, false);
+  app.store.load(raw);
+  assert.equal(app.store.project.playlist.tracks[track].solo, true);
+});

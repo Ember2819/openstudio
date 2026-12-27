@@ -1,6 +1,6 @@
 // A musical critic that works from the notes alone (an agent cannot listen): key, harmony, register, dynamics,
 // repetition and arrangement problems, each with what to do about it. Pure functions over the project data.
-import { channelEvents } from '../../timeline.js';
+import { channelEvents, clipMuted, playlistSolo } from '../../timeline.js';
 import { TempoMap } from '../../tempo.js';
 import { noteName } from '../../util.js';
 import { pcName, parseKey, scalePcs, QUALITIES } from './theory.js';
@@ -29,7 +29,8 @@ export function flattenSong(store, song = store.project.mode === 'song') {
     notes.set(ch.id, list);
   }
   if (!song) return { notes, steps: store.patternSteps(store.currentPattern) };
-  const audible = proj.playlist.clips.filter((c) => !c.mute && !proj.playlist.tracks[c.track]?.mute);
+  const solo = playlistSolo(proj);
+  const audible = proj.playlist.clips.filter((c) => !clipMuted(proj, c, solo));
   return { notes, steps: audible.reduce((end, c) => Math.max(end, c.start + c.len), 0) };
 }
 
@@ -194,7 +195,8 @@ export function critique(store, bpm, { key: keyText, song = store.project.mode =
     if (bars >= 16 && introAvg > 0.85) warn('info', 'structure', 'The song starts at full energy; a short intro with fewer instruments gives the entrance more impact.');
     const outroAvg = mean(curve(Math.max(0, bars - 2), Math.min(2, bars)));
     if (bars >= 16 && outroAvg > 0.7) warn('info', 'structure', 'The song ends at high energy; an outro that strips back (or a final hit) sounds finished.');
-    const clips = proj.playlist.clips.filter((c) => (c.type || 'pattern') === 'pattern' && !c.mute && !proj.playlist.tracks[c.track]?.mute);
+    const solo = playlistSolo(proj);
+    const clips = proj.playlist.clips.filter((c) => (c.type || 'pattern') === 'pattern' && !clipMuted(proj, c, solo));
     if (clips.length) {
       const used = new Set(clips.map((c) => c.pat));
       const unused = proj.patterns.filter((p) => !used.has(p.id) && Object.values(p.notes).some((l) => l.length));

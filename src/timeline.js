@@ -34,6 +34,15 @@ export function checkTimeline(store) {
   }
 }
 
+export const playlistSolo = (project) => project.playlist.tracks.some((track) => track.solo);
+
+// Solo isolates sound sources. Tempo and parameter automation on separate lanes
+// still shape those sources unless their own clip or lane is muted.
+export function clipMuted(project, clip, solo = playlistSolo(project)) {
+  const lane = project.playlist.tracks[clip.track];
+  return !!(clip.mute || lane?.mute || (solo && clip.type !== 'auto' && !lane?.solo));
+}
+
 /** Notes of one channel across the song (or the current pattern), in steps. Muted and slide notes are left out. */
 export function* channelEvents(store, ch, song, lengths) {
   const p = store.project;
@@ -43,8 +52,9 @@ export function* channelEvents(store, ch, song, lengths) {
     for (const n of store.currentPattern.notes[ch.id] || []) if (!n.m && !n.sl) yield { n, s: n.s + delay(n) };
     return;
   }
+  const solo = playlistSolo(p);
   for (const clip of p.playlist.clips) {
-    if ((clip.type || 'pattern') !== 'pattern' || clip.mute || p.playlist.tracks[clip.track]?.mute) continue;
+    if ((clip.type || 'pattern') !== 'pattern' || clipMuted(p, clip, solo)) continue;
     const pat = store.pattern(clip.pat);
     const list = pat?.notes[ch.id];
     if (!list?.length) continue;
