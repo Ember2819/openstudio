@@ -31,6 +31,7 @@ const SILENT = Object.freeze([0, 0]);
 function fadeVoice(v, when, fade) {
   if (v.cutAt != null && v.cutAt <= when) return;
   v.cutAt = when;
+  v.cutEnd = when + fade * 2;
   for (const output of v.outputs ?? [v.out]) {
     try {
       const g = output.gain;
@@ -43,7 +44,8 @@ function fadeVoice(v, when, fade) {
   for (const n of v.nodes) {
     try { n.stop(when + fade * 2); } catch { /* already stopped */ }
   }
-  v.end = when + fade * 2;
+  if (v.bendSrc) { try { v.bendSrc.stop(v.cutEnd); } catch { /* stopped */ } }
+  v.end = v.cutEnd;
 }
 
 /** Several voices that start and stop together (layered sampler zones) as one. */
@@ -627,8 +629,10 @@ export class Engine {
       const p = ch.params;
       const last = this.lastNote.get(ch.id);
       const abs = pitch + semis;
-      if (p.mono && last?.voice?.legato && last.until > t + 0.002 && last.voice.end > t) {
+      if (p.mono && last?.voice?.legato && last.until > t + 0.002 && last.voice.end > t && last.voice.cutAt == null) {
         last.voice.legato(abs, t, dur, p.glide || 0);
+        last.voice.noteEnd = t + dur;
+        last.voice.pitchAbs = abs;
         last.pitch = abs;
         last.until = t + dur;
         return last.voice;
@@ -672,7 +676,7 @@ export class Engine {
       this.voices.add(v);
       // The offline queue contains future starts. Never silence an
       // earlier note because many strikes are scheduled in a later step.
-      if (!this.offline && this.voices.size > MAX_VOICES) this._stealVoices();
+      if (!this.offline && this.voices.size > MAX_VOICES) this._stealVoices(t);
     }
     return v;
   }
@@ -685,7 +689,7 @@ export class Engine {
     let latest = null;
     const active = [];
     for (const v of this.voices) {
-      if (v.channelId !== ch.id || !v.pitchParams?.length || v.t0 > t + 1e-4 || v.noteEnd <= t + 1e-4) continue;
+      if (v.channelId !== ch.id || !v.pitchParams?.length || v.t0 > t + 1e-4 || v.noteEnd <= t + 1e-4 || v.cutAt <= t) continue;
       active.push(v);
       if (!latest || v.t0 >= latest.t0) latest = v;
     }
@@ -726,17 +730,22 @@ export class Engine {
 
   pruneVoices() {
     const now = this.ctx.currentTime;
-    for (const v of this.voices) if (v.end < now) this.voices.delete(v);
+    for (const v of this.voices) if (v.end < now || v.cutEnd <= now) this.voices.delete(v);
   }
 
-  _stealVoices() {
+  _stealVoices(when) {
     this.pruneVoices();
-    const now = this.ctx.currentTime;
-    while (this.voices.size > MAX_VOICES) {
-      const oldest = this.voices.values().next().value;
-      this.voices.delete(oldest);
-      try { (oldest.kill ? oldest.kill(now) : oldest.release(now)); } catch { /* ignore */ }
+    // A lookahead queue contains audio clips, release tails and future
+    // onsets. Only instrument voices overlapping this attack count toward
+    // the live pool. Keep scheduled cuts tracked until their fades finish.
+    const active = [];
+    for (const v of this.voices) {
+      if (v.audio || v.t0 > when || v.end <= when || v.cutAt <= when) continue;
+      active.push(v);
     }
+    if (active.length <= MAX_VOICES) return;
+    active.sort((a, b) => Number(a.noteEnd > when) - Number(b.noteEnd > when) || a.t0 - b.t0);
+    for (let i = 0; i < active.length - MAX_VOICES; i++) fadeVoice(active[i], when, 0.005);
   }
 
   /** Short audition used by clicking channels / piano keys. */
@@ -763,6 +772,7 @@ export class Engine {
     this.resetAutomation();
     const now = this.ctx.currentTime;
     this.lastNote.clear();
+    this.exclusive.clear();
     for (const inst of this.stepped.values()) inst.fx.reset?.();
     for (const v of this.voices) fadeVoice(v, now, fade);
     this.voices.clear();
