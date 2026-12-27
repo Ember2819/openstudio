@@ -49,6 +49,8 @@ and the project uses [Semantic Versioning](https://semver.org/) once it reaches 
   program changes, markers, quiet notes, pickups and trailing rests during import.
 - Corrected fractional clip timing, reversed trims, crossfades, tempo changes, automation boundaries,
   solo paths, mono levels and the alignment of parallel mixer paths and stems.
+- Preserved the end of stereo audio clips when the last source stops with audio still waiting
+  in the mixer's compensation delay.
 - Prevented runaway delay feedback, removed gain from neutral multiband crossovers and caught
   short peaks at the limiter ceiling. **Existing mixes using these effects may sound different.**
 - Recovered from invalid saved theme colors, tiling shortcuts and window placements on startup.

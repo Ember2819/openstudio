@@ -217,10 +217,14 @@ export class Engine {
       fxNodes: [],
       peak: [0, 0],
     };
-    // A mono audio clip must not lose 3 dB when the last silent stereo
-    // channel is disconnected. Mix to a stereo bus before the balance pan.
-    t.input.channelCount = 2;
-    t.input.channelCountMode = 'explicit';
+    // A stereo source ending can leave just the silent mono keep-alive.
+    // If the feed changes channel count, WebKit drops the frames waiting
+    // in its compensation delay. Fix the width before that delay as well
+    // as before the balance pan, where a mono input would lose 3 dB.
+    for (const bus of [t.source, t.input]) {
+      bus.channelCount = 2;
+      bus.channelCountMode = 'explicit';
+    }
     t.pan.connect(t.fader).connect(t.gate);
     // Exports measure the finished buffer. Only live strips need the meter taps.
     if (!this.offline) {

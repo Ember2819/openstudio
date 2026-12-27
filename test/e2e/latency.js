@@ -3,7 +3,7 @@
 (async () => {
   const { Store } = await import('./src/state.js');
   const { renderSteps, renderStems } = await import('./src/audio/render.js');
-  const { exportPlan, exportBuffer, renderOptions } = await import('./src/audio/export.js');
+  const { exportPlan, exportBuffer, renderOptions, renderExport } = await import('./src/audio/export.js');
   const { latencyProfile } = await import('./src/audio/latency.js');
   const { defaultEffectParams } = await import('./src/audio/effects.js');
   const log = [];
@@ -24,6 +24,32 @@
     p.playlist.tracks[0].mixer = 1;
     return s;
   };
+  // Let a stereo source finish naturally, then leave silence in the
+  // arrangement. An interior pulse alone cannot detect a discarded tail.
+  for (const rate of [44100, 48000]) {
+    for (const track of [0, 1]) {
+      const s = new Store();
+      s.project.bpm = 120;
+      s.project.mode = 'song';
+      const frames = Math.round(rate * 0.75);
+      const buffer = new AudioBuffer({ numberOfChannels: 2, length: frames, sampleRate: rate });
+      buffer.getChannelData(0).fill(0.1);
+      buffer.getChannelData(1).fill(-0.06);
+      const sampleId = s.addSample('Stereo', new ArrayBuffer(1), buffer);
+      s.addClip({ type: 'audio', track: 0, start: 0, len: 8, sampleId });
+      s.project.playlist.tracks[0].mixer = track;
+      if (track) s.project.mixer[track].fx[0] = compressor();
+      const plan = exportPlan(s, { scope: 'song', sampleRate: rate, tail: 0, limiter: true });
+      const mix = await renderExport(s, plan);
+      const left = mix.getChannelData(0), right = mix.getChannelData(1);
+      const last = frames - Math.round(rate * 0.01); // just before the click guard
+      check(`stereo clip finishes through ${track ? 'insert dynamics' : 'the master'} at ${rate} Hz`,
+        Math.abs(left[last] - 0.1) < 0.002 && Math.abs(right[last] + 0.06) < 0.002 &&
+        left[frames - 1] > 0 && right[frames - 1] < 0 && left[frames + 4] === 0 && right[frames + 4] === 0,
+        [left[last], right[last], left[frames - 1], right[frames - 1]]);
+    }
+  }
+
   for (const rate of [8000, 22050, 32000, 44100, 48000, 88200, 96000]) {
     const profile = await latencyProfile(rate);
     const s = fixture(rate);
