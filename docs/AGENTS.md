@@ -118,7 +118,7 @@ referred to by id (channels and patterns also by unique name).
 | Transport | `transport` (play, pause, stop, seek by step or bar, status) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, presets of the five built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler), `update_channel` (also `role`, and `preset` for the built-in generators), `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `import_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
-| Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
+| Patterns & notes | `get_pattern`, `add_pattern`, `update_pattern`, `pattern_action`, `set_notes`, `add_notes`, `set_steps` (replace a step grid), `edit_steps` (edit hits and ramp properties), `remove_notes`, `transform_notes` (properties, transpose, shift, rotate, discard_lengths, quantize, legato, glue, flip_vertical, velocity, humanize, duplicate, reverse, mute, arpeggiate, strum, chop, flam, snap to scale, articulate, limit, velocity ramp); notes can carry `pan`, `fine` (cents), `modX` / `modY` (cutoff / resonance) and `slide` |
 | Playlist | `get_playlist`, `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track` (incl. `toMaster`), `set_effect`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `update_automation`, `remove_automation` |
@@ -172,6 +172,18 @@ This example adjusts pan and fine pitch on a single unmuted note in the selected
 Both `transform_notes` and `remove_notes` accept `expectedCount`. If the filter matches a different
 number of notes, the operation fails before writing. Use `slide` and `muted` to distinguish overlapping notes.
 To remove the entire part, explicitly send `"all": true` without a filter. Empty deletion filters are rejected.
+
+### Adjust timing without flattening a performance
+
+In `transform_notes`, `op: "quantize"` moves each start toward the closest grid line.
+For example, `{"channel":"Piano","op":"quantize","grid":1,"strength":0.5,"startsOnly":true,"swing":0.2}`
+moves starts halfway toward a sixteenth-note grid whose odd lines fall 0.2 steps late. Project playback
+swing is separate. Omit `startsOnly` to quantize durations to straight multiples of the grid as well.
+
+- `rotate` takes signed `steps`. Starts wrap within their original bars, including in compound time.
+- `discard_lengths` shortens long notes to `grid` steps while preserving shorter notes.
+- `humanize` accepts a `seed` and a `humanize` object with maximum changes to `timing` (steps),
+  `velocity` and `pan` (both 0–1). Reuse the seed and input notes to reproduce a take.
 
 ### Preview and commit a group of edits
 

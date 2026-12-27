@@ -642,3 +642,22 @@ test('MCP can edit one chord voice at an exact onset without replacing a phrase 
     assert.equal(app.store.snapshot(), before);
   }
 });
+
+test('MCP timing edits share partial swing, short-gate and per-bar semantics with the roll', async () => {
+  const app = makeApp(), channel = 'Clap';
+  app.store.project.timeSig = [6, 8];
+  const notes = [{ start: 1.25, pitch: 61, length: 2 }, { start: 12, pitch: 64, length: 0.1 }];
+  await call(app, 'set_notes', { channel, notes });
+  const edit = (op, rest) => call(app, 'transform_notes', { op, channel, ...rest });
+  const q = await edit('quantize', { swing: 0.5, strength: 0.5, startsOnly: true });
+  assert.deepEqual(q.notes.map((n) => [n.start, n.length]), [[1.375, 2], [12, 0.1]]);
+  const rotated = await edit('rotate', { steps: -0.5 });
+  assert.deepEqual(rotated.notes.map((n) => n.start), [0.875, 23.5]);
+  const cut = await edit('discard_lengths', { grid: 0.25 });
+  assert.deepEqual(cut.notes.map((n) => n.length), [0.25, 0.1]);
+  const opts = { seed: 8217, humanize: { pan: 0.4, velocity: 0, timing: 0 } };
+  const changed = await edit('humanize', opts);
+  assert.ok(changed.notes.every((n) => n.pan && Math.abs(n.pan) <= 0.4));
+  app.store.undo();
+  assert.deepEqual((await edit('humanize', opts)).notes, changed.notes);
+});

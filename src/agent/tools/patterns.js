@@ -3,7 +3,7 @@ import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf,
 import { editSteps } from './steps.js';
 import { PAGE, readPage } from '../read.js';
 import { patternInfo } from '../describe.js';
-import { noteBounds, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
+import { noteBounds, quantizeNotes, rotateNotes, discardLengths, humanizeNotes, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
 import { rng, SCALES } from '../music/theory.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -277,22 +277,24 @@ export const tools = [
   {
     name: 'transform_notes',
     title: 'Transform notes',
-    description: 'Piano-roll style bulk edit of a channel\'s notes (optionally only those matching `filter`). op: "properties" (edit only fields in set, including individual chord voices using filter.at and filter.pitch), "transpose" (semitones), "shift" (steps, may be negative), "quantize" (snap starts and lengths to `grid` steps; startsOnly keeps lengths), "legato" (each note lasts until the next start), "glue" (join touching or overlapping notes of one pitch), "flip_vertical" (mirror pitches), "velocity" (set / scale / add), "humanize" (random timing and velocity jitter), "duplicate" (copy the notes right after themselves, or `steps` later), "reverse" (mirror in time), "mute" / "unmute"; and the piano-roll tools: "arpeggiate" (chords → runs; arp options), "strum" (spread chord notes; strum options), "chop" (cut into `grid`-step pieces), "flam" (grace note before each note), "snap_to_scale" (move off-scale pitches to the nearest note of `scale`), "articulate" (length = `ratio` of the gap to the next note), "limit" (fold into pitchMin..pitchMax of `range` by octaves), "velocity_ramp" (fade velocities from `velocity.from` to `velocity.to`).',
+    description: 'Piano-roll style bulk edit of a channel\'s notes (optionally only those matching `filter`). op: "properties" (edit only fields in set, including individual chord voices using filter.at and filter.pitch), "transpose" (semitones), "shift" (steps, may be negative), "rotate" (shift starts by steps with wrapping inside each bar), "discard_lengths" (shorten gates to grid), "quantize" (grid in steps, optional strength, swing and startsOnly), "legato" (each note lasts until the next start), "glue" (join touching or overlapping notes of one pitch), "flip_vertical" (mirror pitches), "velocity" (set / scale / add), "humanize" (random timing and velocity jitter), "duplicate" (copy the notes right after themselves, or `steps` later), "reverse" (mirror in time), "mute" / "unmute"; and the piano-roll tools: "arpeggiate" (chords → runs; arp options), "strum" (spread chord notes; strum options), "chop" (cut into `grid`-step pieces), "flam" (grace note before each note), "snap_to_scale" (move off-scale pitches to the nearest note of `scale`), "articulate" (length = `ratio` of the gap to the next note), "limit" (fold into pitchMin..pitchMax of `range` by octaves), "velocity_ramp" (fade velocities from `velocity.from` to `velocity.to`).',
     inputSchema: obj({
       pattern: ref('Pattern'),
       channel: ref('Channel'),
-      op: choice(['properties', 'transpose', 'shift', 'quantize', 'legato', 'glue', 'flip_vertical', 'velocity', 'humanize', 'duplicate', 'reverse', 'mute', 'unmute',
+      op: choice(['properties', 'transpose', 'shift', 'rotate', 'discard_lengths', 'quantize', 'legato', 'glue', 'flip_vertical', 'velocity', 'humanize', 'duplicate', 'reverse', 'mute', 'unmute',
         'arpeggiate', 'strum', 'chop', 'flam', 'snap_to_scale', 'articulate', 'limit', 'velocity_ramp'], 'The operation'),
       filter: FILTER,
       expectedCount: EXPECTED,
       set: obj(NOTE_FIELDS, [], 'properties: change only these fields. Set optional controls to zero or flags to false to reset them.'),
       semitones: int('transpose: amount (12 = an octave)'),
-      steps: num('shift: amount; duplicate: offset (default: the notes\' own span, rounded up to a whole step)'),
-      grid: step('quantize: grid size in steps (1 = 16th, 2 = 8th, 4 = quarter; default 1)', { minimum: 0.0625 }),
+      steps: num('shift or rotate: amount in steps; duplicate: offset (default: the notes\' own span, rounded up to a whole step)'),
+      grid: step('quantize, chop or discard_lengths: grid size in steps (1 = 16th, 2 = 8th, 4 = quarter; default 1)', { minimum: 0.0625 }),
       startsOnly: bool('quantize: only move starts'),
+      strength: num('quantize: fraction of the distance to the grid (default 1)', { minimum: 0, maximum: 1 }),
+      swing: num('quantize: delay every other grid line in fractions of one division (default 0, independent of project swing)', { minimum: 0, maximum: 0.95 }),
       velocity: obj({ set: num('Set every velocity', { minimum: 0, maximum: 1 }), scale: num('Multiply velocities', { minimum: 0 }), add: num('Add to velocities', { minimum: -1, maximum: 1 }), from: num('velocity_ramp: first velocity', { minimum: 0, maximum: 1 }), to: num('velocity_ramp: last velocity', { minimum: 0, maximum: 1 }) }, [], 'velocity op: exactly one of set / scale / add; velocity_ramp: from / to'),
       seed: int('Random seed for humanize and arpeggiate (default 1). Change it for another take.', { minimum: 1, maximum: 1000000 }),
-      humanize: obj({ timing: step('Max start offset in steps (default 0.06)'), velocity: num('Max velocity change (default 0.1)', { minimum: 0, maximum: 1 }) }),
+      humanize: obj({ timing: step('Max start offset in steps (default 0.06)'), velocity: num('Max velocity change (default 0.1)', { minimum: 0, maximum: 1 }), pan: num('Max panning change (default 0)', { minimum: 0, maximum: 1 }) }),
       arp: obj({
         rate: step('Steps between arp notes (1 = 16ths, 2 = 8ths, 4/3 = 8th triplets; default 1)', { minimum: 0.125 }),
         pattern: choice(['up', 'down', 'updown', 'downup', 'random'], 'Direction (default up)'),
@@ -337,14 +339,16 @@ export const tools = [
             for (const n of sel) n.s += a.steps;
             break;
           }
-          case 'quantize': {
-            const q = a.grid ?? 1;
-            for (const n of sel) {
-              n.s = Math.max(0, Math.round(n.s / q) * q);
-              if (!a.startsOnly) n.l = Math.max(q, Math.round(n.l / q) * q);
-            }
+          case 'rotate':
+            if (a.steps === undefined) fail('rotate needs steps');
+            rotateNotes(sel, a.steps, store.barSteps);
             break;
-          }
+          case 'discard_lengths':
+            discardLengths(sel, a.grid ?? 1);
+            break;
+          case 'quantize':
+            quantizeNotes(sel, a.grid ?? 1, a);
+            break;
           case 'legato':
             quickLegato(sel);
             break;
@@ -354,16 +358,9 @@ export const tools = [
             for (const n of sel) n.v = clamp01(v.set ?? (v.scale !== undefined ? n.v * v.scale : n.v + v.add));
             break;
           }
-          case 'humanize': {
-            const t = a.humanize?.timing ?? 0.06;
-            const v = a.humanize?.velocity ?? 0.1;
-            const random = rng(a.seed ?? 1);
-            for (const n of sel) {
-              n.s = Math.max(0, n.s + (random.next() * 2 - 1) * t);
-              n.v = clamp01(n.v + (random.next() * 2 - 1) * v);
-            }
+          case 'humanize':
+            humanizeNotes(sel, rng(a.seed ?? 1).next, a.humanize);
             break;
-          }
           case 'duplicate': {
             const { start: min, end: max } = noteBounds(sel);
             const offset = a.steps ?? Math.max(1, Math.ceil(max - min - 1e-6));

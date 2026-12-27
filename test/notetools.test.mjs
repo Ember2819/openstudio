@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chords, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, glue, flipHorizontal, flipVertical, clampVelocity, normalizeVelocities, MIN_VEL } from '../src/notetools.js';
+import { chords, quantizeNotes, rotateNotes, discardLengths, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, glue, flipHorizontal, flipVertical, clampVelocity, normalizeVelocities, MIN_VEL } from '../src/notetools.js';
 
 const n = (p, s, l, v = 0.8, extra = {}) => ({ p, s, l, v, ...extra });
 const triad = [n(64, 0, 8), n(60, 0, 8), n(67, 0, 8)];
@@ -135,4 +135,29 @@ test('editing sub-step and dotted notes never creates a zero duration or oversho
   assert.equal(arp.length, 2);
   assert.equal(arp[1].l, 0.25);
   assert.throws(() => flam(short, { offset: -0.1 }), /positive/);
+});
+
+test('partial quantization keeps fractional gates and finds the closest swung subdivision', () => {
+  const list = [n(60, 0.25, 0.125), n(64, 0.68, 2.25), n(69, 1.28, 0.1), n(72, 3.85, 0.25)];
+  const original = structuredClone(list);
+  quantizeNotes(list, 1, { strength: 0 });
+  assert.deepEqual(list, original);
+  quantizeNotes(list, 1, { startsOnly: true, strength: 0.5 });
+  assert.deepEqual(list.map((note) => note.l), [0.125, 2.25, 0.1, 0.25]);
+  assert.ok(Math.abs(list[1].s - 0.84) < 1e-8);
+  quantizeNotes(original, 1, { swing: 0.5 });
+  assert.deepEqual(original.map((note) => [note.s, note.l]), [[0, 1], [0, 2], [1.5, 1], [4, 1]]);
+  assert.throws(() => quantizeNotes(list, 0));
+  assert.throws(() => quantizeNotes(list, 0.5, { swing: 1 }));
+});
+
+test('bar rotation wraps in both directions in 6/8 and retains expressive details and short notes', () => {
+  const notes = [n(60, 0.15, 1, 0.2, { fine: 17 }), n(67, 0.15, 0.125), n(62, 12, 2, 1, { sl: true }), n(64, 23.5, 0.25)];
+  const original = structuredClone(notes);
+  rotateNotes(notes, -0.5, 12);
+  assert.deepEqual(notes.map((x) => x.s), [11.65, 11.65, 23.5, 23]);
+  rotateNotes(notes, 12.5, 12);
+  assert.deepEqual(notes.map((x) => ({ ...x, s: Math.round(x.s * 100) / 100 })), original);
+  discardLengths(notes, 1 / 3);
+  assert.deepEqual(notes.map((x) => x.l), [1 / 3, 0.125, 1 / 3, 0.25]);
 });

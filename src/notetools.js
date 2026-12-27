@@ -191,6 +191,61 @@ export function normalizeVelocities(list, fallback = 0.78) {
   });
 }
 
+// Find the closest beat of a two-cell swing grid. A delayed offbeat can
+// make the next even beat closer than an ordinary rounding rule suggests.
+function nearestGrid(value, size, swing) {
+  if (!swing) return Math.round(value / size) * size;
+  const pair = 2 * Math.floor(value / (2 * size));
+  const local = value / size - pair;
+  const odd = 1 + swing;
+  return (pair + (local < odd / 2 ? 0 : local < 1 + odd / 2 ? odd : 2)) * size;
+}
+
+/** In place, move toward the grid by a fraction, preserving note lengths on request. */
+export function quantizeNotes(list, size, { startsOnly = false, strength = 1, swing = 0 } = {}) {
+  if (!Number.isFinite(size) || size <= 0 || !(strength >= 0 && strength <= 1) || !(swing >= 0 && swing < 1)) {
+    throw new RangeError('Choose a positive grid size, 0–100% strength and less than 100% swing.');
+  }
+  if (!strength) return;
+  const toward = (v, target) => strength === 1 ? target : v + (target - v) * strength;
+  for (const n of list) {
+    n.s = Math.max(0, toward(n.s, nearestGrid(n.s, size, swing)));
+    if (!startsOnly) n.l = toward(n.l, Math.max(size, nearestGrid(n.l, size, 0)));
+  }
+}
+
+/** Move starts within their own bar. Keep chord timing and gates intact,
+ * including notes crossing a bar line. */
+export function rotateNotes(list, amount, barSteps) {
+  if (!Number.isFinite(amount) || !Number.isFinite(barSteps) || barSteps <= 0) throw new RangeError('Invalid rotation or bar length');
+  const delta = amount % barSteps;
+  if (!delta) return;
+  for (const n of list) {
+    const base = Math.floor(n.s / barSteps) * barSteps;
+    let offset = (n.s - base) + delta;
+    if (offset < -EPS) offset += barSteps;
+    if (offset >= barSteps - EPS) offset -= barSteps;
+    n.s = base + Math.max(0, offset);
+  }
+}
+
+/** Shorten long gates to the current division, leaving ornaments intact. */
+export function discardLengths(list, size) {
+  if (!Number.isFinite(size) || size <= 0) throw new RangeError('Choose a positive grid size.');
+  for (const n of list) n.l = Math.min(n.l, size);
+}
+
+// The random stream is supplied by the caller so a preview, undo and an
+// MCP dry run can all use the exact same sequence of offsets.
+export function humanizeNotes(list, random, { timing = 0.06, velocity = 0.1, pan = 0 } = {}) {
+  const offset = (amount) => (random() * 2 - 1) * amount;
+  for (const n of list) {
+    n.s = Math.max(0, n.s + offset(timing));
+    n.v = Math.min(1, Math.max(0, n.v + offset(velocity)));
+    if (pan) n.pan = Math.min(1, Math.max(-1, (n.pan ?? 0) + offset(pan)));
+  }
+}
+
 /** In place, extend each note to the next distinct start. Chord tones share the same end. */
 export function quickLegato(list) {
   const sorted = [...list].sort((a, b) => a.s - b.s);
