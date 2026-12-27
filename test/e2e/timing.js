@@ -103,6 +103,28 @@
     const cut = await render(graph, 12);
     check('slices across an automatic blend preserve the exact output', cut.every((v, i) => v === both[i]));
   }
+  {
+    const graph = new Store();
+    graph.project.bpm = 120;
+    graph.project.mode = 'song';
+    const signal = new AudioBuffer({ length: 2 * SR, sampleRate: SR });
+    const pcm = signal.getChannelData(0);
+    pcm.fill(0.75);
+    pcm.fill(0.25, SR * 0.5, SR * 0.75);
+    pcm.fill(-0.5, SR * 1.25, SR * 1.5);
+    const sampleId = graph.addSample('Bounded trim', new ArrayBuffer(1), signal);
+    const c = graph.addClip({ type: 'audio', sampleId, start: 0, track: 0, offset: 4, len: 2, pitch: 7 });
+    for (const mode of ['natural', 'stretch', 'resample']) {
+      if (mode !== 'natural') c.stretch = { mode, bpm: 120 };
+      for (const reverse of [false, true]) {
+        c.reverse = reverse;
+        const data = await render(graph, 2);
+        const target = reverse ? -0.5 : 0.25;
+        check(mode + ' pitch shift stays inside the ' + (reverse ? 'reversed' : 'forward') + ' trim',
+          data.subarray(0, Math.floor(SR * 0.24)).every((v) => Math.abs(v - target) < 0.001));
+      }
+    }
+  }
   const target = { kind: 'tempo' };
   const auto = s.addAutomation({ name: 'Half tempo', target, value: valueToNorm(s, target, 60), len: 4 });
   s.addClip({ type: 'auto', autoId: auto.id, track: 2, start: 2, len: 4 });

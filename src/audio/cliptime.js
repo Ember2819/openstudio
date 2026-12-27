@@ -78,21 +78,26 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo,
         const anchors = [];
         const anchor = (step) => {
           const rate = unit / tempo.stepDur(step) / pitch;
-          if (rate !== anchors.at(-1)?.rate) anchors.push({ time: elapsed(start, step) * pitch, source: (offset + step - start) * unit, rate });
+          if (rate !== anchors.at(-1)?.rate) anchors.push({ time: elapsed(start, step) * pitch, source: (step - start) * unit, rate });
         };
         anchor(start);
         for (let step = Math.floor(start) + 1; step < end; step++) anchor(step);
         if (anchors.length > 1) {
-          warp = { anchors, duration: elapsed(start, end) * pitch, reverse: !!clip.reverse };
+          warp = { anchors, duration: elapsed(start, end) * pitch };
           speed = 1;
-          sourceOffset = into * pitch;
-          options.reverse = false; // reverse the input before applying a time-varying stretch
         }
       }
     }
   }
-  const buffer = (warp || Math.abs(speed - 1) > 1e-4) && engine.stretchedBuffer
-    ? engine.stretchedBuffer(sample, speed, warp) : sample.buffer;
+  let buffer = sample.buffer;
+  if ((warp || Math.abs(speed - 1) > 1e-9) && engine.stretchedBuffer) {
+    const from = clipSourceTime(clip, start, sd, tempo);
+    const to = clipSourceTime(clip, end, sd, tempo);
+    buffer = engine.stretchedBuffer(sample, speed, warp, { from, to, reverse: !!clip.reverse });
+    // Seeking reads the same processed interval as playing from its start.
+    sourceOffset = (unit && st.mode === 'resample' ? (lo - start) * unit : into) * pitch;
+    options.reverse = false;
+  }
   const voice = engine.playAudio(buffer, mixer, when, sourceOffset, time, clip.gain ?? 1, options);
   if (voice && !voice.preview && typeof voice === 'object') voice.clipId = clip.id;
   return voice;

@@ -2,7 +2,7 @@ import { playDrum, playSynth, playFm, playOrgan, playPluck, playSfx, playSample,
 import { selectRenderChannel } from './variation.js';
 import { SoundFont } from './sf2.js';
 import { scheduleClipGain } from './clipgain.js';
-import { wsola } from './stretch.js';
+import { stretchBuffer } from './stretchbuffer.js';
 import { chokePads, padTap, strikePad } from './pad-playback.js';
 import { padAudible } from './pads.js';
 import { pickZones } from './zones.js';
@@ -611,24 +611,8 @@ export class Engine {
     }
   }
 
-  /**
-   * Keep a small cache of pitch-preserving stretches on the sample. Use the exact
-   * ratio or warp so long clips and re-used slices stay aligned at their ends.
-   */
-  stretchedBuffer(sample, speed, warp = null) {
-    const key = warp ? JSON.stringify(warp) : speed;
-    if (key === 1) return sample.buffer;
-    sample.stretched ??= new Map();
-    let buf = sample.stretched.get(key);
-    if (!buf) {
-      const src = warp?.reverse ? reversed(this.ctx, sample.buffer) : sample.buffer;
-      const chans = wsola(Array.from({ length: src.numberOfChannels }, (_, c) => src.getChannelData(c)), speed, warp, src.sampleRate);
-      buf = new AudioBuffer({ numberOfChannels: chans.length, length: chans[0].length, sampleRate: src.sampleRate });
-      chans.forEach((d, c) => buf.copyToChannel(d, c));
-      sample.stretched.set(key, buf);
-      if (sample.stretched.size > 4) sample.stretched.delete(sample.stretched.keys().next().value);
-    }
-    return buf;
+  stretchedBuffer(sample, speed, warp, range) {
+    return stretchBuffer(sample.buffer, speed, warp, range);
   }
 
   // ------------------------------------------------------------------ notes
