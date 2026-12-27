@@ -3,18 +3,22 @@ import { clipSourceTime } from '../audio/cliptime.js';
 const cache = new WeakMap();
 const BIN = 256;
 
-/** Coarse min/max envelope of an AudioBuffer (all channels folded), computed once. */
-export function getPeaks(buffer) {
-  let p = cache.get(buffer);
+/** Cached envelope of one channel, or all channels folded together. */
+export function getPeaks(buffer, channel = null) {
+  let sets = cache.get(buffer);
+  if (!sets) cache.set(buffer, sets = new Map());
+  if (buffer.numberOfChannels === 1) channel = null;
+  let p = sets.get(channel);
   if (p) return p;
   const n = Math.ceil(buffer.length / BIN);
   const min = new Float32Array(n);
   const max = new Float32Array(n);
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
+  const first = channel ?? 0, last = channel == null ? buffer.numberOfChannels : channel + 1;
+  for (let c = first; c < last; c++) {
     const d = buffer.getChannelData(c);
     for (let b = 0; b < n; b++) {
-      let lo = c === 0 ? 1 : min[b];
-      let hi = c === 0 ? -1 : max[b];
+      let lo = c === first ? Infinity : min[b];
+      let hi = c === first ? -Infinity : max[b];
       const end = Math.min(d.length, (b + 1) * BIN);
       for (let i = b * BIN; i < end; i++) {
         const v = d[i];
@@ -26,7 +30,7 @@ export function getPeaks(buffer) {
     }
   }
   p = { min, max, bins: n, binSeconds: BIN / buffer.sampleRate };
-  cache.set(buffer, p);
+  sets.set(channel, p);
   return p;
 }
 
@@ -72,5 +76,41 @@ export function drawWaveform(ctx, buffer, clip, x, y, w, h, gw, sd, tempo) {
     }
     if (hi < lo) continue;
     ctx.fillRect(x + px, mid - hi * amp, 1, Math.max(1, (hi - lo) * amp));
+  }
+}
+
+/** Frame-based drawing for sample editors. Partial bins are measured on the
+ * exact boundary, so a single transient cannot appear in adjacent columns. */
+export function drawSampleWave(ctx, buffer, width, height, {
+  start = 0, end = buffer.length, top = 0, channel = null, reverse = false,
+} = {}) {
+  if (width <= 0 || end <= start) return;
+  const data = channel == null ? Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)) : [buffer.getChannelData(channel)];
+  const stride = (end - start) / width;
+  const peaks = stride >= BIN ? getPeaks(buffer, channel) : null;
+  const amp = height / 2 - 1, mid = top + height / 2;
+  const at = (x) => x >= width ? end : start + Math.floor(x * stride);
+  for (let x = 0; x < width; x++) {
+    const a = at(x), b = Math.min(end, Math.max(a + 1, at(x + 1)));
+    const first = reverse ? buffer.length - b : a;
+    const last = reverse ? buffer.length - a : b;
+    let lo = Infinity, hi = -Infinity;
+    let i = first;
+    while (i < last) {
+      if (peaks && i % BIN === 0 && i + BIN <= last) {
+        lo = Math.min(lo, peaks.min[i / BIN]);
+        hi = Math.max(hi, peaks.max[i / BIN]);
+        i += BIN;
+      } else {
+        for (const d of data) {
+          if (d[i] < lo) lo = d[i];
+          if (d[i] > hi) hi = d[i];
+        }
+        i++;
+      }
+    }
+    lo = Math.max(-1, Math.min(1, lo));
+    hi = Math.max(-1, Math.min(1, hi));
+    ctx.fillRect(x, mid - hi * amp, 1, Math.max(1, (hi - lo) * amp));
   }
 }
