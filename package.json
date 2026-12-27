@@ -46,5 +46,8 @@
   "bugs": {
     "url": "https://github.com/Ember2819/openstudio/issues"
   },
-  "homepage": "https://github.com/Ember2819/openstudio#readme"
+  "homepage": "https://github.com/Ember2819/openstudio#readme",
+  "dependencies": {
+    "@zip.js/zip.js": "2.29.0"
+  }
 }

@@ -172,8 +172,8 @@ pub struct Opened {
 /// Tell the page about a project it may now read (with `file_read`).
 async fn open_project(files: &Files, dirs: &Dirs, path: PathBuf) -> Result<Opened> {
     tokio::fs::metadata(&path).await.map_err(|e| describe(&path, e))?;
-    let flp = has_ext(&path, &["flp"]);
-    *files.flp_dir.lock().unwrap() = if flp { path.parent().map(Path::to_path_buf) } else { None };
+    let flp = has_ext(&path, &["flp", "zip"]);
+    *files.flp_dir.lock().unwrap() = if has_ext(&path, &["flp"]) { path.parent().map(Path::to_path_buf) } else { None };
     files.grant(&path);
     files.remember(dirs, &path).await;
     Ok(Opened { path: to_str(&path), kind: if flp { "flp" } else { "osp" } })
@@ -182,9 +182,9 @@ async fn open_project(files: &Files, dirs: &Dirs, path: PathBuf) -> Result<Opene
 #[tauri::command]
 pub async fn project_open(window: WebviewWindow, files: State<'_, Files>, dirs: State<'_, Dirs>) -> Result<Option<Opened>> {
     let d = dialog(&window)
-        .add_filter("Projects", &["osp", "flp", "json"])
+        .add_filter("Projects", &["osp", "flp", "zip", "json"])
         .add_filter("OpenStudio project", &["osp", "json"])
-        .add_filter("FL Studio project", &["flp"]);
+        .add_filter("FL Studio project", &["flp", "zip"]);
     match ask(|done| d.pick_file(done)).await.flatten() {
         Some(p) => open_project(&files, &dirs, path_of(p)?).await.map(Some),
         None => Ok(None),
@@ -288,6 +288,15 @@ pub async fn recent_clear(files: State<'_, Files>, dirs: State<'_, Dirs>) -> Res
     Ok(vec![])
 }
 
+/// Put the same bound on a picked ZIP and an agent ZIP before allocating
+/// the IPC response. The reader checks expanded sizes separately.
+pub async fn read_contents(path: &Path) -> Result<Response> {
+    if has_ext(path, &["zip"]) && tokio::fs::metadata(path).await.map_err(|e| describe(path, e))?.len() > 1024 * 1024 * 1024 {
+        return Err("The ZIP is larger than 1 GiB. Open the uncompressed FLP instead.".into());
+    }
+    tokio::fs::read(path).await.map(Response::new).map_err(|e| describe(path, e))
+}
+
 /// The contents of a file the page was told about by another command.
 #[tauri::command]
 pub async fn file_read(path: String, files: State<'_, Files>) -> Result<Response> {
@@ -295,7 +304,7 @@ pub async fn file_read(path: String, files: State<'_, Files>) -> Result<Response
     if !files.granted.lock().unwrap().remove(&path) {
         return Err("That file was not picked by the user".into());
     }
-    tokio::fs::read(&path).await.map(Response::new).map_err(|e| describe(&path, e))
+    read_contents(&path).await
 }
 
 // ---------------------------------------------------------------- samples

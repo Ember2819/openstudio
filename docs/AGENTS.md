@@ -115,7 +115,7 @@ referred to by id (channels and patterns also by unique name).
 | Area | Tools |
 | --- | --- |
 | Producer | `songwriting_guide`, `music_theory`, `setup_song`, `build_song`, `compose`, `arrange`, `analyze_song`, `auto_mix` (see above) |
-| Project | `get_project`, `set_project` (name, tempo, time signature, swing, master pitch, pattern/song mode, loop, metronome), `new_project`, `open_project` (also imports FL Studio `.flp`), `save_project`, `import_midi`, `export_midi`, `history` (undo/redo) |
+| Project | `get_project`, `set_project` (name, tempo, time signature, swing, master pitch, pattern/song mode, loop, metronome), `new_project`, `inspect_flp`, `open_project` (also imports FL Studio `.flp` and zipped packages), `save_project`, `import_midi`, `export_midi`, `history` (undo/redo) |
 | Transport | `transport` (play, pause, stop, seek by step or bar, status including count-in, wait, punch and whether playback resumes held notes) |
 | Discover | `list_catalog` (General MIDI instruments, drum kits and pieces, factory and saved presets of the six built-in generators, synthesized drum voices, effects, channel parameters, automation targets) |
 | Channels | `add_channel` (instrument, drum_kit, synth, fm, organ, pluck, sfx, wavetable, drum, sampler, pads), `get_pads`, `set_pads`, `update_channel` (also `role`, and `preset` for the built-in generators), `save_preset`, `manage_channel` (remove, clone, move, select, route to a free mixer track), `preview_note`, `search_samples`, `import_sample`, `edit_sample`, `slice_sample` (Slicex-style slicing, slices → pattern), `set_zones` (multi-sample key / velocity zones) |
@@ -272,6 +272,24 @@ The clips can sit on different tracks. The outer fades stay intact.
 When slicing through a fade, the result may include a read-only `fadeInRange` or `fadeOutRange`.
 These are the fractions of the original curve played by this piece, measured from the quiet edge.
 Setting a new fade replaces that partial shape.
+
+### Inspect and import an FL Studio project
+
+Call `inspect_flp` with an absolute `path` to a loose `.flp` or a zipped project. Inspection leaves
+the current session and history alone. If the archive contains several projects, choose one of
+`entries` and call again with that exact `archiveEntry`. Check the zero-based `arrangements`,
+`samplePaths` and, for ZIPs, the `matched` count, `missing` paths and `ambiguous` matches.
+
+Pass the same choices to `open_project` to import. For example,
+`{"path":"/music/Set.zip","archiveEntry":"Versions/Short.flp","arrangement":1}`
+opens the second arrangement. The default is the first populated one.
+ZIP imports read only packaged samples. They support stored or deflated members,
+up to 10,000 entries, 1 GiB of ZIP data, 128 MiB per selected FLP and 512 MiB of
+referenced audio. For larger projects open an uncompressed FLP.
+
+Check `imported` for substitutions and missed effects. Later time signatures become
+ruler markers, and the initial meter applies throughout. Plugin settings and automation
+clips are omitted. Use `save_project` with a new `.osp` path to keep the result.
 
 ### Audition and edit a sample
 

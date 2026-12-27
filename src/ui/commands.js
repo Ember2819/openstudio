@@ -17,6 +17,7 @@ const commandIcon = {
   undo: 'undo', redo: 'redo', help: 'help', 'to-start': 'restart',
 };
 const aliases = {
+  open: 'load import FL Studio flp osp zip', backups: 'restore crash recover autosave history versions',
   'export-options': 'bounce render stems loop range tail sample rate dither wav flac mp3',
   'export-wav': 'render bounce audio', 'export-stems': 'render multitrack split tracks',
   'toggle-mode': 'pat song', 'browser-search': 'find sample instrument sound preset',

@@ -23,6 +23,7 @@ Working well:
 - Start with get_project. Use detail "summary" for counts and the revision, "index" for ids and names, or the default "full" for settings. Use list_catalog for instruments, presets, effects and parameter ranges.
 - Limit get_pattern and get_playlist by step range (from inclusive, to exclusive) or limit. For the next page pass offset from page.nextOffset and expectedRevision from revision. A null nextOffset ends the list. Never replace a whole part with a partial page.
 - For highlighted items, call get_selection. Use its selectionRevision as filter.selection for transform_notes or remove_notes, or as selection for edit_clips. These target the whole selection across pages. For precise unisons request get_pattern with includeIndices and use filter.indices plus expectedRevision. set_selection can reveal highlights in an editor with focus.
+- For FL Studio projects, inspect_flp lists arrangements and FLPs within a ZIP. Pass archiveEntry and arrangement to open_project, then save_project to a new .osp file.
 - Undo and redo project edits with history. File exports and changes to the saved preset library are outside project undo. Protect unsaved work when opening or replacing projects.
 - Prefer compose / set_notes / add_notes with many notes at once over many single calls.
 - Check the result: analyze_song for the writing, render_audio for the sound, screenshot for the UI.

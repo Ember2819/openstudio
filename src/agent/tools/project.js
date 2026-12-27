@@ -3,7 +3,9 @@ import { edit, fail, guardRecording } from '../helpers.js';
 import { summarize, transportInfo } from '../describe.js';
 import { importMidiClip, parseMidi } from '../../midiimport.js';
 import { buildMidi } from '../../midifile.js';
-import { parseFlp, importFlp, flpSamplePaths } from '../../flp.js';
+import { importFlp, flpSamplePaths } from '../../flp.js';
+import { arrangementList, readFlpSource } from '../../flpsource.js';
+import { isAudioFile } from '../../samples.js';
 import { saveSnapshot, watchProject } from '../../projectio.js';
 import { PLAYLIST_TRACKS, validTimeSig } from '../../state.js';
 
@@ -24,28 +26,50 @@ function checkOpen(app, unchanged) {
   if (!unchanged()) fail('The project changed while opening the file. Review the current project and try again.');
 }
 
-async function openFlp(app, path, unchanged) {
-  let flp;
-  try { flp = parseFlp(await app.files.read(path)); } catch (err) { fail(`Could not open ${path}: ${err.message}`); }
+const ARCHIVE_ENTRY = str('Project path inside the ZIP. Use the exact value from inspect_flp.', { minLength: 1 });
+
+async function flpSource(app, { path, archiveEntry }, inspect = false) {
+  try {
+    const data = await app.files.read(path);
+    return await readFlpSource(data, path, { entry: archiveEntry, inspect, signal: app.signal });
+  } catch (err) { fail(`Could not open ${path}: ${err.message}`); }
+}
+
+async function adjacentFiles(app, path, flp) {
   const dir = path.replace(/[\\/][^\\/]*$/, '');
-  const samples = new Map();
+  const samples = new Map(), resolved = new Map();
   for (const ref of flpSamplePaths(flp)) {
     const base = ref.split(/[\\/]/).pop();
+    if (!isAudioFile({ name: base })) continue;
     for (const candidate of [ref, `${dir}/${base}`, `${dir}/Samples/${base}`]) {
       app.signal?.throwIfAborted();
       if (candidate.includes('%')) continue;
-      try { samples.set(ref, { name: base, data: await app.files.read(candidate) }); break; } catch { /* try the next place */ }
+      if (!resolved.has(candidate)) {
+        try { resolved.set(candidate, await app.files.read(candidate)); }
+        catch { resolved.set(candidate, null); }
+      }
+      const data = resolved.get(candidate);
+      if (data) { samples.set(ref, { name: base, data }); break; }
     }
   }
+  return samples;
+}
+
+async function openFlp(app, args, unchanged) {
+  const source = await flpSource(app, args);
+  const { flp, entry, ambiguous, name } = source;
+  const samples = source.samples ?? await adjacentFiles(app, args.path, flp);
   checkOpen(app, unchanged);
   app.transport.stop();
-  const report = importFlp(app.store, flp, { name: path.split(/[\\/]/).pop().replace(/\.flp$/i, ''), samples });
+  let report;
+  try { report = importFlp(app.store, flp, { name, samples, arrangement: args.arrangement }); }
+  catch (err) { fail(`Could not import ${args.path}: ${err.message}`); }
   app.store.filePath = null;
   app.store.finishLoad();
   app.store.dirty = true;
   app.autosave?.discard();
   setTitle(app);
-  return { ...summarize(app), imported: { flVersion: flp.version, ...report } };
+  return { ...summarize(app), imported: { flVersion: flp.version, archiveEntry: entry, ambiguous, ...report } };
 }
 
 export const tools = [
@@ -121,15 +145,37 @@ export const tools = [
     },
   },
   {
+    name: 'inspect_flp',
+    title: 'Inspect FL Studio project',
+    description: 'Read an FLP or zipped FL Studio package without changing the project or importing audio. Lists arrangement indices, sample references and matches inside a ZIP. For archives containing multiple projects, first list entries, then pass archiveEntry.',
+    inputSchema: obj({ path: str('Absolute path of the .flp or .zip file'), archiveEntry: ARCHIVE_ENTRY }, ['path']),
+    annotations: { ...RO, title: 'Inspect FL Studio project' },
+    async run(a, app) {
+      if (!/\.(flp|zip)$/i.test(a.path)) fail('Choose a .flp or .zip project.');
+      const { flp, entries, entry, name, matched, ambiguous, missing } = await flpSource(app, a, true);
+      if (!flp) return { entries, chooseArchiveEntry: true };
+      return {
+        entries, archiveEntry: entry, name: flp.title || name, flVersion: flp.version,
+        bpm: flp.bpm, timeSig: flp.timeSig, channels: flp.channels.length, patterns: flp.patterns.length,
+        arrangements: arrangementList(flp), samplePaths: flpSamplePaths(flp), matched, ambiguous, missing,
+      };
+    },
+  },
+  {
     name: 'open_project',
     title: 'Open project',
-    description: 'Open an .osp project file from an absolute path, or import an FL Studio .flp project (patterns, notes, playlist, channels, mixer; FL plugins get built-in stand-ins, samples are looked for beside the project). Refuses while there are unsaved changes unless force is true.',
-    inputSchema: obj({ path: str('Absolute path of the .osp or .flp file'), force: bool('Discard unsaved changes') }, ['path']),
+    description: 'Open an .osp project or import an FL Studio .flp or .zip package. FL plugins use built-in substitutes. A ZIP reads audio only inside the archive. Use inspect_flp to choose an archiveEntry and arrangement. Unsaved changes require force.',
+    inputSchema: obj({
+      path: str('Absolute path of the .osp, .flp or .zip file'), force: bool('Discard unsaved changes'),
+      archiveEntry: ARCHIVE_ENTRY,
+      arrangement: int('FL arrangement index from inspect_flp. Defaults to the first populated arrangement.', { minimum: 0 }),
+    }, ['path']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Open project' },
     async run(a, app) {
       guardUnsaved(app, a.force, 'open another project');
       const unchanged = watchProject(app.store);
-      if (/\.flp$/i.test(a.path)) return openFlp(app, a.path, unchanged);
+      if (/\.(flp|zip)$/i.test(a.path)) return openFlp(app, a, unchanged);
+      if (a.archiveEntry !== undefined || a.arrangement !== undefined) fail('Only FL Studio projects have archiveEntry or arrangement options.');
       const text = new TextDecoder().decode(await app.files.read(a.path));
       checkOpen(app, unchanged);
       app.transport.stop();

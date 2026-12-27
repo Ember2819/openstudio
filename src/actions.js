@@ -22,7 +22,8 @@ import { defaultEffectParams } from './audio/effects.js';
 import { buildCatalog } from './audio/catalog.js';
 import { buildMidi } from './midifile.js';
 import { parseMidi, importMidiClip } from './midiimport.js';
-import { parseFlp, importFlp, flpSamplePaths } from './flp.js';
+import { importFlp, flpSamplePaths } from './flp.js';
+import { chooseArrangement, loadFlpSource, flpReport } from './ui/flpimport.js';
 import { assignSlices } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
 import { STYLES } from './agent/music/styles.js';
@@ -309,8 +310,9 @@ export function createActions(app) {
     async openDroppedProject(file) {
       if (!(await mayLeave())) return;
       const unchanged = watchProject(store);
-      const flp = /\.flp$/i.test(file.name);
-      const data = await tryFile('Could not open project', () => flp ? file.arrayBuffer() : file.text());
+      const zip = /\.zip$/i.test(file.name);
+      const flp = zip || /\.flp$/i.test(file.name);
+      const data = await tryFile('Could not open project', () => zip ? file : flp ? file.arrayBuffer() : file.text());
       if (data === undefined || !canOpen(unchanged)) return;
       if (flp) await a.importFlpData(data, file.name, { dropped: true });
       else a.loadProjectText(data, null, file.name);
@@ -332,35 +334,31 @@ export function createActions(app) {
 
     /** Open an FL Studio project: its patterns, playlist, channels and mixer, with stand-ins for FL-only plugins. */
     async importFlpData(data, path = '', { dropped = false } = {}) {
-      let flp;
-      try {
-        flp = parseFlp(data);
-      } catch (err) {
-        messageDialog('Could not open FL Studio project', err.message);
-        return null;
-      }
       const unchanged = watchProject(store);
-      const refs = flpSamplePaths(flp);
-      // where a dropped project came from is unknown, so its samples can't be looked up
-      const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
+      const title = 'Could not open FL Studio project';
+      const source = await tryFile(title, () => loadFlpSource(data, path));
+      if (!source || !canOpen(unchanged)) return null;
+      const { flp, name } = source;
+      const arrangement = await chooseArrangement(flp);
+      if (arrangement === null || !canOpen(unchanged)) return null;
+      let samples = source.samples;
+      if (!samples) {
+        // Plain drops do not reveal the source directory. Packages are
+        // self-contained and never consult the host for missing samples.
+        const refs = flpSamplePaths(flp);
+        const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
+        samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
+      }
       if (!canOpen(unchanged)) return null;
-      const samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
       transport.stop();
-      const fileName = baseName(path).replace(/\.flp$/i, '');
       let report;
-      try { report = importFlp(store, flp, { name: fileName, samples }); }
-      catch (err) { messageDialog('Could not open FL Studio project', err.message); return null; }
+      try { report = importFlp(store, flp, { name, samples, arrangement }); }
+      catch (err) { messageDialog(title, err.message); return null; }
       store.filePath = null; // saving writes an .osp beside it, never over the .flp
       store.finishLoad();
       store.dirty = true;
       app.autosave?.discard();
-      const notes = [];
-      notes.push(`FL Studio ${flp.version || '(unknown version)'} project: ${report.channels} channels, ${report.patterns} patterns, ${report.clips} playlist clips, ${flp.bpm} BPM.`);
-      if (report.substituted.length) notes.push(`\nStand-ins for FL Studio plugins and missing samples:\n• ${report.substituted.slice(0, 14).join('\n• ')}${report.substituted.length > 14 ? `\n… and ${report.substituted.length - 14} more` : ''}`);
-      if (report.skipped.length) notes.push(`\nEffects with no equivalent (left out): ${report.skipped.slice(0, 10).join(', ')}${report.skipped.length > 10 ? '…' : ''}`);
-      if (report.missingSamples.length) notes.push(`\n${report.missingSamples.length} ${dropped ? 'sample file(s) are missing: samples are only found when the project is opened with File → Open.' : `sample file(s) were not found next to the project. Use FL Studio's "Export project data files" (or zip the project with its samples) to bring them along.`}`);
-      notes.push('\nPlugin settings, automation clips and mixer effect settings are not imported. Save to keep it as an OpenStudio project.');
-      if (!window.studioAPI.testRun) messageDialog('Imported FL Studio project', notes.join('\n'));
+      if (!window.studioAPI.testRun) flpReport(source, report, dropped);
       return report;
     },
 
@@ -888,7 +886,7 @@ export function createActions(app) {
     /** Files dropped anywhere a window did not take them: projects open, MIDI imports, audio becomes samplers. */
     async dropFiles(files) {
       for (const file of files) {
-        if (/\.(osp|flp|json)$/i.test(file.name)) { await a.openDroppedProject(file); return; }
+        if (/\.(osp|flp|zip|json)$/i.test(file.name)) { await a.openDroppedProject(file); return; }
       }
       const { session } = store;
       for (const file of files) {

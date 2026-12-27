@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ZipWriter, Uint8ArrayReader, Uint8ArrayWriter } from '@zip.js/zip.js/index-native.min.js';
+import { buildFlp, ev, item, utf16, withEvents } from '../test/flp-fixture.mjs';
 import { buildDebugApp, launcher, root } from './app.mjs';
 
 const app = buildDebugApp();
@@ -444,6 +446,29 @@ try {
   ok('errors are reported as tool errors', bad.res.isError && /not a pitch/.test(bad.error));
   const invalid = await run('set_project', { bpm: 'fast' });
   ok('invalid arguments are rejected clearly', invalid.res.isError && /bpm must be number/.test(invalid.error));
+
+  const archive = join(work, 'Studio package.zip');
+  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
+  const alternate = withEvents(buildFlp(), ev(99, 1), ev(241, utf16('Short')),
+    ev(148, 96), ev(205, utf16('Bridge')), ev(233, item({ pos: 0, len: 384, track: 499, channel: 4 })));
+  for (const [name, data] of [['Main.flp', buildFlp()], ['Versions/Edit.flp', alternate],
+    ['Kicks/Big Kick.wav', readFileSync(cropped)], ['Clap.wav', readFileSync(cropped)]]) {
+    await writer.add(name, new Uint8ArrayReader(data));
+  }
+  writeFileSync(archive, await writer.close());
+  const preImport = await must('get_project', { detail: 'summary' });
+  const listing = await must('inspect_flp', { path: archive });
+  const archiveEntry = listing.entries[1];
+  const inspect = await must('inspect_flp', { path: archive, archiveEntry });
+  ok('inspecting packaged FLPs lists alternatives and samples without replacing the song', listing.chooseArchiveEntry &&
+    inspect.matched === 2 && inspect.arrangements[1].name === 'Short' && inspect.arrangements[1].markers === 1 &&
+    (await must('get_project', { detail: 'summary' })).revision === preImport.revision);
+  const importedZip = await must('open_project', { path: archive, archiveEntry, arrangement: 1, force: true });
+  const fromZip = await must('get_playlist');
+  ok('a chosen FLP arrangement brings in its packaged audio and markers', importedZip.imported.arrangementName === 'Short' &&
+    !importedZip.imported.missingSamples.length && importedZip.imported.markers === 1 && fromZip.clips[0].track === 499 &&
+    fromZip.clips[0].type === 'audio' && importedZip.unsavedChanges);
+  ok('a packaged sample renders through the imported Playlist', !(await must('render_audio', { scope: 'song' })).silent);
 
   // the producer workflow, with real audio: setup, build, review, mix from stems, check
   await must('new_project', { force: true });

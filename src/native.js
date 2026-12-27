@@ -13,7 +13,7 @@ const send = (cmd, data, meta) => call(cmd, toBytes(data), { headers: { 'x-meta'
 
 const listen = (fn) => Object.assign(new tauri.Channel(), { onmessage: fn });
 
-/** An opened project: { path, kind: 'osp', text } or { path, kind: 'flp', data }. */
+/** OSP provides text. FL Studio projects and zipped packages use raw bytes. */
 async function readProject(res) {
   if (!res) return null;
   const data = await call('file_read', { path: res.path });

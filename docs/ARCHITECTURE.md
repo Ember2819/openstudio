@@ -29,7 +29,8 @@ Web Audio API; everything is driven by one project model.
   permissions beyond OpenStudio's own commands (`src-tauri/capabilities/`), and it can only read files that the user
   picked or that lie in their sample folders; the agents' file commands are the exception. File contents cross as raw bytes, not JSON.
 - `scripts/stage-frontend.mjs`: copies `index.html`, `src/`, `styles/` and `assets/` to `dist/`, which Tauri embeds in the
-  binary.
+  binary. It also stages the native-streams module from [zip.js](https://github.com/gildas-lormeau/zip.js)
+  with its license under `vendor/zip.js`. The FL Studio importer loads it on demand.
 - `src/main.js` (entry of the page): builds the `app` object — store, engine, transport, window manager, actions —
   and creates each window. `window.openstudio` exposes it for debugging and tests.
 
@@ -111,7 +112,12 @@ Live Playlist edits replace affected pending notes and cancel stale controls in 
 ## Files and safety nets
 - `midifile.js` writes Standard MIDI Files; `midiimport.js` reads them (type 0/1, running status, RMID) and
   imports one channel per track/MIDI channel into a new pattern (channel 10 becomes a drum kit).
-- `autosave.js` writes unsaved work to IndexedDB every 30 s and offers to recover it on the next start.
+- `autosave.js` checks for unsaved changes every 30 seconds. `backupstore.js` updates a small
+  directory and raw sample records atomically in IndexedDB. Recovery keys are per window.
+  Only optional automatic history rotates old versions. Opening a backup detaches the original path.
+- `flpsource.js` identifies a loose FLP or an archive member. It reads audio only for matching
+  project references in a ZIP and checks sizes and checksums while expanding each entry.
+  `flp.js` builds an imported project separately before committing it to the live store.
 - `Store.load()` repairs missing or invalid fields so old and hand-edited projects open safely.
 
 ## UI (`src/ui/`)

@@ -252,7 +252,7 @@ pub async fn agent_result(id: u64, result: Value, agents: State<'_, Agents>) -> 
 #[tauri::command]
 pub async fn agent_read_file(path: String) -> Result<Response, String> {
     let path = resolve_user_path(&path)?;
-    tokio::fs::read(&path).await.map(Response::new).map_err(|e| describe(&path, e))
+    crate::files::read_contents(&path).await
 }
 
 #[derive(Deserialize)]

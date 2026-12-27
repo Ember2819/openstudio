@@ -432,3 +432,15 @@
 .cr-bars.bipolar .cr-bar::before { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--dashed); }
 .cr-bar:not(.empty)::after { content: ""; position: absolute; left: 20%; right: 20%; bottom: var(--bar-bottom); height: max(2px, var(--bar-height)); background: var(--ch-color); border-radius: 2px; }
 .cr-bar:hover::after { filter: brightness(1.25); }
+
+/* Show the import totals first. Long missing paths and substitutions can
+   be opened separately without losing the action at the bottom. */
+.flp-report { width: 520px; }
+.flp-report .modal-body { gap: 7px; overflow-wrap: anywhere; }
+.fl-title { font-size: 16px; font-weight: 600; color: var(--text-bright); }
+.fl-source { color: var(--text-dim); margin-top: -5px; }
+.fl-stats { font-variant-numeric: tabular-nums; padding-bottom: 10px; margin-bottom: 3px; border-bottom: 1px solid var(--line-soft); }
+.flp-report summary { color: var(--text-bright); cursor: pointer; }
+.flp-report summary:hover { color: var(--accent); }
+.flp-report ul { color: var(--text-2); padding-left: 18px; margin: 4px 0; user-select: text; }
+.fl-note { margin-top: 4px; color: var(--text-dim); }
