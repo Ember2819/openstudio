@@ -47,9 +47,7 @@ export async function measure(app, { from, to, only = null, sampleRate = 22050, 
   const out = levelsOf(buf);
   if (withSpectrum && out.peakDb > -80) {
     const L = buf.getChannelData(0), R = buf.getChannelData(1);
-    const mono = new Float32Array(L.length);
-    for (let i = 0; i < mono.length; i++) mono[i] = (L[i] + R[i]) / 2;
-    const sp = spectrum(mono, sampleRate, { maxFrames: 60 });
+    const sp = spectrum(L, sampleRate, { right: R, maxFrames: 60 });
     if (sp) {
       const [band] = Object.entries(sp.energyShare).sort((x, y) => y[1] - x[1])[0];
       out.centroidHz = sp.centroidHz;

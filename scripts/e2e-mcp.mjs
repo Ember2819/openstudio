@@ -2,7 +2,7 @@
 // End-to-end test of the MCP server: launches the real app (headless via xvfb when there is no display),
 // connects with the official MCP client over HTTP and drives a small production through the tools.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -166,6 +166,20 @@ try {
   ok('build_song writes a 24-bar song', built.bars === 24 && built.clips > 10 && built.sections.length === 4);
   const review = await must('analyze_song');
   ok('the draft analyses clean', review.key.notesInKey >= 0.95 && review.harmony.bassFollowsChords === 1 && !review.warnings.some((w) => w.severity === 'warning'), JSON.stringify(review.warnings));
+  // Drop the HTTP client during a real render. A following read waits for
+  // the engine queue to drain, so a stray file would be visible by then.
+  const abandoned = join(work, 'abandoned.wav');
+  const controller = new AbortController();
+  const request = fetch(url, {
+    method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 'abandoned', method: 'tools/call', params: { name: 'render_audio', arguments: { scope: 'song', path: abandoned } } }),
+  });
+  const timer = setTimeout(() => controller.abort(), 100);
+  try { await request; } catch (err) { if (err.name !== 'AbortError') throw err; }
+  finally { clearTimeout(timer); }
+  await must('get_project');
+  ok('a disconnected render request leaves no file and releases the queue', controller.signal.aborted && !existsSync(abandoned));
+
   const draft = await must('render_audio', { scope: 'song', stems: true, fromStep: 8 * 16, toStep: 16 * 16 });
   ok('render with stems reports every channel', draft.stems?.channels.length >= 8 && draft.stems.channels.every((c) => Number.isFinite(c.rmsDb)), JSON.stringify(draft.stems?.warnings));
   const mixed = await must('auto_mix', {});

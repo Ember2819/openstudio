@@ -17,7 +17,7 @@ const MAX_SECONDS = 900;
 async function stemReport(app, a, steps, channels) {
   const { store } = app;
   const win = a.fromStep !== undefined || a.toStep !== undefined
-    ? { from: Math.floor(a.fromStep ?? 0), to: Math.min(steps, Math.ceil(a.toStep ?? steps)) }
+    ? { from: a.fromStep ?? 0, to: Math.min(steps, a.toStep ?? steps) }
     : busiestWindow(store);
   if (win.to - win.from > 64 * store.barSteps) fail('Stems over more than 64 bars take too long: narrow it with fromStep / toStep');
   const { notes } = flattenSong(store);
@@ -91,20 +91,27 @@ export const tools = [
       const tempo = new TempoMap(store);
       const steps = scope === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
       if (steps <= 0) fail('Nothing to render — the playlist has no clips (add clips, or use scope "pattern")');
+      const from = a.fromStep ?? 0;
+      const to = Math.min(a.toStep ?? steps, steps);
+      if (to <= from) fail('Choose a range inside the arrangement with toStep after fromStep.');
+      if (a.path && !/\.(wav|mp3|flac)$/i.test(a.path)) fail('Choose a WAV, MP3 or FLAC file extension for the render.');
       const seconds = tempo.timeAt(steps) + (a.tail ?? 2);
       if (seconds > MAX_SECONDS) fail(`That would be ${Math.round(seconds)} s of audio; the limit is ${MAX_SECONDS} s`);
       const sampleRate = a.sampleRate ?? 44100;
       const { signal } = app;
       const rendered = await renderSteps(store, steps, { tail: a.tail ?? 2, sampleRate, signal });
-      const stepDur = 60 / proj.bpm / 4;
-      const at = (step) => (scope === 'song' ? tempo.timeAt(step) : step * stepDur);
+      // Anchor windows to actual bar boundaries. A tempo change can make
+      // adjacent bars very different durations in seconds.
+      const windowEnds = [];
+      for (let bar = Math.floor(from / store.barSteps) + 1; bar * store.barSteps <= to; bar++) {
+        windowEnds.push(tempo.timeAt(bar * store.barSteps));
+      }
       const result = {
         scope, channel: only?.id ?? null, steps, bars: steps / store.barSteps, bpm: proj.bpm, sampleRate,
         bandsHz: Object.fromEntries(BANDS.map(([name, lo, hi]) => [name, `${lo}-${hi}`])),
         ...analyze(rendered.getChannelData(0), rendered.getChannelData(1), sampleRate, {
-          windowSeconds: store.barSteps * stepDur,
-          from: at(a.fromStep ?? 0),
-          to: a.toStep === undefined ? undefined : at(a.toStep),
+          windowEnds, from: tempo.timeAt(from),
+          to: a.toStep === undefined ? undefined : tempo.timeAt(to),
         }),
       };
       if (a.stems) result.stems = await stemReport({ store, signal }, a, steps, proj.channels);
