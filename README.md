@@ -31,9 +31,13 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 **Workflow**
 - **Opens FL Studio projects (.flp)** — patterns, notes, playlist, channels and mixer, with built-in stand-ins for FL
   plugins and samples found beside the project.
-- **Channel rack** with swing, mute/solo and routing to all 125 mixer inserts. Click **Graph** to draw velocity,
-  pan, fine pitch or modulation across the selected channel. Right-drag to reset values. Pads and graph edits
-  update the same notes you see in the piano roll.
+- **Channel rack** with swing, mute/solo and routing to all 125 mixer inserts. Click a melody preview to open
+  the piano roll, or change the display under **View**. Turn on **Mute removed steps** to restore hits with
+  their original timing and velocity. Tab to the grid, move with the arrows and press **Space** to toggle
+  a step. **Escape** returns Space to playback.
+- **Graph** edits velocity, pan, pitch, fine pitch, modulation or step timing. Drag to draw, right-drag to
+  ramp, Ctrl-drag to adjust the whole row, or Alt-drag to reset. A right-click resets a single step.
+  Use Left/Right to visit hits, Up/Down to adjust the value and Delete to reset it.
 - **Piano roll** with draw / select / delete / mute / slice tools, scale highlighting, chord stamps, ghost notes,
   velocity / pan / mod X / mod Y / fine-pitch lanes, slide notes, quantize, legato,
   glue (**Ctrl+G**), horizontal and vertical flips, arpeggiate, strum, chop, flam, articulate, scale snap and limit.

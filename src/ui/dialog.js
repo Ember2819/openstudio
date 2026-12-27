@@ -78,7 +78,7 @@ export function formDialog(title, fields, okLabel = 'Apply', note = '') {
       e.stopPropagation();
     });
     inputs.set(f.key, el);
-    return h('label', { class: 'form-row' }, h('span', {}, f.label), el);
+    return h('label', { class: 'form-row' }, h('span', {}, f.label), f.options ? h('span', { class: 'select-field' }, el) : el);
   });
   const read = () => Object.fromEntries(fields.map((f) => {
     const raw = inputs.get(f.key).value;

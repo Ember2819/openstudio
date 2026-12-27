@@ -28,7 +28,8 @@ export function installRackCursor({ grid, scroll, header, store, rows, viewport,
     const area = scroll.getBoundingClientRect();
     const bounds = row.row.getBoundingClientRect();
     if (bounds.top < area.top + header.offsetHeight) scroll.scrollTop += Math.floor(bounds.top - area.top - header.offsetHeight);
-    if (bounds.bottom > area.bottom) scroll.scrollTop += Math.ceil(bounds.bottom - area.bottom);
+    const bottom = area.bottom - scroll.querySelector('.cr-graph').offsetHeight;
+    if (bounds.bottom > bottom) scroll.scrollTop += Math.ceil(bounds.bottom - bottom);
     const { first, end, group } = viewport();
     if (step < first || step >= end) {
       scroll.scrollLeft = rackOffset(step, group);

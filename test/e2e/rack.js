@@ -82,5 +82,45 @@
   ok('Home brings the first column back into view', active().dataset.step === '0' && q('.cr-scroll').scrollLeft < 2);
   key(grid, 'Escape');
   ok('Escape returns focus to the rack transport shortcuts', document.activeElement === q('.cr-scroll'));
+  a.actions.loadDemo();
+  q('.cr-graph-toggle').click();
+  await wait(100);
+  const bars = q('.cr-bars'), lane = q('.cr-graph select');
+  const choose = (name) => { lane.value = name; lane.dispatchEvent(new Event('change')); };
+  const hits = () => store.currentPattern.notes[store.selectedChannel.id];
+  const bar = (i) => bars.children[i];
+  const graphAt = (i, fraction, type, mods = {}) => {
+    const bounds = bars.getBoundingClientRect();
+    pointer(bar(i), type, { clientY: bounds.bottom - fraction * bounds.height, ...mods });
+  };
+  const capture = bars.setPointerCapture;
+  bars.setPointerCapture = () => {}; // synthetic WebKit pointer events have no OS capture
+  const before = store.undoStack.length;
+  graphAt(0, 0.2, 'pointerdown', { button: 2 });
+  graphAt(12, 0.9, 'pointermove', { buttons: 2 });
+  graphAt(8, 0.8, 'pointermove', { buttons: 2 });
+  graphAt(8, 0.8, 'pointerup', { button: 2 });
+  const [one, two, three, four] = hits().map((n) => n.v);
+  ok('graph ramp changes direction, restores excluded hits and costs one undo', one < two && two < three && four === 0.95 && store.undoStack.length === before + 1);
+  graphAt(0, 0.5, 'pointerdown', { ctrlKey: true });
+  graphAt(0, 0.5, 'pointerup', { ctrlKey: true });
+  ok('Ctrl adjusts all steps relative to their starting values', hits().at(-1).v === 1);
+  graphAt(0, 0.5, 'pointerdown', { button: 2 });
+  graphAt(0, 0.5, 'pointerup', { button: 2 });
+  ok('a single right click resets only that hit', hits()[0].v === 0.78 && hits()[1].v === 1);
+  bars.setPointerCapture = capture;
+  choose('shift');
+  bars.focus();
+  key(bars, 'ArrowRight');
+  key(bars, 'ArrowUp');
+  ok('graph arrows move to the next hit and nudge within a step', hits()[1].s === 4.01 && bars.getAttribute('aria-valuetext') === '1%');
+  key(bars, 'Delete');
+  ok('reset shifts back to the step boundary', hits()[1].s === 4);
+  choose('p');
+  key(bars, 'ArrowDown');
+  ok('a pitch nudge creates a preview and leaves the selected graph in place', hits()[1].p === 59 &&
+    q('.cr-row.selected .cr-preview:not([hidden])') && document.activeElement === bars);
+  key(bars, 'Delete');
+  ok('reset returns the pitch to the channel root', hits()[1].p === 60 && !q('.cr-preview:not([hidden])'));
   return log.join('\n');
 })()

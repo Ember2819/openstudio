@@ -126,6 +126,13 @@ input, select { font: inherit; color: inherit; user-select: text; -webkit-user-s
 .form-row { display: contents; }
 .form-row > span { color: var(--text); font-size: 12px; }
 .form-row select, .form-row input { height: 28px; min-width: 150px; padding: 0 8px; background: var(--inset); border: 1px solid var(--line); border-radius: var(--radius); outline: none; }
+/* WebKitGTK can paint a light system control behind the theme's light text. */
+.select-field { display: inline-flex; position: relative; align-items: center; }
+.select-field select { appearance: none; padding: 0 22px 0 8px; cursor: pointer; width: 100%; color: var(--text); color-scheme: dark; }
+.theme-light .select-field select { color-scheme: light; }
+.select-field select option { background: var(--menu-bg); color: var(--text); }
+.select-field::after { content: ""; position: absolute; right: 10px; width: 5px; height: 5px; border: solid var(--text-dim); border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); pointer-events: none; }
+.select-field select:hover { border-color: var(--border-hover); }
 .form-row select:focus, .form-row input:focus { border-color: var(--accent); }
 .form-note { max-width: 360px; color: var(--text-dim); font-size: 12px; }
 .modal-buttons { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 16px; }
