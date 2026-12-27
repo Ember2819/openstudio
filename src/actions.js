@@ -1,6 +1,9 @@
 import { promptDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
 import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
+import { clipBounds } from './clipedit.js';
+import { renderableClips } from './playlistops.js';
+import { playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
 import { exportStemFiles } from './audio/stem-export.js';
@@ -508,10 +511,14 @@ export function createActions(app) {
      */
     async renderClipsToAudio(ids, external) {
       const proj = store.project;
-      const sel = proj.playlist.clips.filter((c) => ids.includes(c.id) && c.type !== 'auto');
-      if (!sel.length) return null;
-      const start = Math.min(...sel.map((c) => c.start));
-      const end = Math.max(...sel.map((c) => c.start + c.len));
+      const sel = renderableClips(proj, ids);
+      const reject = (text) => {
+        if (external) throw new RangeError(text);
+        messageDialog('Render to audio', text);
+        return null;
+      };
+      if (!sel.length) return reject('Select an audible pattern or audio clip. Check the track mute and solo buttons.');
+      const { start, end } = clipBounds(sel);
       const tail = 2;
       transport.stop();
       const unchanged = watchProject(store);
@@ -526,25 +533,30 @@ export function createActions(app) {
       }, external);
       if (!result || external?.aborted) return null;
       const { buf, data } = result;
-      if (store.project !== proj || !unchanged() || sel.some((c) => !proj.playlist.clips.includes(c))) {
-        messageDialog('Render to audio', 'The arrangement changed during rendering. Your edits are safe. Render the clips again to include them.');
-        return null;
+      if (store.project !== proj || !unchanged()) {
+        return reject('The arrangement changed during rendering. Your edits are safe. Render the clips again to include them.');
       }
+      const live = new Set(proj.playlist.clips);
+      if (sel.some((c) => !live.has(c))) return reject('The selected clips have changed. Please try again.');
       const pat = sel.length === 1 && sel[0].type === 'pattern' ? store.pattern(sel[0].pat) : null;
       const name = `${pat ? pat.name : 'Clips'} (audio).wav`;
       const len = new TempoMap(renderStore).stepsForDuration(start, buf.duration);
-      const [track] = store.freePlaylistTracks(start, len, { audio: true });
-      if (track == null) {
-        messageDialog('Render to audio', 'Free an unmuted playlist track routed to the master for the rendered clip.');
-        return null;
-      }
-      store.checkpoint();
-      const id = store.addSample(name, data, buf);
-      for (const c of sel) c.mute = true;
-      const clip = store.addClip({ type: 'audio', sampleId: id, track, start, len, offset: 0 });
-      if (/^Track \d+$/.test(proj.playlist.tracks[track].name)) proj.playlist.tracks[track].name = 'Rendered';
+      const solo = playlistSolo(proj);
+      const [track] = store.freePlaylistTracks(start, len, { audio: true, solo });
+      if (track == null) return reject('Free an unmuted playlist track routed to the master for the rendered clip.');
+      let clip;
+      try {
+        clip = store.transaction(() => {
+          const sampleId = store.addSample(name, data, buf);
+          for (const c of sel) c.mute = true;
+          const dest = proj.playlist.tracks[track];
+          if (solo) dest.solo = true;
+          if (/^Track \d+$/.test(dest.name)) dest.name = 'Rendered';
+          return store.addClip({ type: 'audio', sampleId, track, start, len, offset: 0 });
+        });
+      } catch (err) { return reject(err.message); }
       store.emit('playlist');
-      store.emit('sampleReady', id);
+      store.emit('sampleReady', clip.sampleId);
       return clip;
     },
 

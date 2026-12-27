@@ -118,3 +118,29 @@ test('an async MIDI import cannot spill into a newly opened project', async () =
   assert.match(await callFails(app, 'import_midi', { path: '/test.mid' }), /project changed/i);
   assert.equal(app.store.dirty, false);
 });
+
+test('split carries solo to an empty lane without enabling unrelated clips after the split', () => {
+  const s = new Store();
+  makeSplit(s);
+  const original = add(s, 0);
+  s.project.playlist.tracks[0].solo = true;
+  add(s, 1, 64);
+  const parts = splitByChannel(s, original);
+  assert.deepEqual(parts.map((c) => c.track), [0, 2]);
+  assert.deepEqual(s.project.playlist.tracks.slice(0, 3).map((t) => t.solo), [true, false, true]);
+});
+
+test('MCP render reports only clips that reached the render', async () => {
+  const app = makeApp();
+  const s = app.store;
+  const a = add(s, 0), b = add(s, 1);
+  s.project.playlist.tracks[0].solo = true;
+  const auto = s.addClip({ type: 'auto', track: 2, start: 0, len: 4 });
+  app.actions.renderClipsToAudio = async (ids) => {
+    assert.deepEqual(ids, [a.id]);
+    return s.addClip({ type: 'audio', track: 3, start: 0, len: 16 });
+  };
+  const rendered = await call(app, 'edit_clips', { action: 'render_to_audio', ids: [a.id, b.id, auto.id] });
+  assert.deepEqual(rendered.muted, [a.id]);
+  assert.match(await callFails(app, 'edit_clips', { action: 'render_to_audio', ids: [b.id, auto.id] }), /audible/);
+});

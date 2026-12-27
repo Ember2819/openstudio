@@ -1,7 +1,7 @@
 // Playlist operations shared by the playlist window and agent tools: time markers and splitting a pattern clip into
 // one clip per channel. Each mutates the project; the caller checkpoints first and emits afterwards.
 
-import { MAX_STEP } from './timeline.js';
+import { clipMuted, playlistSolo, MAX_STEP } from './timeline.js';
 
 /** Time markers, sorted: [{ id, step, name }]. */
 export function markers(store) {
@@ -59,8 +59,8 @@ export function splitByChannel(store, clip) {
   if (chans.length < 2) return [];
   const clips = store.project.playlist.clips;
   // Keep the first part where it is. Prefer lanes below it, wrapping at the bottom.
-  const muted = !!store.project.playlist.tracks[clip.track].mute;
-  const free = store.freePlaylistTracks(clip.start, clip.len, { muted });
+  const { mute, solo } = store.project.playlist.tracks[clip.track];
+  const free = store.freePlaylistTracks(clip.start, clip.len, { muted: !!mute, solo: !!solo });
   const lanes = [clip.track, ...free.filter((t) => t > clip.track), ...free.filter((t) => t < clip.track)];
   if (lanes.length < chans.length) throw new Error('Not enough free playlist tracks to split this pattern.');
   const bars = store.patternSteps(pat) / store.barSteps;
@@ -71,9 +71,17 @@ export function splitByChannel(store, clip) {
     np.color = ch.color;
     np.bars = bars;
     np.notes[ch.id] = pat.notes[ch.id].map((n) => ({ ...n }));
-    made.push(store.addClip({ ...clip, pat: np.id, track: lanes[made.length] }));
+    const track = lanes[made.length];
+    if (solo) store.project.playlist.tracks[track].solo = true;
+    made.push(store.addClip({ ...clip, pat: np.id, track }));
   }
   return made;
+}
+
+export function renderableClips(project, ids) {
+  const selected = new Set(ids);
+  const solo = playlistSolo(project);
+  return project.playlist.clips.filter((c) => selected.has(c.id) && c.type !== 'auto' && !clipMuted(project, c, solo));
 }
 
 // ---------- clip groups ----------

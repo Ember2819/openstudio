@@ -433,12 +433,18 @@ export class Store extends Emitter {
 
   // ---------- playlist ----------
   /** Available lanes for [start, start + len). Automatic audio placement must not insert extra effects. */
-  freePlaylistTracks(start, len, { audio = false, muted = false } = {}) {
+  freePlaylistTracks(start, len, { audio = false, muted = false, solo = null } = {}) {
     const { clips, tracks } = this.project.playlist;
     const busy = new Set();
-    for (const c of clips) if (c.start < start + len && c.start + c.len > start) busy.add(c.track);
+    for (const c of clips) {
+      if (c.start < start + len && c.start + c.len > start) busy.add(c.track);
+      // A split or render can enable solo on an empty destination, never
+      // on a track that would also unmute unrelated material elsewhere.
+      if (solo && !tracks[c.track]?.solo) busy.add(c.track);
+    }
     const free = [];
     tracks.forEach((t, i) => {
+      if (solo === false && t.solo) return;
       if (!busy.has(i) && !!t.mute === muted && (!audio || t.mixer === 0)) free.push(i);
     });
     return free;

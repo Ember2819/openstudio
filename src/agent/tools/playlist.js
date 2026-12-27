@@ -2,7 +2,7 @@ import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../sche
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
-import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
+import { markers, addMarker, removeMarker, markerRegions, renderableClips, splitByChannel, groupClips, ungroupClips, pruneGroups } from '../../playlistops.js';
 import { clipBounds, copyClips, sliceClip, slipOffset, trimClip } from '../../clipedit.js';
 import { MAX_STEP } from '../../timeline.js';
 import { TempoMap } from '../../tempo.js';
@@ -219,9 +219,11 @@ export const tools = [
       if (a.action === 'group' && sel.length < 2) fail('Select at least two distinct clips to group');
       if (a.action === 'render_to_audio') {
         // renders first, then makes its own single undo step
-        const clip = await app.actions.renderClipsToAudio(sel.map((c) => c.id), app.signal);
-        if (!clip) fail('Nothing to render: pick pattern or audio clips');
-        return { added: [clipInfo(clip)], muted: sel.map((c) => c.id) };
+        const ids = renderableClips(store.project, sel.map((c) => c.id)).map((c) => c.id);
+        if (!ids.length) fail('Nothing to render. Select audible pattern or audio clips and check track mutes and solos.');
+        const clip = await app.actions.renderClipsToAudio(ids, app.signal);
+        if (!clip) fail('The render was cancelled or could not be completed.');
+        return { added: [clipInfo(clip)], muted: ids };
       }
       const out = edit(store, () => {
         switch (a.action) {

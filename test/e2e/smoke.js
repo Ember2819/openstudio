@@ -354,8 +354,11 @@
     a.actions.loadDemo();
     s.project.mode = 'song';
     const drums = s.project.playlist.clips.find((c) => s.pattern(c.pat)?.name === 'Drums');
+    const bass = s.project.playlist.clips.find((c) => s.pattern(c.pat)?.name === 'Bassline');
+    s.project.playlist.tracks[drums.track].solo = true;
     const before = await renderSteps(s, 32, { tail: 0, only: new Set([drums.id]) });
-    const clip = await a.actions.renderClipsToAudio([drums.id]);
+    const clip = await a.actions.renderClipsToAudio([drums.id, bass.id]);
+    ok('consolidating a soloed lane preserves solo and leaves excluded clips alone', clip && !bass.mute && s.project.playlist.tracks[clip.track].solo);
     const after = await renderSteps(s, 32, { tail: 0 });
     const rms = (b) => { let x = 0; const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) x += d[i] * d[i]; return Math.sqrt(x / d.length); };
     ok('render to audio: the original clip is muted and an audio clip replaces it', drums.mute && clip?.type === 'audio' && clip.start === drums.start);
@@ -365,7 +368,8 @@
     others.forEach((c) => { c.mute = false; });
     ok(`render to audio: it sounds like the original (${rms(before).toFixed(4)} vs ${rms(alone).toFixed(4)})`, Math.abs(rms(alone) / rms(before) - 1) < 0.05 && rms(after) > 0);
     s.undo();
-    ok('render to audio is one undo step', !drums.mute || !s.project.playlist.clips.find((c) => c.id === drums.id)?.mute);
+    ok('render to audio is one undo step', clip && !s.project.playlist.clips.find((c) => c.id === drums.id)?.mute &&
+      !s.project.playlist.tracks[clip.track].solo && !s.samples.has(clip.sampleId));
   }
 
   // tempo-following audio clips: a 120 BPM loop played at 150 BPM
