@@ -76,6 +76,15 @@
   ok('moving the viewport during playback suspends following', !follow.active() && buttons().every((b) => b.classList.contains('suspended')) && left === grid.scrollLeft);
   t.pause();
   ok('stopping playback restores continuous following', follow.active() && follow.mode === 'continuous');
+  const curve = a.store.addAutomation({ name: 'Pan', target: { kind: 'mixer', track: 1, param: 'pan' }, len: 128, value: 0.5 });
+  curve.color = '#214365';
+  a.store.addClip({ type: 'auto', autoId: curve.id, track: 499, start: 0, len: 128 });
+  a.store.emit('playlist');
+  await settle();
+  const canvas = map.querySelector('canvas');
+  const column = canvas.getContext('2d').getImageData(8, 0, 1, canvas.height).data;
+  ok('automation on the last lane keeps its source color on the map',
+    column.some((v, i) => !(i % 4) && v === 0x21 && column[i + 1] === 0x43 && column[i + 2] === 0x65));
   pointer('pointerdown', 0.3, true);
   a.store.resetToDefault();
   await settle();

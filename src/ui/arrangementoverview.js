@@ -41,7 +41,7 @@ export function arrangementOverview(store, space, { read, move, fit, restore, in
     const solo = playlistSolo(p);
     sizeCanvas(canvas, ctx, w, height);
     for (const c of clips) {
-      const color = c.type === 'audio' ? '#4f8a9c' : c.type === 'automation' ? autos.get(c.autoId) : colors.get(c.pat);
+      const color = c.type === 'audio' ? '#4f8a9c' : c.type === 'auto' ? autos.get(c.autoId) : colors.get(c.pat);
       ctx.fillStyle = clipMuted(p, c, solo) ? T.clipMuted : color || T.accent;
       ctx.fillRect(Math.floor(c.start * scale), 3 + Math.floor(rows.get(c.track) * row),
         Math.max(1, Math.ceil(c.len * scale) - 1), Math.max(1, Math.round(row) - 1));
