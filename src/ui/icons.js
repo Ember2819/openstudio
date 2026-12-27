@@ -4,6 +4,8 @@ const L = (body) => `<g fill="none" stroke="currentColor" stroke-width="1.5" str
 const ICONS = {
   studio: '<path d="M1 2h4v3H1zM6 2h4v3H6zM11 2h4v3h-4zM6 6.5h4v3H6zM1 11h4v3H1zM11 11h4v3h-4z"/><path fill="var(--green)" d="M1 6.5h4v3H1zM6 11h4v3H6z"/><path fill="var(--red)" d="M11 6.5h4v3h-4z"/>',
   star: L('<path d="m8 1.5 2 4.1 4.5.65-3.25 3.2.77 4.55L8 11.9 3.98 14l.77-4.55-3.25-3.2L6 5.6Z"/>'),
+  refresh: L('<path d="M13.4 6A5.7 5.7 0 1 0 13 11M13.4 2v4H9.5"/>'),
+  collapse: L('<path d="m4.5 3 3.5 3 3.5-3M4.5 13 8 10l3.5 3"/>'),
   search: L('<circle cx="6.75" cy="6.75" r="4.9"/><path d="m10.4 10.4 3.8 3.8"/>'),
   fades: L('<path d="M1.5 3c7 0 6 10 13 10M1.5 13c7 0 6-10 13-10"/><path d="M1.5 1.5v3m13-3v3"/>'),
   range: L('<path d="M5 2.5H2v11h3m6-11h3v11h-3M5 8h6M5 6.5v3m6-3v3"/>'),
