@@ -3,7 +3,7 @@ import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps, renderStems } from './audio/render.js';
-import { encodeWav } from './audio/wav.js';
+import { encodeWav, encodeWavAsync } from './audio/wav.js';
 import { encodeFlac } from './audio/flac.js';
 import { encodeMp3 } from './audio/mp3.js';
 import { STEPS_PER_BAR, validTimeSig } from './state.js';
@@ -100,6 +100,32 @@ export function createActions(app) {
     if (unchanged()) return true;
     messageDialog('Open project', 'The current project changed while opening the file. Your latest changes are still here. Try opening the file again.');
     return false;
+  }
+
+  async function exportProgress(title, run) {
+    app.toolbar?.setBusy?.(title + '…');
+    const dlg = progressDialog(title, 'Preparing…');
+    const controller = new AbortController();
+    dlg.done.then(() => controller.abort());
+    const progress = (label, start = 0, share = 1) => (fraction) => {
+      dlg.set(start + fraction * share, `${label}… ${Math.round(fraction * 100)}%`);
+    };
+    try {
+      return await run(controller.signal, progress);
+    } catch (err) {
+      if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
+      return null;
+    } finally {
+      dlg.close();
+      app.toolbar?.setBusy?.(null);
+    }
+  }
+
+  async function exportSnapshot() {
+    const { session } = store;
+    transport.stop();
+    if (app.recorder?.capturing) await app.recorder.whenFinished();
+    return store.session === session ? store.renderCopy() : null;
   }
 
   const a = {
@@ -485,27 +511,16 @@ export function createActions(app) {
       transport.stop();
       const unchanged = watchProject(store);
       const renderStore = store.renderCopy({ mode: 'song' });
-      app.toolbar?.setBusy?.('Rendering to audio…');
-      let buf;
-      try {
-        // pre-master: the new clip goes through the master's effects, fader and limiter when it plays
-        const preMaster = (e) => {
-          e.preMaster = true;
-          const m = e.tracks[0];
-          m.gate.gain.cancelScheduledValues(0);
-          m.gate.gain.value = 1;
-          m.input.disconnect();
-          m.input.connect(m.pan);
-          m.pan.pan.cancelScheduledValues(0);
-          m.pan.pan.value = 0;
-          m.fader.gain.cancelScheduledValues(0);
-          m.fader.gain.value = 1;
-          e.bypassLimiter(true);
-        };
-        buf = await renderSteps(renderStore, end, { from: start, tail, only: new Set(sel.map((c) => c.id)), configure: preMaster });
-      } finally {
-        app.toolbar?.setBusy?.(null);
-      }
+      const result = await exportProgress('Render to audio', async (signal, progress) => {
+        const buf = await renderSteps(renderStore, end, {
+          from: start, tail, only: new Set(sel.map((c) => c.id)), configure: (e) => e.bypassMaster(),
+          signal, onProgress: progress('Rendering', 0, 0.85),
+        });
+        const data = await encodeWavAsync(buf, { float: true, signal, onProgress: progress('Encoding WAV', 0.85, 0.15) });
+        return { buf, data };
+      });
+      if (!result) return null;
+      const { buf, data } = result;
       if (store.project !== proj || !unchanged() || sel.some((c) => !proj.playlist.clips.includes(c))) {
         messageDialog('Render to audio', 'The arrangement changed during rendering. Your edits are safe. Render the clips again to include them.');
         return null;
@@ -518,7 +533,6 @@ export function createActions(app) {
         messageDialog('Render to audio', 'Free an unmuted playlist track routed to the master for the rendered clip.');
         return null;
       }
-      const data = encodeWav(buf, { float: true });
       store.checkpoint();
       const id = store.addSample(name, data, buf);
       for (const c of sel) c.mute = true;
@@ -653,36 +667,20 @@ export function createActions(app) {
 
     /** Render the song (or pattern) and save it as WAV, FLAC or MP3 (`opts.bitrate` in kbps). */
     async exportAudio(format = 'wav', opts = {}) {
-      const proj = store.project;
-      const steps = proj.mode === 'song' ? store.playlistEndStep() : store.patternSteps(store.currentPattern);
+      const snapshot = await exportSnapshot();
+      if (!snapshot) return;
+      const proj = snapshot.project;
+      const steps = proj.mode === 'song' ? snapshot.playlistEndStep() : snapshot.patternSteps(snapshot.currentPattern);
       if (steps <= 0) { messageDialog('Nothing to export', 'The playlist is empty — switch to pattern mode or add clips first.'); return; }
-      transport.stop();
-      app.toolbar?.setBusy?.('Rendering…');
-      const dlg = progressDialog('Exporting audio', 'Preparing…');
-      const abort = new AbortController();
-      dlg.done.then(() => abort.abort());
-      let rendered;
-      try {
-        rendered = await renderSteps(store.renderCopy(), steps, {
-          signal: abort.signal,
-          onProgress: (f) => dlg.set(f, `Rendering… ${Math.round(f * 100)}%`),
-        });
-      } catch (err) {
-        if (err.name !== 'AbortError') messageDialog('Export failed', err.message);
-        return;
-      } finally {
-        dlg.close();
-        app.toolbar?.setBusy?.(null);
-      }
-      let data;
-      if (format === 'flac' || format === 'mp3') {
-        const label = format === 'flac' ? 'FLAC' : `MP3 (${opts.bitrate ?? 320} kbps)`;
-        const enc = progressDialog('Exporting audio', `Encoding ${label}…`);
-        const onProgress = (f) => enc.set(f, `Encoding ${label}… ${Math.round(f * 100)}%`);
-        try {
-          data = format === 'flac' ? await encodeFlac(rendered, { onProgress }) : await encodeMp3(rendered, { bitrate: opts.bitrate ?? 320, onProgress });
-        } finally { enc.close(); }
-      } else data = encodeWav(rendered);
+      const data = await exportProgress('Exporting audio', async (signal, progress) => {
+        const rendered = await renderSteps(snapshot, steps, { signal, onProgress: progress('Rendering', 0, 0.8) });
+        const label = format === 'mp3' ? `MP3 (${opts.bitrate ?? 320} kbps)` : format.toUpperCase();
+        const options = { signal, onProgress: progress('Encoding ' + label, 0.8, 0.2) };
+        if (format === 'flac') return encodeFlac(rendered, options);
+        if (format === 'mp3') return encodeMp3(rendered, { bitrate: opts.bitrate ?? 320, ...options });
+        return encodeWavAsync(rendered, options);
+      });
+      if (!data) return;
       const filters = {
         flac: [{ name: 'FLAC audio (lossless)', extensions: ['flac'] }],
         mp3: [{ name: 'MP3 audio', extensions: ['mp3'] }],

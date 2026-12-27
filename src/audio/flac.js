@@ -1,3 +1,5 @@
+import { checkCancelled, encodingProgress } from './encode.js';
+
 // FLAC encoder (lossless, 16-bit): fixed linear predictors (orders 0-4) and partitioned Rice coding, the same tools
 // the reference encoder uses at its fast settings. Typical music comes out at 50-65 % of the WAV size.
 // Spec: https://xiph.org/flac/format.html
@@ -174,23 +176,16 @@ function writeUtf8(w, v) {
 }
 
 /**
- * Encode an AudioBuffer (mono or stereo) as 16-bit FLAC. `onProgress(fraction)` is called every few hundred
+ * Encode an AudioBuffer (mono or stereo) as 16-bit FLAC. `onProgress(fraction)` is called every few dozen
  * blocks; the encoder yields to the event loop then, so long songs don't freeze the window. Resolves to an ArrayBuffer.
  */
-export async function encodeFlac(buffer, { onProgress } = {}) {
+export async function encodeFlac(buffer, { onProgress, signal } = {}) {
+  checkCancelled(signal);
   const channels = Math.min(2, buffer.numberOfChannels);
   const frames = buffer.length;
   const rate = buffer.sampleRate;
-  const pcm = Array.from({ length: channels }, (_, c) => {
-    const d = buffer.getChannelData(c);
-    const out = new Int32Array(frames);
-    for (let i = 0; i < frames; i++) {
-      // one scale for both halves of the wave: the one decoders divide by
-      out[i] = Math.max(-0x8000, Math.min(0x7fff, Math.round(d[i] * 0x8000)));
-    }
-    return out;
-  });
-
+  const pcm = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
+  const converted = new Int32Array(BLOCK);
   const w = new BitWriter(Math.max(1 << 16, frames * channels));
   // "fLaC" + STREAMINFO (last metadata block)
   for (const ch of 'fLaC') w.write(ch.charCodeAt(0), 8);
@@ -216,16 +211,16 @@ export async function encodeFlac(buffer, { onProgress } = {}) {
     writeUtf8(w, frameNo);
     if (n !== BLOCK) w.write(n - 1, 16);
     w.write(crc8(w.buf, headerAt, w.pos), 8);
-    for (let c = 0; c < channels; c++) writeSubframe(w, pcm[c].subarray(start, start + n), scratch);
+    for (const data of pcm) {
+      for (let i = 0; i < n; i++) converted[i] = Math.max(-0x8000, Math.min(0x7fff, Math.round(data[start + i] * 0x8000)));
+      writeSubframe(w, converted.subarray(0, n), scratch);
+    }
     w.align();
     w.write(crc16(w.buf, headerAt, w.pos), 16);
     frameNo++;
-    if (frameNo % 200 === 0) {
-      onProgress?.(start / frames);
-      await new Promise((r) => setTimeout(r, 0));
-    }
+    if (frameNo % 64 === 0 && start + n < frames) await encodingProgress((start + n) / frames, onProgress, signal);
   }
-  onProgress?.(1);
+  await encodingProgress(1, onProgress, signal);
   const out = w.bytes();
   return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
 }

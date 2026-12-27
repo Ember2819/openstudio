@@ -1,3 +1,5 @@
+import { checkCancelled, encodingProgress } from './encode.js';
+
 // MP3 encoder (MPEG-1 Layer III, CBR, 32 / 44.1 / 48 kHz, mono or stereo). No dependencies: the polyphase
 // filterbank, MDCT and alias reduction of the standard, global-gain rate control per granule, and Huffman coding with
 // the standard tables (src/audio/mp3tables.js). It has no psychoacoustic model — the quantization noise is spread
@@ -242,26 +244,23 @@ function writeGranule(w, g) {
  * resampled to 44.1 kHz. `onProgress(fraction)`; the encoder yields to the event loop as it goes.
  * Resolves to an ArrayBuffer.
  */
-export async function encodeMp3(buffer, { bitrate = 256, onProgress } = {}) {
+export async function encodeMp3(buffer, { bitrate = 256, onProgress, signal } = {}) {
+  checkCancelled(signal);
   if (!BITRATE_INDEX[bitrate]) throw new Error(`Unsupported MP3 bitrate ${bitrate}`);
   const channels = Math.min(2, buffer.numberOfChannels);
-  let rate = buffer.sampleRate;
-  let pcm = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
-  if (RATE_INDEX[rate] === undefined) {
-    // linear resampling to 44.1 kHz (exports are normally rendered at 44.1 / 48 kHz already)
-    const ratio = rate / 44100;
-    const len = Math.floor(pcm[0].length / ratio);
-    pcm = pcm.map((d) => { const o = new Float32Array(len); for (let i = 0; i < len; i++) { const p = i * ratio, k = Math.floor(p), f = p - k; o[i] = d[k] + ((d[k + 1] ?? d[k]) - d[k]) * f; } return o; });
-    rate = 44100;
-  }
+  const rate = RATE_INDEX[buffer.sampleRate] === undefined ? 44100 : buffer.sampleRate;
+  const ratio = buffer.sampleRate / rate;
+  const pcm = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
   const sfb = SFB_LONG[rate];
   // keep the band below ~19 kHz (less at lower bitrates): the bits go where they are heard
   const top = bitrate >= 256 ? 19500 : bitrate >= 192 ? 18000 : 16500;
   const cutoff = Math.min(GRANULE, Math.ceil((top / (rate / 2)) * GRANULE));
   // enough frames for the encoder's delay (528 samples) and a decoder's (529) after the last sample
-  const length = pcm[0].length;
+  const length = Math.floor(pcm[0].length / ratio);
   const frames = Math.max(1, Math.ceil((length + ENCODER_DELAY + 529) / 1152));
-  const input = pcm.map((d) => { const o = new Float64Array(frames * 1152 + 1152); for (let i = 0; i < d.length; i++) o[i] = Math.max(-1, Math.min(1, d[i])); return o; });
+  // Clamp, resample if necessary and pad one granule at a time. A full copy in
+  // Float64 would cost another 40 MB for every stereo minute at 44.1 kHz.
+  const input = new Float64Array(GRANULE);
   const states = pcm.map(channelState);
   const sideBytes = channels === 2 ? 32 : 17;
   const w = new Bits(Math.ceil(frames * (144000 * bitrate / rate + 2)));
@@ -278,7 +277,17 @@ export async function encodeMp3(buffer, { bitrate = 256, onProgress } = {}) {
     const grans = [];
     for (let gr = 0; gr < 2; gr++) {
       for (let ch = 0; ch < channels; ch++) {
-        transform(states[ch], input[ch], f * 1152 + gr * GRANULE, xr);
+        const d = pcm[ch];
+        const start = f * 1152 + gr * GRANULE;
+        const n = Math.max(0, Math.min(GRANULE, length - start));
+        for (let i = 0; i < n; i++) {
+          const at = (start + i) * ratio;
+          const k = Math.floor(at);
+          const v = ratio === 1 ? d[k] : Math.fround(d[k] + ((d[k + 1] ?? d[k]) - d[k]) * (at - k));
+          input[i] = Math.max(-1, Math.min(1, v));
+        }
+        if (n < GRANULE) input.fill(0, n);
+        transform(states[ch], input, 0, xr);
         const parts = (2 - gr) * channels - ch;
         const budget = Math.min(4095, Math.floor(bitsLeft / parts));
         const g = encodeGranule(xr, cutoff, budget, sfb);
@@ -308,9 +317,9 @@ export async function encodeMp3(buffer, { bitrate = 256, onProgress } = {}) {
     for (const g of grans) writeGranule(w, g);
     const end = start + bytes * 8;
     while (w.length < end) w.put(0, Math.min(24, end - w.length));
-    if (f % 200 === 199) { onProgress?.(f / frames); await new Promise((r) => setTimeout(r, 0)); }
+    if (f % 64 === 63 && f + 1 < frames) await encodingProgress((f + 1) / frames, onProgress, signal);
   }
-  onProgress?.(1);
+  await encodingProgress(1, onProgress, signal);
   const info = infoFrame({ bitrate, rate, channels, frames, bytes: w.pos, delay: ENCODER_DELAY, padding: frames * 1152 - length - ENCODER_DELAY, cutoff: top });
   const out = new Uint8Array(info.length + w.pos);
   out.set(info);

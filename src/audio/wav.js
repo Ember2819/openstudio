@@ -1,9 +1,12 @@
+import { checkCancelled, encodingProgress } from './encode.js';
+
 /** Encode an AudioBuffer as WAV (ArrayBuffer): 16-bit PCM, or 32-bit float with { float: true } (lossless). */
-export function encodeWav(buffer, { float = false } = {}) {
+function* wavChunks(buffer, float) {
   const channels = Math.min(2, buffer.numberOfChannels);
   const frames = buffer.length;
   const bytesPerSample = float ? 4 : 2;
   const dataSize = frames * channels * bytesPerSample;
+  if (dataSize > 0xffffffff - 36) throw new RangeError('WAV files cannot exceed 4 GiB. Export a shorter range.');
   const out = new ArrayBuffer(44 + dataSize);
   const v = new DataView(out);
   const str = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
@@ -23,6 +26,7 @@ export function encodeWav(buffer, { float = false } = {}) {
   const data = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
   let off = 44;
   for (let i = 0; i < frames; i++) {
+    if (i > 0 && i % 262144 === 0) yield i / frames;
     for (let c = 0; c < channels; c++) {
       if (float) {
         v.setFloat32(off, data[c][i], true);
@@ -35,4 +39,22 @@ export function encodeWav(buffer, { float = false } = {}) {
     }
   }
   return out;
+}
+
+/** Short in-memory recordings use the same writer without yielding to the UI. */
+export function encodeWav(buffer, { float = false } = {}) {
+  const chunks = wavChunks(buffer, float);
+  let result;
+  do { result = chunks.next(); } while (!result.done);
+  return result.value;
+}
+
+export async function encodeWavAsync(buffer, { float = false, onProgress, signal } = {}) {
+  checkCancelled(signal);
+  const chunks = wavChunks(buffer, float);
+  for (;;) {
+    const part = chunks.next();
+    await encodingProgress(part.done ? 1 : part.value, onProgress, signal);
+    if (part.done) return part.value;
+  }
 }

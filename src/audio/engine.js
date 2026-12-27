@@ -186,6 +186,19 @@ export class Engine {
     else t.gate.connect(this.limiter);
   }
 
+  /** Consolidated clips will pass through the master strip during playback. */
+  bypassMaster() {
+    this.preMaster = true;
+    const m = this.tracks[0];
+    m.input.disconnect();
+    m.input.connect(m.pan);
+    for (const [param, value] of [[m.pan.pan, 0], [m.fader.gain, 1], [m.gate.gain, 1]]) {
+      param.cancelScheduledValues(0);
+      param.value = value;
+    }
+    this.bypassLimiter();
+  }
+
   _buildTrack(i) {
     const t = this._newStrip(i);
     t.direct = this.ctx.createGain();
