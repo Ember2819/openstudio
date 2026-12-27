@@ -4,7 +4,7 @@ import { scheduleClipGain } from './clipgain.js';
 import { wsola } from './stretch.js';
 import { pickZones } from './zones.js';
 import { playSoundfont } from './soundfont.js';
-import { createEffect, loadEffectWorklets, compressorMakeupDb } from './effects.js';
+import { createEffect, loadEffectWorklets, pendingEffectWorklets, compressorMakeupDb } from './effects.js';
 import { faderToGain, channelGain, ROOT_NOTE } from '../util.js';
 import { mixerRouting } from './routing.js';
 import { MIXER_TRACKS } from '../state.js';
@@ -80,10 +80,11 @@ export function modParams(ch, mx, my) {
 }
 
 export class Engine {
-  constructor(store, ctx = new AudioContext({ latencyHint: 'interactive' })) {
+  constructor(store, ctx = new AudioContext({ latencyHint: 'interactive' }), plan = null) {
     this.store = store;
     this.ctx = ctx;
     this.offline = typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
+    this.plan = plan;
     this.tracks = [];
     this.routing = { keys: new Map(), solo: null };
     this.levels = new WeakMap();
@@ -99,10 +100,9 @@ export class Engine {
     this.meterBuf = new Float32Array(512);
     this.clickBuffer = null;
 
-    // effects built on AudioWorklets (gate, sidechain) come alive once their module is loaded
-    this.ready = loadEffectWorklets(ctx);
     this._buildMaster();
     this.syncAll();
+    this.ready = this.offline ? pendingEffectWorklets(ctx) : loadEffectWorklets(ctx);
 
     this.unsubscribe = [
       store.on('project', () => {
@@ -151,6 +151,10 @@ export class Engine {
       fxNodes: [],
       peak: [0, 0],
     };
+    // A mono audio clip must not lose 3 dB when the last silent stereo
+    // channel is disconnected. Mix to a stereo bus before the balance pan.
+    t.input.channelCount = 2;
+    t.input.channelCountMode = 'explicit';
     t.pan.connect(t.fader).connect(t.gate);
     // Exports measure the finished buffer. Only live strips need the meter taps.
     if (!this.offline) {
@@ -230,6 +234,7 @@ export class Engine {
 
   /** A strip whose settings are all at their defaults does nothing, so it needs no nodes until something uses it. */
   _stripIdle(i) {
+    if (this.plan && !this.tracks[i] && !this.plan.tracks.has(i)) return true;
     const m = this.store.project.mixer[i];
     return !this.tracks[i] && m.vol === 0.8 && m.pan === 0 && !m.mute && !m.solo && m.master !== false && !m.fx.some(Boolean) && !Object.keys(m.sends || {}).length;
   }
@@ -246,7 +251,7 @@ export class Engine {
     slots.forEach((slot, k) => {
       const key = `${i}:${k}`;
       let inst = this.fxInstances.get(key);
-      if (!slot) {
+      if (!slot || (this.offline && !slot.on)) {
         this.stepped.delete(key);
         if (inst) { this._dropFx(inst); this.fxInstances.delete(key); }
         return;
@@ -279,6 +284,7 @@ export class Engine {
       if (this.store.project.mixer[track]?.fx[slot] === effect) this.setEffectParam(track, slot, key, value);
     };
     if (this.offline) {
+      if (!this.fxInstances.has(`${track}:${slot}`)) return;
       if (this.atRenderTime) this.atRenderTime(time, apply); else apply();
       return;
     }
@@ -348,9 +354,11 @@ export class Engine {
   }
 
   syncAll() {
-    this.routing = mixerRouting(this.store.project.mixer);
+    this.routing = this.plan?.routing ?? mixerRouting(this.store.project.mixer);
     for (let i = 0; i < MIXER_TRACKS; i++) this._rebuildFxChain(i);
-    for (const c of this.store.project.playlist.clips) if (c.type === 'audio') this.ensureSample(c.sampleId);
+    if (!this.plan) {
+      for (const c of this.store.project.playlist.clips) if (c.type === 'audio') this.ensureSample(c.sampleId);
+    }
     this.syncMixer(this.routing);
     this.syncChannels();
   }
@@ -392,6 +400,7 @@ export class Engine {
     }
     const want = new Set();
     this.store.project.mixer.forEach((m, i) => {
+      if (this.plan && !this.plan.tracks.has(i)) return;
       for (const [dest, level] of Object.entries(m.sends || {})) {
         const key = `${i}:${dest}`;
         want.add(key);
@@ -414,6 +423,7 @@ export class Engine {
       this.sendNodes.delete(key);
     }
     for (const [key, source] of keys) {
+      if (this.plan && !this.plan.tracks.has(source)) continue;
       const inst = this.fxInstances.get(key);
       if (inst?.fx.key) this._wireKey(inst, source);
     }
@@ -450,6 +460,7 @@ export class Engine {
   syncChannels() {
     const ids = new Set();
     for (const ch of this.store.project.channels) {
+      if (this.plan && !this.plan.channels.has(ch.id)) continue;
       ids.add(ch.id);
       const n = this._channelNode(ch);
       this._level(n.gain.gain, channelGain(ch.vol));
@@ -459,7 +470,7 @@ export class Engine {
         n.mute.connect(this.track(ch.mixer).source);
         n.mixer = ch.mixer;
       }
-      this._decodeSampleFor(ch);
+      if (!this.plan) this._decodeSampleFor(ch);
     }
     for (const [id, n] of this.channelNodes) {
       if (!ids.has(id)) { n.mute.disconnect(); this.channelNodes.delete(id); }

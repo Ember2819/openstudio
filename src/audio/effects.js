@@ -706,7 +706,13 @@ function createAnalyzer(ctx, p) {
 // ---------------------------------------------------------------- envelope-follower effects (AudioWorklet)
 const worklets = new WeakMap(); // context -> Promise (module loaded)
 
-/** Load the dynamics worklet into a context (once). Engines call it at start; offline renders await it. */
+// Offline chains only incur a worklet thread when a connected effect
+// requested one during construction. Live sessions preload it for previews.
+export function pendingEffectWorklets(ctx) {
+  return worklets.get(ctx) ?? Promise.resolve(true);
+}
+
+/** Load the dynamics worklet into a context once. */
 export function loadEffectWorklets(ctx) {
   if (!worklets.has(ctx)) {
     const p = ctx.audioWorklet ? ctx.audioWorklet.addModule(new URL('./dynamics-worklet.js', import.meta.url)).then(() => true, (err) => { console.error('Effect worklet failed to load', err); return false; }) : Promise.resolve(false);

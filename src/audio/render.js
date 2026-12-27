@@ -1,4 +1,5 @@
 import { checkCancelled } from './encode.js';
+import { renderPlan } from './render-plan.js';
 import { Engine } from './engine.js';
 import { scheduleStep } from './transport.js';
 import { TempoMap } from '../tempo.js';
@@ -28,7 +29,8 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
     throw new RangeError('The render is too long. Choose a shorter range.');
   }
   const ctx = new OfflineAudioContext(channels, frames, sampleRate);
-  const engine = new Engine(store, ctx);
+  const plan = renderPlan(store, from, steps, only);
+  const engine = new Engine(store, ctx, plan);
   let active = true;
   let rejectTask;
   const failed = new Promise((_, reject) => { rejectTask = reject; });
@@ -36,16 +38,9 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
   const pending = new Map();
   try {
     configure?.(engine);
-    const ids = new Set();
-    for (const c of store.project.playlist.clips) if (c.type === 'audio') ids.add(c.sampleId);
-    for (const ch of store.project.channels) {
-      if (ch.type !== 'sampler') continue;
-      if (ch.sampleId != null) ids.add(ch.sampleId);
-      for (const z of ch.zones ?? []) ids.add(z.sampleId);
-    }
     if (signal?.aborted) throw cancelled();
     signal?.addEventListener('abort', abort, { once: true });
-    await Promise.race([Promise.all([engine.ready, ...[...ids].map((id) => engine.ensureSample(id))]), failed]);
+    await Promise.race([Promise.all([engine.ready, ...[...plan.samples].map((id) => engine.ensureSample(id))]), failed]);
 
     // Web Audio allows a single suspension per 128-frame render quantum. A
     // control change and a scheduling callback may share one. Queue only the

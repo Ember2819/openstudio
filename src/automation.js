@@ -185,7 +185,7 @@ export function applyTarget(store, engine, t, value, time, value1 = null, time1 
   };
   switch (t.kind) {
     case 'mixer': {
-      if (!store.project.mixer[t.track]) return;
+      if (!store.project.mixer[t.track] || (engine.plan && !engine.plan.tracks.has(t.track))) return;
       const strip = engine.track(t.track);
       if (t.param === 'pan') ramp(strip.pan.pan, value, value1);
       else ramp(strip.fader.gain, faderToGain(value), value1 == null ? null : faderToGain(value1));

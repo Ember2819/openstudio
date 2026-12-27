@@ -29,6 +29,20 @@
   const clip = s.addClip({ type: 'audio', sampleId: id, track: 0, start: 0, len: 6 });
   {
     const original = await render(s, 6);
+    for (const bus of [0, 6]) {
+      s.project.playlist.tracks[0].mixer = bus;
+      const peaks = [];
+      for (const extra of [false, true]) {
+        const data = await render(s, 6, { configure(engine) {
+          engine.bypassLimiter();
+          if (extra) engine.ctx.createStereoPanner().connect(engine.track(bus).input);
+        } });
+        peaks.push(volume(data, 0.01, 0.2));
+      }
+      check('a mono clip retains its level with or without a silent stereo neighbour on bus ' + bus,
+        peaks.every((v) => Math.abs(v - 0.25) < 1e-4), peaks);
+    }
+    s.project.playlist.tracks[0].mixer = 0;
     clip.fadeIn = clip.fadeOut = 6;
     const faded = await render(s, 6);
     const seek = await render(s, 6, { from: 3 });
