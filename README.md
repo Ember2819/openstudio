@@ -38,19 +38,25 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Graph** edits velocity, pan, pitch, fine pitch, modulation or step timing. Drag to draw, right-drag to
   ramp, Ctrl-drag to adjust the whole row, or Alt-drag to reset. A right-click resets a single step.
   Use Left/Right to visit hits, Up/Down to adjust the value and Delete to reset it.
-- **Piano roll** with draw / select / delete / mute / slice tools, scale highlighting, chord stamps, ghost notes,
-  velocity / pan / mod X / mod Y / fine-pitch lanes, slide notes, quantize, legato,
-  glue (**Ctrl+G**), horizontal and vertical flips, arpeggiate, strum, chop, flam, articulate, scale snap and limit.
-- **Playlist** with pattern, audio and automation clips, time markers, loop region, split by channel, audio-clip fades,
-  gain, reverse and tempo-following (stretch or resample). Group selected clips with **Ctrl+G** and ungroup with
-  **Ctrl+Shift+G**. Duplicate a group with **Ctrl+B** to move the copy independently.
+- **Piano roll** with a playable keyboard, all 128 MIDI pitches, scale highlighting, chord stamps, slides and
+  ghost notes. Double right-click a ghost to switch channels, or enable **Editable ghost notes** with **Ctrl+Alt+V**.
+  Use **Tools** for quantize, legato, glue, flips, arpeggios, strums, chops, flams and pitch or velocity changes.
+- **Event lane** for velocity, pan, mod X, mod Y and fine pitch. Drag its divider to resize it. Right-drag to draw
+  a ramp, Shift-drag a single chord voice or Alt-scroll on a note to adjust its velocity. Tab to the lane and
+  use Left/Right to visit individual notes and Up/Down to change their values.
+- **Playlist** with pattern, audio and automation clips, time markers, loop regions, split by channel, fades,
+  gain, reverse and tempo-following (stretch or resample). Mute, solo or route a track from its header.
+  Group selected clips with **Ctrl+G**, ungroup with **Ctrl+Shift+G** and duplicate independently with **Ctrl+B**.
+- **Editing** in either timeline. Draw places one item, Paint repeats it, Shift-drag copies it, and a right-drag
+  erases along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
+  to the selection. Use **Shift+4** to return to the previous view.
 - **Mixer** with 125 inserts, routing (to the master, to buses, or both — feedback-protected), sidechain, 10 effect
   slots per track, stereo meters with peak hold and **mixer groups** (group 1–8 tracks whose faders, mutes and solos
   move together when adjusted). Hold Alt to adjust one track. Drag effects from the Browser into empty slots.
   Drag between slots or use **Alt+↑/↓** on a populated slot to swap effects with their automation and MIDI links.
 - **Automation** of any knob, fader, effect parameter or the **tempo**; **time signatures**; **MIDI controller links**
   (right-click → Link to controller).
-- **Recording** of notes from the computer or a MIDI keyboard, and of **audio** from any input into the playlist,
+- **Recording** of notes from the typing keyboard, on-screen piano or MIDI, and of **audio** into the playlist,
   with loop takes and input monitoring.
 - **Browser** with All, Project and Starred views. Use **Ctrl+F** to search sounds, effects, project items and
   loaded sample folders. Press **↓** to focus a result, **Space** to preview a sound, **Enter** to add it or
@@ -84,7 +90,7 @@ sends and stereo meters.
 
 ![Channel rack and mixer](docs/channel-rack-and-mixer.png)
 
-**Piano roll** — draw, select, delete, mute and slice tools, scale highlighting, ghost notes, quantize and a velocity lane.
+**Piano roll** — paint notes, edit a chord voice in the event lane and fit a selection to the window.
 
 ![Piano roll](docs/piano-roll.png)
 
@@ -133,6 +139,11 @@ Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and 
 | Key | Action |
 | --- | --- |
 | <kbd>Space</kbd> | Play / pause |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Find commands, shortcuts, patterns, markers, channels and inserts |
+| <kbd>Ctrl</kbd>+<kbd>T</kbd> | Toggle the typing piano. External MIDI stays active. |
+| <kbd>P</kbd> <kbd>B</kbd> <kbd>D</kbd> <kbd>T</kbd> <kbd>C</kbd> <kbd>E</kbd> | Draw, Paint, Delete, Mute, Slice, Select with the typing piano off |
+| <kbd>S</kbd> / <kbd>N</kbd> | Slip in the playlist / Drum paint in the piano roll with the typing piano off |
+| <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Zoom in / out in either timeline |
 | <kbd>F5</kbd> <kbd>F6</kbd> <kbd>F7</kbd> <kbd>F9</kbd> | Playlist, Channel rack, Piano roll, Mixer |
 | <kbd>Z</kbd>…<kbd>M</kbd> / <kbd>Q</kbd>…<kbd>U</kbd> | Play the selected channel from the keyboard |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> | Undo / redo |
