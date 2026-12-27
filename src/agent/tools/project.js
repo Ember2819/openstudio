@@ -6,6 +6,7 @@ import { buildMidi } from '../../midifile.js';
 import { importFlp, flpSamplePaths } from '../../flp.js';
 import { arrangementList, readFlpSource } from '../../flpsource.js';
 import { isAudioFile } from '../../samples.js';
+import { FlpLinks } from '../../flprelink.js';
 import { saveSnapshot, watchProject } from '../../projectio.js';
 import { PLAYLIST_TRACKS, validTimeSig } from '../../state.js';
 
@@ -35,10 +36,11 @@ async function flpSource(app, { path, archiveEntry }, inspect = false) {
   } catch (err) { fail(`Could not open ${path}: ${err.message}`); }
 }
 
-async function adjacentFiles(app, path, flp) {
+async function adjacentFiles(app, path, flp, explicit) {
   const dir = path.replace(/[\\/][^\\/]*$/, '');
   const samples = new Map(), resolved = new Map();
   for (const ref of flpSamplePaths(flp)) {
+    if (explicit.has(ref)) continue;
     const base = ref.split(/[\\/]/).pop();
     if (!isAudioFile({ name: base })) continue;
     for (const candidate of [ref, `${dir}/${base}`, `${dir}/Samples/${base}`]) {
@@ -55,10 +57,35 @@ async function adjacentFiles(app, path, flp) {
   return samples;
 }
 
+async function relink(app, flp, samples, choices) {
+  const links = new FlpLinks(flp, samples);
+  const files = new Map();
+  try {
+    for (const { reference, path } of choices) {
+      if (links.chosen.has(reference)) fail(`Duplicate replacement for “${reference}”.`);
+      if (!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path) || !isAudioFile({ name: path })) {
+        fail('Each replacement needs an absolute path to an audio file.');
+      }
+      if (!files.has(path)) {
+        const name = path.split(/[\\/]/).pop();
+        files.set(path, { filename: path, audio: () => ({ name, arrayBuffer: () => app.files.read(path) }) });
+      }
+      links.choose(reference, files.get(path));
+    }
+    const ready = await links.ready(app.engine, app.signal);
+    for (const [ref, sample] of ready) samples.set(ref, sample);
+    return ready.size;
+  } catch (err) { fail(`Could not link samples. ${err.message}`); }
+}
+
 async function openFlp(app, args, unchanged) {
   const source = await flpSource(app, args);
   const { flp, entry, ambiguous, name } = source;
-  const samples = source.samples ?? await adjacentFiles(app, args.path, flp);
+  const choices = args.sampleFiles ?? [];
+  const explicit = new Set(choices.map((c) => c.reference));
+  const samples = source.samples ?? await adjacentFiles(app, args.path, flp, explicit);
+  checkOpen(app, unchanged);
+  const relinked = choices.length ? await relink(app, flp, samples, choices) : 0;
   checkOpen(app, unchanged);
   app.transport.stop();
   let report;
@@ -69,7 +96,7 @@ async function openFlp(app, args, unchanged) {
   app.store.dirty = true;
   app.autosave?.discard();
   setTitle(app);
-  return { ...summarize(app), imported: { flVersion: flp.version, archiveEntry: entry, ambiguous, ...report } };
+  return { ...summarize(app), imported: { flVersion: flp.version, archiveEntry: entry, relinked, ambiguous: ambiguous?.filter((ref) => !samples.has(ref)), ...report } };
 }
 
 export const tools = [
@@ -164,10 +191,14 @@ export const tools = [
   {
     name: 'open_project',
     title: 'Open project',
-    description: 'Open an .osp project or import an FL Studio .flp or .zip package. FL plugins use built-in substitutes. A ZIP reads audio only inside the archive. Use inspect_flp to choose an archiveEntry and arrangement. Unsaved changes require force.',
+    description: 'Open an .osp project or import an FL Studio .flp or .zip package. FL plugins use built-in substitutes. Use inspect_flp to choose an archiveEntry and arrangement. Pass sampleFiles to locate loose samples or supply missing or ambiguous ones in a ZIP. ZIP imports only read external samples when explicitly listed. Unsaved changes require force.',
     inputSchema: obj({
       path: str('Absolute path of the .osp, .flp or .zip file'), force: bool('Discard unsaved changes'),
       archiveEntry: ARCHIVE_ENTRY,
+      sampleFiles: arr(obj({
+        reference: str('Exact original FLP sample path from inspect_flp', { minLength: 1 }),
+        path: str('Absolute path to the replacement audio file', { minLength: 1 }),
+      }, ['reference', 'path']), 'One replacement per reference. Packaged matches are kept.', { minItems: 1 }),
       arrangement: int('FL arrangement index from inspect_flp. Defaults to the first populated arrangement.', { minimum: 0 }),
     }, ['path']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Open project' },
@@ -175,7 +206,7 @@ export const tools = [
       guardUnsaved(app, a.force, 'open another project');
       const unchanged = watchProject(app.store);
       if (/\.(flp|zip)$/i.test(a.path)) return openFlp(app, a, unchanged);
-      if (a.archiveEntry !== undefined || a.arrangement !== undefined) fail('Only FL Studio projects have archiveEntry or arrangement options.');
+      if (a.archiveEntry !== undefined || a.arrangement !== undefined || a.sampleFiles !== undefined) fail('Only FL Studio projects have archiveEntry, arrangement or sampleFiles options.');
       const text = new TextDecoder().decode(await app.files.read(a.path));
       checkOpen(app, unchanged);
       app.transport.stop();

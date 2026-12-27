@@ -23,7 +23,7 @@ function modal(title, body, buttons, cls = '', onOpen) {
         e.preventDefault(); e.stopPropagation(); close(null);
       } else if (e.key === 'Tab') {
         const controls = [...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
-          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+          .filter((el) => !el.disabled && !el.closest('[inert]') && el.tabIndex >= 0 && el.getClientRects().length);
         const index = controls.indexOf(document.activeElement);
         e.preventDefault(); e.stopPropagation();
         if (controls.length) controls[index < 0 ? 0 : (index + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();

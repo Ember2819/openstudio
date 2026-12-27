@@ -40,7 +40,7 @@ export async function chooseArrangement(flp) {
 }
 
 export function flpReport(source, report, dropped) {
-  const { flp, entry, ambiguous = [] } = source;
+  const { flp, entry } = source;
   const details = (label, list) => {
     const unique = [...new Set(list)];
     if (!unique.length) return null;
@@ -48,17 +48,19 @@ export function flpReport(source, report, dropped) {
       h('summary', { tabIndex: 0 }, label + ' (' + unique.length + ')'),
       h('ul', {}, unique.map((s) => h('li', {}, s))));
   };
-  const missing = entry ? source.missing : report.missingSamples;
+  const unresolved = new Set(report.missingSamples ?? source.missing);
+  const ambiguous = (source.ambiguous ?? []).filter((path) => unresolved.delete(path));
+  const missing = [...unresolved];
   const stats = [count(report.channels, 'channel'), count(report.patterns, 'pattern'), count(report.clips, 'clip'),
     count(report.markers ?? 0, 'marker'), flp.bpm + ' BPM'];
-  const from = entry ? 'The ZIP only supplies samples packaged with it.' : dropped
+  const from = entry ? 'Reopen the ZIP to choose replacements for the unresolved files.' : dropped
     ? 'Use File → Open to look beside the project, or drop a zipped project with its samples.'
     : 'Put missing samples beside the project or open a zipped project with its samples.';
   return customDialog('Imported FL Studio project', [
     h('div', { class: 'fl-title' }, flp.title || source.name),
     h('div', { class: 'fl-source' }, [flp.version && 'FL Studio ' + flp.version, entry, report.arrangementName].filter(Boolean).join(' · ')),
     h('div', { class: 'fl-stats' }, stats.join(' · ')),
-    missing?.length || ambiguous.length ? h('div', {}, from) : null,
+    missing.length || ambiguous.length ? h('div', {}, from) : null,
     details('Missing sample paths', missing),
     details('Multiple samples share this name', ambiguous),
     details('Instrument substitutions', report.substituted),

@@ -44,9 +44,10 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Open FL Studio projects** with File → Open or drop an `.flp` or zipped project onto the workspace.
   Choose the project and arrangement when there are several. Patterns, clips, groups, markers, channels
   and mixer routing transfer. Zipped projects use their included samples. For loose `.flp` files use
-  File → Open to look beside the project. Some plugins use built-in substitutes. Plugin settings and
-  automation clips stay in the source, and later meter changes appear as markers. The import report
-  lists missing sounds. Save the result as `.osp`.
+  File → Open to look beside the project. If audio is missing, search your Browser folders, drop a
+  batch of files or choose a replacement for a single row. Unresolved sounds use substitutes. The
+  import report lists missing sounds and unsupported plugins. Plugin settings and automation clips
+  stay in the source, and later meter changes appear as markers. Save the result as `.osp`.
 - **Channel rack** with swing, mute/solo and routing to all 500 mixer inserts. Click a melody preview to open
   the piano roll, or change the display under **View**. Turn on **Mute removed steps** to restore hits with
   their original timing and velocity. Tab to the grid, move with the arrows and press **Space** to toggle

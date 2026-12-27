@@ -49,6 +49,75 @@
   ok('cancelling a project choice leaves the editor and sample bank intact', store.snapshot() === before &&
     !store.samples.size && !q('.modal') && !store.dirty);
 
+  const openLoose = async () => {
+    const result = a.actions.importFlpData(flp, 'Dropped.flp', { dropped: true });
+    await until('select[name=arrangement]');
+    choose('arrangement', 0);
+    await until('.fl-link');
+    return { result };
+  };
+  const drop = (target, files) => {
+    const e = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { files } });
+    target.dispatchEvent(e);
+  };
+  const dismissed = await openLoose();
+  const filter = q('.fl-filter');
+  ok('a loose FLP prompts before replacing the song', filter === document.activeElement &&
+    q('.fl-apply').textContent === 'Use substitutes' && q('.fl-original b').textContent === 'Punch.wav');
+  filter.value = 'noise';
+  filter.dispatchEvent(new Event('input'));
+  ok('filtering hides unrelated references', !q('.fl-link') && q('.fl-more'));
+  filter.value = 'KITS';
+  filter.dispatchEvent(new Event('input'));
+  drop(q('.fl-links'), [new File([bytes], 'punch.WAV'), new File([bytes], 'unused.wav')]);
+  ok('a batch drop matches the original filename', q('.fl-link.linked') && q('.fl-apply').textContent === 'Import');
+  q('.fl-link .win-btn').click();
+  ok('unlink restores the prompt and row focus', !q('.fl-link.linked') && document.activeElement === q('.fl-locate'));
+  escape();
+  ok('cancelling the sample picker leaves the song unchanged', await dismissed.result === null && store.snapshot() === before && !store.samples.size);
+
+  const originalLibrary = a.browser.library;
+  let reads = 0;
+  a.browser.library = {
+    folders: ['/Library'],
+    scan: async () => ({ files: [{ path: '/Library/A/punch.wav' }, { path: '/Library/B/Punch.wav' }], errors: [] }),
+    audioFile: () => { reads++; return { name: 'Punch.wav', data: bytes.buffer }; },
+  };
+  const pending = await openLoose();
+  q('.fl-find').click();
+  await until('.fl-find:enabled');
+  ok('ambiguous folder matches stay unresolved without reading audio', !q('.fl-link.linked') &&
+    q('.fl-destination').textContent === 'Several matches' && !reads);
+  a.browser.library.scan = async () => ({ files: [{ path: '/Library/Kits/Punch.wav' }], errors: [] });
+  q('.fl-find').click();
+  await until('.fl-link.linked');
+  ok('folder search waits for confirmation to load the matched file', !reads && !store.samples.size);
+  store.project.name = 'Still editing';
+  q('.fl-apply').click();
+  ok('an edit made during relinking survives import', await pending.result === null && store.project.name === 'Still editing' &&
+    reads === 1 && !store.samples.size && q('.modal-body').textContent.includes('changed'));
+  q('.modal .btn.primary').click();
+  a.browser.library = originalLibrary;
+  const manual = await openLoose();
+  drop(q('.fl-link'), [new File([new Uint8Array([1, 2])], 'bad.wav')]);
+  q('.fl-apply').click();
+  await until('.fl-message.error');
+  ok('an unreadable choice remains editable without affecting the live project', q('.fl-message').textContent.includes('bad.wav') &&
+    q('.fl-link.linked') && !store.samples.size);
+  drop(q('.fl-original b'), [new File([bytes], 'Replacement.wav')]);
+  q('.fl-apply').click();
+  const linkedReport = await manual.result;
+  const linked = [...store.samples.values()][0];
+  ok('a valid renamed replacement keeps its decoded buffer and original Playlist placement', linked?.name === 'Replacement.wav' &&
+    linked.buffer.duration > 0 && !linkedReport.missingSamples.length && store.project.playlist.clips[0]?.track === 3);
+  const retained = await openLoose();
+  q('.fl-apply').click();
+  const substituted = await retained.result;
+  ok('unresolved samples can still use substitutes', !store.samples.size && substituted.missingSamples.length === 1 &&
+    store.project.playlist.clips[0]?.type === 'pattern');
+  store.resetToDefault();
+
   const loading = a.actions.dropFiles([file]);
   await until('select[name=entry]');
   choose('entry', 'Alt/Edit.flp');

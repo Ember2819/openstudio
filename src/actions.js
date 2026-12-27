@@ -24,6 +24,7 @@ import { buildMidi } from './midifile.js';
 import { parseMidi, importMidiClip } from './midiimport.js';
 import { importFlp, flpSamplePaths } from './flp.js';
 import { chooseArrangement, loadFlpSource, flpReport } from './ui/flpimport.js';
+import { locateFlpSamples } from './ui/flprelink.js';
 import { assignSlices } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
 import { STYLES } from './agent/music/styles.js';
@@ -343,13 +344,14 @@ export function createActions(app) {
       if (arrangement === null || !canOpen(unchanged)) return null;
       let samples = source.samples;
       if (!samples) {
-        // Plain drops do not reveal the source directory. Packages are
-        // self-contained and never consult the host for missing samples.
+        // A plain drop has no source directory. Packages look outside
+        // the archive only when the user explicitly chooses to relink.
         const refs = flpSamplePaths(flp);
         const found = refs.length && !dropped ? await tryFile('Could not read the samples', () => window.studioAPI.flpSamples(refs)) ?? [] : [];
         samples = new Map(found.map((f) => [f.ref, { name: f.name, data: f.data }]));
       }
       if (!canOpen(unchanged)) return null;
+      if (!await locateFlpSamples(app, flp, samples, source.ambiguous) || !canOpen(unchanged)) return null;
       transport.stop();
       let report;
       try { report = importFlp(store, flp, { name, samples, arrangement }); }

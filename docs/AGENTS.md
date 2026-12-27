@@ -283,9 +283,17 @@ the current session and history alone. If the archive contains several projects,
 Pass the same choices to `open_project` to import. For example,
 `{"path":"/music/Set.zip","archiveEntry":"Versions/Short.flp","arrangement":1}`
 opens the second arrangement. The default is the first populated one.
-ZIP imports read only packaged samples. They support stored or deflated members,
+ZIP imports default to packaged samples. They support stored or deflated members,
 up to 10,000 entries, 1 GiB of ZIP data, 128 MiB per selected FLP and 512 MiB of
 referenced audio. For larger projects open an uncompressed FLP.
+
+Use `search_samples` with `scope` set to `folders` to locate missing audio. Pass
+`sampleFiles` to `open_project` to link specific files. For example,
+`{"path":"/music/Set.zip","sampleFiles":[{"reference":"D:\\Kits\\Kick.wav","path":"/sounds/New Kick.wav"}]}`
+uses the exact `reference` from `samplePaths`. Only missing or ambiguous ZIP matches can
+be replaced. On loose projects, explicit paths take precedence over automatic lookup.
+A replacement that cannot be read or decoded leaves the current session intact.
+Check `imported.relinked` for the number of references resolved this way.
 
 Check `imported` for substitutions and missed effects. Later time signatures become
 ruler markers, and the initial meter applies throughout. Plugin settings and automation

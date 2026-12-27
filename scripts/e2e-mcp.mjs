@@ -470,6 +470,14 @@ try {
     fromZip.clips[0].type === 'audio' && importedZip.unsavedChanges);
   ok('a packaged sample renders through the imported Playlist', !(await must('render_audio', { scope: 'song' })).silent);
 
+  const loose = join(work, 'Relocate.flp');
+  writeFileSync(loose, buildFlp());
+  const refs = (await must('inspect_flp', { path: loose })).samplePaths;
+  const sampleFiles = refs.map((reference) => ({ reference, path: cropped }));
+  const relinked = await must('open_project', { path: loose, force: true, sampleFiles });
+  ok('explicit FLP samples load once and replace missing audio', relinked.imported.relinked === 2 &&
+    !relinked.imported.missingSamples.length && relinked.samples.length === 1);
+
   // the producer workflow, with real audio: setup, build, review, mix from stems, check
   await must('new_project', { force: true });
   const setup = await must('setup_song', { style: 'house', key: 'F minor' });

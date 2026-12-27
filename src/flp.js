@@ -361,7 +361,7 @@ export const flpSamplePaths = (flp) => [...new Set(flp.channels.map((c) => c.sam
 
 /**
  * Replace the store's project with an imported FL Studio project (call store.finishLoad() afterwards).
- * `samples`: Map(path as written in the .flp -> { name, data: ArrayBuffer }) of the sample files that could be found.
+ * `samples`: Map(path as written in the .flp -> { name, data: ArrayBuffer, buffer?: AudioBuffer }) of the sample files that could be found.
  * Returns a report { channels, patterns, clips, missingSamples[], substituted[], skipped[] }.
  */
 export function importFlp(destination, flp, { name = '', samples = new Map(), arrangement } = {}) {
@@ -424,7 +424,7 @@ export function importFlp(destination, flp, { name = '', samples = new Map(), ar
       const file = samples.get(ch.sample);
       if (file) {
         let id = sampleIds.get(file.data);
-        if (id == null) { id = store.addSample(file.name, file.data); sampleIds.set(file.data, id); }
+        if (id == null) { id = store.addSample(file.name, file.data, file.buffer); sampleIds.set(file.data, id); }
         opts.sampleId = id;
       } else if (spec.empty) {
         // keep it: an empty sampler, as in FL

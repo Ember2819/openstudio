@@ -35,7 +35,7 @@ async function readSamples(list, optional = false) {
       }
     }
     const data = resolved.get(path);
-    if (data) out.push({ ref, name, data });
+    if (data) out.push({ ref, name, path, data });
   }
   return out;
 }

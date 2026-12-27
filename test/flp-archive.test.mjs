@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ZipWriter, Uint8ArrayReader, Uint8ArrayWriter } from '@zip.js/zip.js/index-native.min.js';
 import { readFlpSource, matchFlpSamples, MAX_PACKAGE } from '../src/flpsource.js';
+import { FlpLinks } from '../src/flprelink.js';
 import { makeApp, call, callFails } from './agent-fixture.mjs';
 import { buildFlp, ev, item, utf16, withEvents } from './flp-fixture.mjs';
 
@@ -124,4 +125,90 @@ test('an edit during package loading or an invalid archive leaves the current wo
   await callFails(app, 'open_project', { path });
   assert.equal(app.store.snapshot(), before);
   await callFails(app, 'open_project', { path: '/file.osp', arrangement: 1 });
+});
+
+test('relinking preserves manual choices, keeps ambiguity visible and retries only failed audio', async () => {
+  const refs = ['A/Kick.wav', 'B/Clap.wav', 'B/Snare.wav', 'A/Pads.wav'];
+  const links = new FlpLinks({ channels: refs.map((sample) => ({ sample })) }, new Map([[refs[3], {}]]));
+  const files = ['Chosen.wav', 'Kick.wav', 'clap.wav', 'Other/Snare.wav', 'Snares/Snare.wav'].map((filename) => ({
+    filename, audio: () => ({ name: filename, data: filename }),
+  }));
+  assert.throws(() => links.choose(refs[3], files[1]), /No missing/);
+  links.choose(refs[0], files[0]);
+  assert.equal(links.match(files), 1);
+  assert.equal(links.chosen.get(refs[0]), files[0]);
+  assert.deepEqual([...links.ambiguous], [refs[2]]);
+  const reads = [];
+  const engine = { decodeSample: async (name) => {
+    reads.push(name);
+    return name === 'clap.wav' ? null : { duration: 1 };
+  } };
+  await assert.rejects(links.ready(engine), /clap.wav/);
+  links.choose(refs[1], files[0]);
+  links.choose(refs[2], files[4]);
+  const resolved = await links.ready(engine);
+  assert.equal(resolved.get(refs[0]), resolved.get(refs[1]));
+  assert.deepEqual(reads, ['Chosen.wav', 'clap.wav', 'Snares/Snare.wav']);
+  links.choose(refs[0], null);
+  assert.equal(links.match(files), 1);
+  assert.equal(links.chosen.get(refs[0]), files[1]);
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(links.ready(engine, cancel.signal), { name: 'AbortError' });
+});
+
+test('MCP accepts explicit missing or ambiguous replacements, validates before reading and decodes aliases once', async () => {
+  const app = makeApp();
+  const archive = await pack([[project, buildFlp()], ['X/clap.wav', clap], ['Y/Clap.wav', kick]]);
+  const file = '/home/music/Drums.wav';
+  const reads = [];
+  app.files.read = async (name) => {
+    reads.push(name);
+    if (name === path) return archive;
+    assert.equal(name, file);
+    return kick.buffer;
+  };
+  const info = await call(app, 'inspect_flp', { path });
+  assert.equal(info.missing.length, 1);
+  assert.equal(info.ambiguous.length, 1);
+  const [a, b] = info.samplePaths.map((reference) => ({ reference, path: file }));
+  const before = app.store.snapshot();
+  for (const [bad, reason] of [
+    [[a, a], /Duplicate/], [[a, { ...b, reference: 'fake' }], /No missing/],
+    [[{ ...a, path: 'relative.wav' }], /absolute/], [[{ ...b, path: '/a.osp' }], /audio/],
+  ]) {
+    assert.match(await callFails(app, 'open_project', { path, sampleFiles: bad }), reason);
+  }
+  assert.match(await callFails(app, 'open_project', { path: '/a.osp', sampleFiles: [a] }), /Only FL/);
+  assert.deepEqual(new Set(reads), new Set([path]));
+  const sampleFiles = [a, b];
+  app.engine.decodeSample = async () => null;
+  assert.match(await callFails(app, 'open_project', { path, sampleFiles }), /decode/);
+  assert.equal(app.store.snapshot(), before);
+  assert.equal(app.store.samples.size, 0);
+  let decodes = 0;
+  const buffer = { duration: 1.25 };
+  app.engine.decodeSample = async () => { decodes++; return buffer; };
+  reads.length = 0;
+  const { imported } = await call(app, 'open_project', { path, sampleFiles });
+  assert.equal(imported.relinked, 2);
+  assert.deepEqual(imported.ambiguous, []);
+  assert.deepEqual(imported.missingSamples, []);
+  assert.deepEqual(reads, [path, file]);
+  assert.equal(decodes, 1);
+  assert.equal(app.store.samples.size, 1);
+  assert.equal([...app.store.samples.values()][0].buffer, buffer);
+});
+
+test('MCP keeps packaged matches and guards edits made while decoding loose FLP samples', async () => {
+  const app = makeApp();
+  app.written.set(path, await pack(tracks));
+  const sampleFiles = (await call(app, 'inspect_flp', { path })).samplePaths.map((reference) => ({ reference, path: '/one.wav' }));
+  assert.match(await callFails(app, 'open_project', { path, sampleFiles }), /No missing/);
+  app.written.set('/project.flp', buildFlp());
+  app.written.set('/one.wav', kick.buffer);
+  app.engine.decodeSample = async () => { app.store.project.name = 'Retain this edit'; return { duration: 1 }; };
+  assert.match(await callFails(app, 'open_project', { path: '/project.flp', sampleFiles }), /changed/);
+  assert.equal(app.store.project.name, 'Retain this edit');
+  assert.equal(app.store.samples.size, 0);
 });
