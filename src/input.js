@@ -1,3 +1,5 @@
+import { inputPitch } from './notescale.js';
+
 /** Live note input shared by the computer keyboard and MIDI devices: plays the selected channel and records. */
 export function createInput(app) {
   const { store, engine, transport } = app;
@@ -8,6 +10,9 @@ export function createInput(app) {
     const ch = store.selectedChannel;
     if (!ch) return;
     if (held.has(key)) noteOff(key);
+    // Keep the original device key as identity even when two keys resolve
+    // to one pitch, or the scale changes before the keys are released.
+    pitch = inputPitch(app.ui?.noteScale, ch, source, pitch);
     engine.ensure();
     const voice = engine.playNote(ch, pitch, vel, engine.ctx.currentTime, Infinity);
     held.set(key, { ch, pitch, voice, source });

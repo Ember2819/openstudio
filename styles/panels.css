@@ -92,6 +92,7 @@
 .pr-sep { width: 1px; height: 20px; background: var(--line-soft); }
 .win[data-win=piano] { container: piano / inline-size; }
 .pr-tools .tbtn span { display: none; }
+.pr-toolbar .dd.snapping { color: var(--accent); background: var(--sel-fill); border-color: var(--border-hover); }
 .pr-toolbar .tbtn.editable { box-shadow: inset 0 -2px var(--accent); }
 @container piano (min-width: 1000px) {
   .pr-tools .tbtn { width: auto; padding: 0 7px; gap: 5px; }

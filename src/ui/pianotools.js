@@ -16,7 +16,7 @@ const seed = () => 1 + Math.floor(Math.random() * 999999);
 const copies = (list) => list.map((n) => ({ ...n }));
 const seedField = () => ({ key: 'seed', label: 'Random seed', value: seed(), min: 1, max: 1000000, step: 1 });
 
-export function installPianoTools({ button, store, S, events, notes, snap, scales, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate }) {
+export function installPianoTools({ button, store, S, events, notes, snap, scale, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate }) {
   const targets = () => S.selection.size ? [...S.selection] : notes();
   const size = () => snap() || 1;
   const rates = () => RATES.some(([v]) => v === size()) ? RATES : [[size(), 'Current grid'], ...RATES];
@@ -154,7 +154,7 @@ export function installPianoTools({ button, store, S, events, notes, snap, scale
         { label: 'Octave down', shortcut: 'Ctrl+↓', action: () => transpose(-12) },
         { separator: true },
         { label: 'Flip vertically', action: () => transform(flipVertical) },
-        { label: 'Snap to highlighted scale', disabled: !S.scale, action: () => transform((list) => snapToScale(list, S.scale.root, scales[S.scale.name])) },
+        { label: 'Snap to highlighted scale', disabled: !scale(), action: () => transform((list) => snapToScale(list, S.scale.root, S.scale.intervals)) },
         { label: 'Limit to range…', shortcut: 'Alt+K', action: limitDialog },
       ]),
       group('Length', [

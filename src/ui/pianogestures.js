@@ -1,4 +1,5 @@
-import { clamp, MAX_PITCH } from '../util.js';
+import { pitchDrag } from '../notescale.js';
+import { clamp } from '../util.js';
 import { noteBounds, MAX_EDIT_NOTES } from '../notetools.js';
 import { MAX_STEP } from '../timeline.js';
 import { cutNotes, MIN_NOTE_LENGTH, paintPath, paintedNotes, resizeNote, sweptNotes } from '../pianoedit.js';
@@ -7,7 +8,7 @@ import { showToast } from './toast.js';
 
 /** A single pointer owns the gesture. Take the history frame immediately
  * before its first mutation, including for a sweep that starts on a rest. */
-export function installNoteGestures({ store, win, root, grid, S, chords, world, pitchAt, snap, notes, noteAt, updateSpacer, emitNotes, invalidate, playPreview }) {
+export function installNoteGestures({ store, win, root, grid, S, stamp, scale, world, pitchAt, snap, notes, noteAt, updateSpacer, emitNotes, invalidate, playPreview }) {
   const pattern = () => store.currentPattern;
   const channel = () => store.selectedChannel;
   const point = (w) => ({ step: w.x / S.px, row: w.y / S.rowH, pitch: pitchAt(w.y) });
@@ -51,7 +52,7 @@ export function installNoteGestures({ store, win, root, grid, S, chords, world, 
     try { cells = paintPath(drag.point, to, drag.size, drag.mono); }
     catch (err) { showToast(err.message); drag = null; return; }
     drag.point = to;
-    const { additions, removed } = paintedNotes(notes(), cells, drag.intervals, drag.size, S.slide, drag.mono);
+    const { additions, removed } = paintedNotes(notes(), cells, drag.pitches, drag.size, S.slide, drag.mono);
     if (!additions.length && !removed.size) return;
     if (!room(additions.length - removed.size)) { drag = null; return; }
     checkpoint();
@@ -125,10 +126,11 @@ export function installNoteGestures({ store, win, root, grid, S, chords, world, 
     if (tool === 'paint' || tool === 'drum') {
       S.selection.clear();
       const size = (tool === 'paint' && S.lastLen || snap() || 1) * (e.altKey ? 0.5 : 1);
-      const intervals = S.chord && tool !== 'drum' ? chords[S.chord] : [0];
-      begin('paint', { size, intervals, mono: tool === 'paint' && e.shiftKey });
+      const mono = tool === 'paint' && e.shiftKey;
+      const pitches = stamp(mono, tool === 'drum');
+      begin('paint', { size, pitches, mono });
       paint(at);
-      if (drag?.cp) playPreview(channel(), at.pitch, 0.78);
+      if (drag?.cp) playPreview(channel(), pitches(at.pitch)[0], 0.78);
       invalidate();
       return;
     }
@@ -145,7 +147,9 @@ export function installNoteGestures({ store, win, root, grid, S, chords, world, 
       const orig = list.map((n) => ({ n, p: n.p, s: n.s, l: n.l }));
       if (edge) begin('resize', { orig, primary: hit, left: edge === 'left' });
       else {
-        begin('move', { orig, primary: hit, bounds: noteBounds(list), lastPitch: at.pitch, clone: e.shiftKey });
+        const bounds = noteBounds(list);
+        const mapping = pitchDrag(scale(), list, at.pitch, bounds);
+        begin('move', { orig, primary: hit, bounds, mapping, lastPitch: at.pitch, clone: e.shiftKey });
         playPreview(channel(), hit.p, hit.v);
       }
       invalidate();
@@ -161,7 +165,7 @@ export function installNoteGestures({ store, win, root, grid, S, chords, world, 
 
     const len = S.lastLen ?? (snap() || 1);
     const start = Math.max(0, snapFloor(at.step, sz));
-    const pitches = (S.chord ? chords[S.chord] : [0]).map((i) => at.pitch + i).filter((p) => p <= MAX_PITCH);
+    const pitches = stamp()(at.pitch);
     if (start + len > MAX_STEP || !room(pitches.length)) return;
     begin('resize');
     checkpoint();
@@ -175,9 +179,9 @@ export function installNoteGestures({ store, win, root, grid, S, chords, world, 
   });
 
   function move(at, sz) {
-    const { start, end, low, high } = drag.bounds;
+    const { start, end } = drag.bounds;
     const ds = clamp(snapRound(at.step - drag.point.step, sz), -start, MAX_STEP - end);
-    const dp = clamp(at.pitch - drag.point.pitch, -low, MAX_PITCH - high);
+    const dp = drag.mapping.delta(at.pitch);
     if (ds === (drag.ds ?? 0) && dp === (drag.dp ?? 0)) return;
     if (drag.clone && !room(drag.orig.length)) { drag = null; return; }
     checkpoint();
@@ -194,7 +198,7 @@ export function installNoteGestures({ store, win, root, grid, S, chords, world, 
     }
     drag.ds = ds;
     drag.dp = dp;
-    for (const o of drag.orig) { o.n.s = o.s + ds; o.n.p = o.p + dp; }
+    for (const o of drag.orig) { o.n.s = o.s + ds; o.n.p = drag.mapping.pitch(o.p, dp); }
     if (drag.primary.p !== drag.lastPitch) {
       drag.lastPitch = drag.primary.p;
       playPreview(channel(), drag.primary.p, drag.primary.v);

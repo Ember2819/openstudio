@@ -65,7 +65,7 @@ export function paintPath(from, to, size, mono = false) {
 
 /** Add only missing pitches. Existing onsets keep their individual note
  * data unless deliberately replaced in monophonic mode. */
-export function paintedNotes(notes, cells, intervals, length, slide, mono = false) {
+export function paintedNotes(notes, cells, pitches, length, slide, mono = false) {
   const onsets = new Map(), additions = [], removed = new Set();
   for (const cell of cells) {
     const key = rounded(cell.step);
@@ -79,8 +79,8 @@ export function paintedNotes(notes, cells, intervals, length, slide, mono = fals
   }
   for (const cell of cells) {
     const chord = onsets.get(rounded(cell.step));
-    for (const interval of mono ? [0] : intervals) {
-      const pitch = cell.pitch + interval;
+    const keys = pitches(cell.pitch);
+    for (const pitch of mono ? keys.slice(0, 1) : keys) {
       if (pitch < 0 || pitch > MAX_PITCH) continue;
       const current = chord.get(pitch);
       if (current) { removed.delete(current); continue; }

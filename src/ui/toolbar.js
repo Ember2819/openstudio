@@ -212,6 +212,10 @@ export function createToolbar(app) {
     onClick: () => showMenuBelow(recordOptions, recordMenu()) }, icon('chevronDown'));
   const typingBtn = h('button', { class: 'tbtn typing-piano', 'aria-label': 'Typing keyboard to piano',
     onClick: () => actions.toggleTypingPiano() }, icon('keys'));
+  typingBtn.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showMenuBelow(typingBtn, actions.scaleMenu());
+  });
   const metroBtn = h('button', { class: 'tbtn', 'data-hint': 'Metronome (Ctrl+M)', onClick: () => transport.setMetronome(!transport.metronome) }, icon('metronome'));
 
   const loopBtn = h('button', { class: 'tbtn', 'data-hint': 'Loop the playlist region (Shift+drag on the playlist ruler to set it)', onClick: () => transport.setLoop(!transport.loopEnabled) }, icon('loop'));
@@ -441,7 +445,13 @@ export function createToolbar(app) {
     metroBtn.classList.toggle('on', transport.metronome);
     loopBtn.classList.toggle('on', transport.loopEnabled);
     typingBtn.classList.toggle('on', !!app.ui.typingPiano);
-    typingBtn.dataset.hint = withKey(app.ui.typingPiano ? 'Typing keyboard plays notes' : 'Enable typing keyboard to play notes', 'typing-piano');
+    const key = app.ui.noteScale;
+    const input = [key?.typing && 'typing', key?.midi && 'MIDI', key?.keys && 'roll keys'].filter(Boolean);
+    const scale = input.length ? ` · ${key.label} (${input.join(', ')})` : '';
+    typingBtn.classList.toggle('scale-input', !!scale);
+    typingBtn.setAttribute('aria-label', 'Typing keyboard to piano' + scale);
+    typingBtn.dataset.hint = withKey(app.ui.typingPiano ? 'Typing keyboard plays notes' : 'Enable typing keyboard to play notes', 'typing-piano')
+      + scale + ' · Right-click for scale settings';
     for (const { id, button, label } of toggles) {
       const on = id === 'browser' ? app.browserVisible() : wm.get(id)?.visible;
       button.classList.toggle('on', !!on);
@@ -494,6 +504,7 @@ export function createToolbar(app) {
   wm.on('focus', refreshStatic);
   wm.on('visibility', refreshStatic);
   app.on('typing-piano', refreshStatic);
+  app.on('noteScale', refreshStatic);
   app.on('browser', refreshStatic);
   for (const evt of ['project', 'patterns', 'settings']) store.on(evt, refreshProject);
   store.on('selection', () => {

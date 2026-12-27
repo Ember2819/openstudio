@@ -38,11 +38,11 @@ test('painting triplets backwards retains existing notes, adds chords once and b
   const cells = paintPath(b, a, 1 / 3);
   assert.equal(cells.length, 13);
   const existing = [{ s: 0.333333, l: 0.123, p: 60, v: 0.42 }];
-  const hit = paintedNotes(existing, cells, [0, 7], 1 / 3, true);
+  const hit = paintedNotes(existing, cells, (p) => [p, p + 7], 1 / 3, true);
   assert.equal(hit.additions.length, 25);
   assert.equal(hit.removed.size, 0);
   assert.ok(hit.additions.every((n) => n.sl));
-  assert.equal(paintedNotes([...hit.additions, ...existing], cells, [0, 7], 1 / 3, true).additions.length, 0);
+  assert.equal(paintedNotes([...hit.additions, ...existing], cells, (p) => [p, p + 7], 1 / 3, true).additions.length, 0);
   assert.throws(() => paintPath(a, { ...a, step: 1e9 }, 1 / 3), RangeError);
 });
 
@@ -51,7 +51,7 @@ test('monophonic painting replaces the visited onsets only', () => {
   const cells = paintPath(a, b, 1, true);
   assert.deepEqual(cells, [a, b]);
   const notes = [{ s: 2, p: 60 }, { s: 2, p: 64 }, { s: 3, p: 67 }, { s: 4, p: 62 }];
-  const made = paintedNotes(notes, cells, [0, 4], 1, false, true);
+  const made = paintedNotes(notes, cells, (p) => [p, p + 4], 1, false, true);
   assert.deepEqual([...made.removed], [notes[1], notes[2]]);
   assert.deepEqual(made.additions, [{ s: 3, p: 68, l: 1, v: 0.78 }]);
 });

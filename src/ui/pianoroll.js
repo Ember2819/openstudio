@@ -22,6 +22,7 @@ import { installEventLane } from './pianoeventlane.js';
 import { parseMidi, pianoMidiNotes } from '../midiimport.js';
 import { noteBounds, MAX_EDIT_NOTES, clampVelocity } from '../notetools.js';
 import { checkNoteTime } from '../pianoedit.js';
+import { pianoScale } from './pianoscale.js';
 import { installPianoTools } from './pianotools.js';
 
 const KEYS_W = 84;
@@ -38,19 +39,6 @@ const TOOLS = [
   ['select', 'select', 'E', 'Select', 'Drag to select notes · Shift adds to the selection · Hold Ctrl in other tools'],
 ];
 
-const SCALES = {
-  'Major': [0, 2, 4, 5, 7, 9, 11], 'Natural minor': [0, 2, 3, 5, 7, 8, 10], 'Harmonic minor': [0, 2, 3, 5, 7, 8, 11],
-  'Dorian': [0, 2, 3, 5, 7, 9, 10], 'Phrygian': [0, 1, 3, 5, 7, 8, 10], 'Lydian': [0, 2, 4, 6, 7, 9, 11], 'Mixolydian': [0, 2, 4, 5, 7, 9, 10],
-  'Major pentatonic': [0, 2, 4, 7, 9], 'Minor pentatonic': [0, 3, 5, 7, 10], 'Blues': [0, 3, 5, 6, 7, 10],
-};
-const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-// chord stamps (intervals above the clicked key), like FL Studio's stamp tool
-const CHORDS = {
-  'Major': [0, 4, 7], 'Minor': [0, 3, 7], 'Power': [0, 7, 12], 'Sus2': [0, 2, 7], 'Sus4': [0, 5, 7],
-  'Diminished': [0, 3, 6], 'Augmented': [0, 4, 8], 'Major 7': [0, 4, 7, 11], 'Minor 7': [0, 3, 7, 10],
-  'Dominant 7': [0, 4, 7, 10], 'Minor 9': [0, 3, 7, 10, 14], 'Major 9': [0, 4, 7, 11, 14], 'Add 9': [0, 4, 7, 14],
-};
-
 export function createPianoRoll(app) {
   const { store, wm, transport } = app;
   const BAR = () => barSteps(store.project); // steps per bar / beat in the project's time signature
@@ -62,7 +50,7 @@ export function createPianoRoll(app) {
     visible: false,
   });
 
-  const S = { tool: 'draw', px: 24, rowH: 16, selection: new Set(), lastLen: null, clipboard: [], ghosts: true, editGhosts: false, resizeLeft: true, band: null, cut: null, pressed: new Set(), scale: null /* {root, name} */, chord: null, lane: 'v', slide: false };
+  const S = { tool: 'draw', px: 24, rowH: 16, selection: new Set(), lastLen: null, clipboard: [], ghosts: true, editGhosts: false, resizeLeft: true, band: null, cut: null, pressed: new Set(), scale: null, chord: null, lane: 'v', slide: false };
 
   // ---------------------------------------------------------------- layout
   const toolBtns = TOOLS.map(([id, ico, key, label, tip]) => h('button', {
@@ -114,29 +102,7 @@ export function createPianoRoll(app) {
   chanBtn.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') stepChannel(e, e.key === 'ArrowUp' ? -1 : 1);
   });
-  const scaleLabel = h('span', {}, 'Scale: off');
-  const scaleBtn = h('button', { class: 'dd', 'data-hint': 'Highlight the notes of a scale' }, scaleLabel, h('span', { class: 'caret' }, '▼'));
-  scaleBtn.addEventListener('click', () => {
-    const setScale = (sc) => { S.scale = sc; scaleLabel.textContent = sc ? `${ROOTS[sc.root]} ${sc.name}` : 'Scale: off'; invalidate(); };
-    const root = S.scale?.root ?? 0;
-    showMenuBelow(scaleBtn, [
-      { label: 'No highlighting', checked: !S.scale, action: () => setScale(null) },
-      { separator: true },
-      { label: `Root: ${ROOTS[root]}`, submenu: ROOTS.map((r, i) => ({ label: r, checked: root === i, action: () => setScale({ root: i, name: S.scale?.name ?? 'Major' }) })) },
-      { separator: true },
-      ...Object.keys(SCALES).map((name) => ({ label: name, checked: S.scale?.name === name, action: () => setScale({ root, name }) })),
-    ]);
-  });
-  const chordLabel = h('span', {}, 'Stamp: off');
-  const chordBtn = h('button', { class: 'dd', 'data-hint': 'Stamp — draw whole chords with one click' }, chordLabel, h('span', { class: 'caret' }, '▼'));
-  chordBtn.addEventListener('click', () => {
-    const setChord = (c) => { S.chord = c; chordLabel.textContent = c ? `Stamp: ${c}` : 'Stamp: off'; };
-    showMenuBelow(chordBtn, [
-      { label: 'Off (single notes)', checked: !S.chord, action: () => setChord(null) },
-      { separator: true },
-      ...Object.keys(CHORDS).map((name) => ({ label: name, checked: S.chord === name, action: () => setChord(name) })),
-    ]);
-  });
+  const { scaleBtn, chordBtn, scale, stamp } = pianoScale(app, S, invalidate);
   const toolsBtn = h('button', { class: 'dd', 'data-hint': 'Piano roll tools — act on the selection, or on every note when nothing is selected' }, h('span', {}, 'Tools'), h('span', { class: 'caret' }, '▼'));
   // slide mode: new notes are slide notes (they bend the notes under them instead of playing)
   const slideBtn = h('button', { class: 'tbtn', 'data-hint': 'Slide — new notes glide the notes already playing to their pitch (FL slide notes)', onClick: () => { S.slide = !S.slide; slideBtn.classList.toggle('on', S.slide); } }, icon('slide'));
@@ -320,7 +286,7 @@ export function createPianoRoll(app) {
     const rh = S.rowH;
     ctx.clearRect(0, 0, gw, gh);
 
-    const kitForGrid = kitNames();
+    const kitForGrid = kitNames(), key = scale();
     const r0 = Math.max(0, Math.floor(sy / rh));
     const r1 = Math.min(PITCHES - 1, Math.ceil((sy + gh) / rh));
     for (let r = r0; r <= r1; r++) {
@@ -329,8 +295,8 @@ export function createPianoRoll(app) {
       const kitRow = kitForGrid;
       ctx.fillStyle = kitRow ? (kitRow.has(pitch) ? T.gridRowWhite : T.gridRowOff) : isBlackKey(pitch) ? T.gridRowBlack : T.gridRowWhite;
       ctx.fillRect(0, y, gw, rh);
-      if (S.scale && !kitRow) {
-        const inScale = SCALES[S.scale.name].includes(((pitch - S.scale.root) % 12 + 12) % 12);
+      if (key && !kitRow) {
+        const inScale = key.degree[pitch] != null;
         ctx.fillStyle = inScale ? T.gridScale : T.gridScaleOff;
         ctx.fillRect(0, y, gw, rh);
       }
@@ -630,7 +596,7 @@ export function createPianoRoll(app) {
   const drawCursor = installPianoCursor({ root, grid: scroller, store, S, notes, properties, invalidate });
   const keyboard = installPianoKeys({ app, win, keys: cKeys, grid: scroller, root, S, notes, pitchAt, invalidate });
   installNoteGestures({
-    store, win, root, grid: scroller, S, chords: CHORDS, world, pitchAt, snap, notes, noteAt,
+    store, win, root, grid: scroller, S, stamp, scale, world, pitchAt, snap, notes, noteAt,
     updateSpacer, emitNotes: queueNotes, invalidate, playPreview: keyboard.preview,
   });
 
@@ -786,7 +752,7 @@ export function createPianoRoll(app) {
     updateSpacer(); emitNotes(); invalidate();
   }
   const tools = installPianoTools({
-    button: toolsBtn, store, S, events, notes, snap, scales: SCALES, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate,
+    button: toolsBtn, store, S, events, notes, snap, scale, properties, duplicate, edit, transform, sameNotes, setGhosts, invalidate,
   });
   function duplicate() {
     const sel = S.selection.size ? [...S.selection] : [...notes()];
@@ -942,7 +908,10 @@ export function createPianoRoll(app) {
     invalidate();
   };
   store.on('selection', () => onSelection());
-  store.on('project', (event) => onSelection(!event?.history));
+  store.on('project', (event) => {
+    if (!event?.history) S.lastLen = null;
+    onSelection(!event?.history);
+  });
   store.on('channels', () => { refreshTitle(); invalidate(); });
   store.on('notes', () => {
     // drop selected notes that no longer exist

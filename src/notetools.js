@@ -129,16 +129,23 @@ export function flam(list, { offset = 0.25, velocity = 0.6 } = {}) {
   return out;
 }
 
-/** Move every pitch to the nearest note of a scale (`intervals` above `root`, 0 = C); ties go down. */
+// Use the same tie-break (downwards) at the keyboard, in the editor and
+// for MCP transforms. Never move a boundary key outside the MIDI range.
+export function nearestScalePitch(pitch, root, intervals) {
+  const matches = (p) => intervals.includes((((p - root) % 12) + 12) % 12);
+  if (matches(pitch)) return pitch;
+  for (let d = 1; d < 12; d++) {
+    if (pitch >= d && matches(pitch - d)) return pitch - d;
+    if (pitch + d <= MAX_PITCH && matches(pitch + d)) return pitch + d;
+  }
+  return pitch;
+}
+
 export function snapToScale(list, root, intervals) {
-  const inScale = (p) => intervals.includes((((p - root) % 12) + 12) % 12);
+  const pitches = new Map();
   return list.map((n) => {
-    if (inScale(n.p)) return copy(n);
-    for (let d = 1; d < 12; d++) {
-      if (n.p >= d && inScale(n.p - d)) return copy(n, { p: n.p - d });
-      if (n.p + d <= MAX_PITCH && inScale(n.p + d)) return copy(n, { p: n.p + d });
-    }
-    return copy(n);
+    if (!pitches.has(n.p)) pitches.set(n.p, nearestScalePitch(n.p, root, intervals));
+    return copy(n, { p: pitches.get(n.p) });
   });
 }
 

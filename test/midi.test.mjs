@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createInput } from '../src/input.js';
 import { initMidi } from '../src/midi.js';
 import { Emitter } from '../src/util.js';
+import { noteScale } from '../src/notescale.js';
 import { Store } from '../src/state.js';
 
 async function setup(devices = [{ id: 'a', name: 'Keys' }]) {
@@ -69,4 +70,37 @@ test('notes and pedals on different MIDI channels do not interfere', async () =>
   assert.deepEqual(released, [2]);
   play(0xb0, 64, 0);
   assert.deepEqual(released, [2, 1]);
+});
+
+test('snapped unisons keep independent recording keys and release the original voices after a scale change', async () => {
+  const { app, play } = await setup();
+  app.store.selectChannel(app.store.addChannel({ name: 'Keys', type: 'synth' }).id);
+  const played = [], released = [], events = [], lights = [];
+  app.ui = { noteScale: { ...noteScale(0, [0, 2, 4, 5, 7, 9, 11]), midi: true } };
+  app.engine = {
+    ctx: { currentTime: 0 }, ensure() {},
+    playNote(ch, pitch) {
+      const id = played.push(pitch);
+      return { release: () => released.push(id) };
+    },
+  };
+  app.transport = {
+    recordNoteOn(ch, pitch, velocity, key) { events.push(['on', pitch, key]); },
+    recordNoteOff(ch, pitch, key) { events.push(['off', pitch, key]); },
+  };
+  app.input = createInput(app);
+  app.on('keyboardNote', (e) => lights.push(e));
+  play(0x90, 60, 100);
+  play(0x90, 61, 100);
+  app.ui.noteScale = null;
+  play(0x80, 61, 0);
+  assert.deepEqual(released, [2]);
+  assert.equal(lights.at(-1).on, true);
+  play(0x80, 60, 0);
+  assert.deepEqual(released, [2, 1]);
+  assert.deepEqual(lights.at(-1), { pitch: 60, on: false });
+  assert.deepEqual(played, [60, 60]);
+  assert.deepEqual(events, [
+    ['on', 60, 'midi:a:0:60'], ['on', 60, 'midi:a:0:61'], ['off', 60, 'midi:a:0:61'], ['off', 60, 'midi:a:0:60'],
+  ]);
 });

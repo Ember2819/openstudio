@@ -53,6 +53,11 @@
 .tbtn.stop.active { color: var(--text-bright); }
 .timing { gap: 2px; }
 .timing .tbtn { height: 32px; }
+.timing .typing-piano.scale-input { position: relative; }
+.timing .typing-piano.scale-input::before {
+  content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--surface);
+}
 .timing .tbtn.on { color: var(--accent); background: var(--sel-fill); }
 .tempo-box, .ts-box, .time-box, .meter-box, .pat-box {
   background: var(--inset); border: 1px solid var(--line); border-radius: 4px; display: flex; align-items: center;
