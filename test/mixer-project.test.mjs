@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeApp, call } from './agent-fixture.mjs';
+import { makeApp, call, callFails } from './agent-fixture.mjs';
 import { link, linkFor, handleCC } from '../src/controllers.js';
 import { groupClips } from '../src/playlistops.js';
 
@@ -23,6 +23,8 @@ test('auto-routing and project summaries count sends, key inputs, custom tracks,
   assert.equal(s.freeMixerTrack(), 18);
   const { mixer } = await call(app, 'get_project');
   assert.deepEqual(mixer.map((m) => m.track), Array.from({ length: 18 }, (_, i) => i));
+  assert.deepEqual(mixer[1].keyInputs, [{ source: 6, slot: 0, type: 'sidechain' }]);
+  assert.match(await callFails(app, 'set_effect', { track: 1, slot: 0, params: { source: 6.5 } }), /integer mixer track/);
   assert.deepEqual(mixer[5].receives, [{ from: 1, level: 0.8 }]);
   assert.deepEqual(mixer[17].playlistTracks, [0]);
   await call(app, 'manage_channel', { channel: 1, action: 'route_to_free_mixer' });

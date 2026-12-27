@@ -1,4 +1,5 @@
 // Read-only views of the project for agents: compact, named, and without the 125 empty mixer/playlist tracks.
+import { mixerSources } from '../mixersources.js';
 import { padName, padNumber } from '../audio/pads.js';
 import { PARAM_META } from '../audio/instruments.js';
 import { automationName } from '../automation.js';
@@ -70,25 +71,19 @@ export function automationInfo(store, a, withPoints = false) {
   return { id: a.id, name: automationName(store, a), target: a.target, length: a.len, ...(withPoints ? { points: a.points } : { pointCount: a.points.length }) };
 }
 
-export function mixerTrackInfo(store, i) {
+export function mixerTrackInfo(store, i, inputs = mixerSources(store.project)) {
   const m = store.project.mixer[i];
   const out = { track: i, name: m.name, vol: round(m.vol), pan: round(m.pan), mute: m.mute, solo: m.solo, color: m.color };
   if (i > 0) out.toMaster = m.master !== false;
   if (m.group) out.group = m.group;
   out.effects = m.fx.map((slot, k) => (slot ? { slot: k, type: slot.type, on: slot.on, params: slot.params } : null)).filter(Boolean);
   out.sends = Object.entries(m.sends).map(([to, level]) => ({ to: Number(to), level: round(level) }));
-  out.receives = [];
-  store.project.mixer.forEach((src, from) => {
-    if (src.sends[i] != null) out.receives.push({ from, level: round(src.sends[i]) });
-  });
-  out.playlistTracks = [];
-  const audioTracks = i === 0 ? new Set(store.project.playlist.clips.filter((c) => c.type === 'audio').map((c) => c.track)) : null;
-  store.project.playlist.tracks.forEach((t, k) => {
-    if (t.mixer === i && (i > 0 || audioTracks.has(k))) out.playlistTracks.push(k);
-  });
-  out.channels = store.project.channels.filter((c) => c.mixer === i).map((c) => c.id);
-  const pads = store.project.channels.flatMap((ch) =>
-    ch.pads?.flatMap((pad, k) => pad.mixer === i ? [{ channel: ch.id, pad: padNumber(k) }] : []) ?? []);
+  const src = inputs[i];
+  out.receives = src.receives.map((from) => ({ from, level: round(store.project.mixer[from].sends[i]) }));
+  if (src.keys.length) out.keyInputs = src.keys;
+  out.playlistTracks = src.lanes;
+  out.channels = src.channels.map((ch) => ch.id);
+  const pads = src.pads.map(({ channel, index }) => ({ channel: channel.id, pad: padNumber(index) }));
   if (pads.length) out.pads = pads;
   return out;
 }
@@ -136,8 +131,9 @@ export function summarize(app, detail = 'full') {
   });
   const mixer = [];
   const used = store.usedMixerTracks();
+  const inputs = full ? mixerSources(p) : null;
   for (let i = 0; i < MIXER_TRACKS; i++) {
-    if (used.has(i)) mixer.push(full ? mixerTrackInfo(store, i) : { track: i, name: p.mixer[i].name });
+    if (used.has(i)) mixer.push(full ? mixerTrackInfo(store, i, inputs) : { track: i, name: p.mixer[i].name });
   }
   return {
     ...basic,

@@ -51,7 +51,10 @@ export function fedTracks(project, extra = []) {
     fed.add(i);
     todo.push(i);
   };
-  for (const c of project.channels) add(c.mixer);
+  for (const c of project.channels) {
+    add(c.mixer);
+    for (const pad of c.pads ?? []) if (pad.layers.length) add(pad.mixer);
+  }
   const tracks = project.playlist?.tracks;
   if (tracks) for (const c of project.playlist.clips) if (c.type === 'audio') add(tracks[c.track]?.mixer);
   for (const i of extra) add(i);

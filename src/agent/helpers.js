@@ -90,6 +90,7 @@ export function checkParam(metaList, key, value, what) {
     if (typeof value !== 'boolean') fail(`${what} parameter "${key}" must be true or false`);
   } else {
     if (typeof value !== 'number' || !Number.isFinite(value)) fail(`${what} parameter "${key}" must be a number`);
+    if (meta.type === 'track' && !Number.isInteger(value)) fail(`${what} parameter "${key}" must be an integer mixer track`);
     if (value < meta.min || value > meta.max) fail(`${what} parameter "${key}" must be between ${meta.min} and ${meta.max} (got ${value})`);
   }
   return value;

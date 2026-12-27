@@ -58,6 +58,8 @@ test('fed tracks: channels, audio clips, the monitor and everything they send to
   mixer[8].sends = { 9: 0.8 }; // 8 is fed by nothing, so its send carries no sound
   assert.deepEqual([...fedTracks(project)].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
   assert.ok(fedTracks(project, [7]).has(7), 'the input monitor');
+  project.channels[1].pads = [{ mixer: 8, layers: [{ voice: 'kick' }] }, { mixer: 7, layers: [] }];
+  assert.deepEqual([...fedTracks(project)].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 8, 9]);
   assert.ok(!fedTracks(project).has(6), 'a playlist track with only pattern clips carries no audio of its own');
 });
 
