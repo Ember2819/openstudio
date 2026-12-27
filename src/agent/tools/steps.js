@@ -1,12 +1,12 @@
 import { MAX_STEP, checkStep } from '../../timeline.js';
 import { paintSteps } from '../../stepedit.js';
-import { paintGraph, stepBuckets } from '../../stepproperties.js';
+import { paintGraph, stepBuckets, STEP_LANES } from '../../stepproperties.js';
 import { channelOf, edit, fail, parsePitch, patternOf } from '../helpers.js';
 import { PITCH, choice, int, num, obj, ref } from '../schema.js';
 
 const properties = {
   pitch: PITCH,
-  velocity: num('Step velocity', { minimum: 0.02, maximum: 1 }),
+  velocity: num('Step velocity', { minimum: STEP_LANES.v.min, maximum: 1 }),
   shift: num('Delay from the step boundary, in steps', { minimum: 0, maximum: 0.99 }),
   pan: num('Left to right', { minimum: -1, maximum: 1 }),
   fine: int('Pitch offset in cents', { minimum: -120, maximum: 120 }),

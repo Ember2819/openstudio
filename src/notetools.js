@@ -91,7 +91,7 @@ export function strum(list, { spread = 0.5, direction = 'up', taper = 0 } = {}) 
       const delay = Math.min(off, Math.max(0, n.l - 0.0625));
       const s = round(n.s + delay);
       const l = n.l - delay;
-      out.push(copy(n, { s, l: round(l) || l, v: Math.max(0.02, n.v * (1 - taper * (k > 1 ? i / (k - 1) : 0))) }));
+      out.push(copy(n, { s, l: round(l) || l, v: Math.max(MIN_VEL, n.v * (1 - taper * (k > 1 ? i / (k - 1) : 0))) }));
     });
   }
   return out;
@@ -124,7 +124,7 @@ export function flam(list, { offset = 0.25, velocity = 0.6 } = {}) {
   for (const n of list) {
     checkCount(out.length + (n.s - offset >= -EPS ? 2 : 1));
     out.push(copy(n));
-    if (n.s - offset >= -EPS) out.push(copy(n, { s: round(Math.max(0, n.s - offset)), l: Math.min(offset, n.l), v: Math.max(0.02, n.v * velocity) }));
+    if (n.s - offset >= -EPS) out.push(copy(n, { s: round(Math.max(0, n.s - offset)), l: Math.min(offset, n.l), v: Math.max(MIN_VEL, n.v * velocity) }));
   }
   return out;
 }
@@ -146,7 +146,7 @@ export function snapToScale(list, root, intervals) {
 export function velocityRamp(list, from, to) {
   if (!list.length) return [];
   const { start: lo, last: hi } = noteBounds(list);
-  return list.map((n) => copy(n, { v: Math.max(0.02, Math.min(1, from + (to - from) * (hi > lo ? (n.s - lo) / (hi - lo) : 1))) }));
+  return list.map((n) => copy(n, { v: Math.max(MIN_VEL, Math.min(1, from + (to - from) * (hi > lo ? (n.s - lo) / (hi - lo) : 1))) }));
 }
 
 /** Set each note's length to `ratio` of the distance to the next note start (staccato < 1, legato = 1). */
@@ -175,9 +175,9 @@ export function limitRange(list, lo, hi) {
 }
 
 /** Lowest velocity a note may have (0 would be silent, and NaN would even break JSON saves). */
-export const MIN_VEL = 0.02;
+export const MIN_VEL = 1 / 127;
 
-/** Clamp a velocity into MIN_VEL..1; anything non-finite (0, missing, NaN…) falls back to `fallback`. */
+/** Clamp a velocity into MIN_VEL..1; anything non-finite (missing, NaN…) falls back to `fallback`. */
 export function clampVelocity(v, fallback = 0.78) {
   if (!Number.isFinite(v)) return fallback;
   return Math.max(MIN_VEL, Math.min(1, v));

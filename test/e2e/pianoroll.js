@@ -143,7 +143,7 @@
   await wait();
   const lanePoint = (type, step, v, button = 0) => {
     const r = lane.getBoundingClientRect();
-    pointer(lane, type, step, 0, { button, clientY: r.bottom - 8 - (v - 0.02) / 0.98 * (r.height - 16) });
+    pointer(lane, type, step, 0, { button, clientY: r.bottom - 8 - (v * 127 - 1) / 126 * (r.height - 16) });
   };
   lanePoint('pointerdown', 3, 0.75);
   lanePoint('pointermove', 3, 0.35);
@@ -173,6 +173,34 @@
   await wait();
   ok('resetting the event divider restores the original layout', lane.offsetHeight === h);
   lane.setPointerCapture = captureLane;
+  const midi = Uint8Array.from([
+    77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    77, 84, 114, 107, 0, 0, 0, 12, 1, 0x90, 127, 1, 1, 0x80, 127, 0, 0, 255, 47, 0,
+  ]);
+  function drop() {
+    const e = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: r2.left + 6.5 * px() - grid.scrollLeft });
+    Object.defineProperty(e, 'dataTransfer', { value: { files: [{ name: 'test.mid', arrayBuffer: async () => midi.buffer }] } });
+    grid.dispatchEvent(e);
+  }
+  const beforeDrop = store.undoStack.length;
+  drop();
+  await wait();
+  key('b', 'KeyB', { ctrlKey: true });
+  ok('dropping MIDI and duplicating preserves one-tick timing, minimum velocity and the top key',
+    notes().length === 5 && notes().slice(-2).every((n, i) => n.p === 127 && n.v === 1 / 127 && n.l === 1 / 24 &&
+      Math.abs(n.s - 6 - i - 1 / 24) < 1e-9));
+  store.undo();
+  store.undo();
+  drop();
+  const destination = store.selectedChannel.id;
+  store.selectChannel(store.project.channels[1].id);
+  await wait();
+  ok('a MIDI drop refuses to follow a channel change during file reading', !notes().length &&
+    store.currentPattern.notes[destination].length === 3 && store.undoStack.length === beforeDrop);
+  store.selectChannel(destination);
+  q('.pr-fit').click();
+  await wait();
+
   const keys = q('.pr-keys');
   const captureKeys = keys.setPointerCapture;
   keys.setPointerCapture = () => {};

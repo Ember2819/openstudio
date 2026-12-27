@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/state.js';
 import { buildMidi } from '../src/midifile.js';
-import { parseMidi, importMidiClip } from '../src/midiimport.js';
+import { parseMidi, importMidiClip, pianoMidiNotes } from '../src/midiimport.js';
 import { addMarker } from '../src/playlistops.js';
 import { valueToNorm } from '../src/automation.js';
 
@@ -137,4 +137,24 @@ test('colliding duplicate attacks export once with the loudest velocity and long
   for (const [v, l] of [[1, 1], [0.5, 2]]) s.addNote(s.currentPattern, ch.id, { p: 60, s: 0, l, v });
   const track = parseMidi(buildMidi(s, { song: false })).tracks[1];
   assert.deepEqual(track.notes.map((n) => [n.tick, n.dur, n.vel]), [[0, 48, 127]]);
+});
+
+test('piano drops retain minimum velocities, sub-step timing and trailing rests at an offset', () => {
+  const midi = parseMidi(file([1, 0x90, 50, 1, 1, 0x80, 50, 0, 94, 0xff, 47, 0]));
+  const { notes, bars } = pianoMidiNotes(midi, { start: 10, barSteps: 12 });
+  assert.deepEqual(notes, [{ p: 50, s: 10 + 1 / 24, l: 1 / 24, v: 1 / 127 }]);
+  assert.equal(bars, 2);
+  assert.throws(() => pianoMidiNotes(midi, { start: 2 ** 31 - 2 }), /timeline/);
+  assert.throws(() => pianoMidiNotes(midi, { existing: 1000000 }), /million/);
+  assert.throws(() => pianoMidiNotes(parseMidi(file(end))), /no notes/);
+});
+
+test('piano drops prefer the matching part for a kit and still accept single-part files', () => {
+  const drum = [0, 0x99, 37, 100, 12, 0x89, 37, 0, ...end];
+  const piano = [0, 0x90, 64, 110, 24, 0x80, 64, 0, ...end];
+  const pitches = (bytes, kit) => pianoMidiNotes(parseMidi(bytes), { kit }).notes.map((n) => n.p);
+  assert.deepEqual(pitches(file(drum, piano), true), [37]);
+  assert.deepEqual(pitches(file(drum, piano), false), [64]);
+  assert.deepEqual(pitches(file(drum), false), [37]);
+  assert.deepEqual(pitches(file(piano), true), [64]);
 });

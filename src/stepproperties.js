@@ -1,8 +1,9 @@
 import { clamp, MAX_PITCH, ROOT_NOTE } from './util.js';
+import { MIN_VEL } from './notetools.js';
 import { noteStep } from './stepedit.js';
 
 export const STEP_LANES = {
-  v: { name: 'Velocity', min: 0.02, max: 1, def: 0.78 },
+  v: { name: 'Velocity', min: MIN_VEL, max: 1, def: 0.78 },
   pan: { name: 'Pan', min: -1, max: 1, def: 0 },
   p: { name: 'Pitch', min: 0, max: MAX_PITCH, def: ROOT_NOTE },
   shift: { name: 'Shift', min: 0, max: 0.99, def: 0 },
@@ -39,6 +40,7 @@ export function columnValue(notes, key) {
 const roundTime = (x) => Math.round(x * 1e6) / 1e6;
 export function stepLimit(key, value) {
   const { min, max } = STEP_LANES[key];
+  if (value <= min) return min;
   const scale = key === 'fine' || key === 'p' ? 1 : 100;
   return clamp(Math.round(value * scale) / scale, min, max);
 }

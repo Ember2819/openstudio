@@ -17,7 +17,7 @@ import { kitKeyNames, isKitChannel } from '../audio/catalog.js';
 import { formDialog, messageDialog } from './dialog.js';
 import { STEP_LANES, stepValue } from '../stepproperties.js';
 import { installEventLane } from './pianoeventlane.js';
-import { parseMidi } from '../midiimport.js';
+import { parseMidi, pianoMidiNotes } from '../midiimport.js';
 import { noteBounds, arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, quickLegato, glue, flipHorizontal, flipVertical, clampVelocity } from '../notetools.js';
 
 const KEYS_W = 84;
@@ -135,7 +135,7 @@ export function createPianoRoll(app) {
       { separator: true },
       { label: 'Randomize velocity', shortcut: 'Alt+R', action: () => randomize() },
       { label: 'Humanize timing', action: () => humanize() },
-      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = noteBounds(list).peak; if (!(max > 0)) return; for (const n of list) n.v = clamp(n.v / max, 0.02, 1); }) },
+      { label: 'Scale velocity to 100%', action: () => edit((list) => { const max = noteBounds(list).peak; if (!(max > 0)) return; for (const n of list) n.v = clampVelocity(n.v / max); }) },
       { label: 'Fade in (velocity)', action: () => transform((list) => velocityRamp(list, 0.15, noteBounds(list).peak)) },
       { label: 'Fade out (velocity)', action: () => transform((list) => velocityRamp(list, noteBounds(list).peak, 0.15)) },
       { label: 'Toggle slide', action: () => edit((list) => { const on = !list.every((n) => n.sl); for (const n of list) { if (on) n.sl = true; else delete n.sl; } }) },
@@ -676,7 +676,7 @@ export function createPianoRoll(app) {
   }
 
   // ------------------------------------------------------------ note tools
-  /** Velocities must stay in 0.02..1: files can carry 0 or garbage velocities, and NaN would even break JSON saves. */
+  // Preserve the quietest MIDI velocities when repairing malformed values.
   const fixVelocities = (list) => { for (const n of list) n.v = clampVelocity(n.v); };
   // Note records are flat. Compare values directly, stopping at the first difference.
   const sameNotes = (a, b) => a.length === b.length && a.every((note, i) => {
@@ -796,29 +796,28 @@ export function createPianoRoll(app) {
   }
 
   // ---------------------------------------------------------------- MIDI file drop
-  // like FL Studio: a .mid dropped on the piano roll becomes notes of the channel being edited (all its tracks merged,
-  // drums left out unless that is all there is), placed where it was dropped
   scroller.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
   scroller.addEventListener('drop', async (e) => {
     const file = [...e.dataTransfer.files].find((f) => /\.(mid|midi|rmi)$/i.test(f.name));
     if (!file || !chan()) return;
     e.preventDefault();
     e.stopPropagation();
-    let midi;
-    try { midi = parseMidi(await file.arrayBuffer()); } catch (err) { messageDialog('Could not read MIDI file', err.message); return; }
-    const all = midi.tracks.flatMap((t) => t.notes);
-    const tonal = all.filter((n) => n.ch !== 9);
-    const list = tonal.length ? tonal : all;
-    if (!list.length) { messageDialog('Could not read MIDI file', 'The file contains no notes.'); return; }
-    const at = Math.max(0, snapFloor(world(e).x / S.px, snap() || BAR()));
-    const toStep = (tick) => (tick / midi.division) * 4;
+    const target = pat(), instrument = chan();
+    const start = Math.max(0, snapFloor(world(e).x / S.px, snap() || BAR()));
+    let imported;
+    try {
+      const midi = parseMidi(await file.arrayBuffer());
+      if (pat() !== target || chan() !== instrument) {
+        showToast('The destination changed. Drop the MIDI file again.');
+        return;
+      }
+      imported = pianoMidiNotes(midi, { start, barSteps: BAR(), existing: notes().length, kit: isKitChannel(instrument) });
+    } catch (err) { messageDialog('Could not read MIDI file', err.message); return; }
     store.checkpoint();
-    S.selection.clear();
-    for (const n of list) {
-      const st = toStep(n.tick);
-      const made = store.addNote(pat(), chan().id, { p: n.key, s: Math.round((at + st) * 1000) / 1000, l: Math.max(0.0625, Math.round((toStep(n.tick + n.dur) - st) * 1000) / 1000), v: Math.max(0.02, n.vel / 127) });
-      S.selection.add(made);
-    }
+    const list = store.notesOf(target, instrument.id);
+    for (const n of imported.notes) list.push(n);
+    target.bars = Math.max(target.bars, imported.bars);
+    S.selection = new Set(imported.notes);
     updateSpacer(); emitNotes(); invalidate();
   });
 

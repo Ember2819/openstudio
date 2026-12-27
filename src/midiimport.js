@@ -1,5 +1,7 @@
 // Standard MIDI File (type 0/1) reader and importer.
 import { STEPS_PER_BEAT, validTimeSig } from './state.js';
+import { checkStep } from './timeline.js';
+import { MAX_EDIT_NOTES } from './notetools.js';
 import { addMarker } from './playlistops.js';
 import { GM_FAMILIES } from './audio/sf2.js';
 import { valueToNorm } from './automation.js';
@@ -158,6 +160,42 @@ export function parseMidi(input) {
   return { format, division, tempo, tempos, timeSig, tracks, markers };
 }
 
+function midiTiming(midi) {
+  const division = midi.division > 0 ? midi.division : 96;
+  return (tick) => (tick / division) * STEPS_PER_BEAT;
+}
+
+function midiNote(n, toStep, start = 0) {
+  return { p: n.key, s: start + toStep(n.tick), l: toStep(Math.max(1, n.dur)), v: n.vel / 127 };
+}
+
+/** Merge the relevant parts of a dropped MIDI file into one instrument.
+ * Prefer channel 10 on a kit and the pitched parts elsewhere. Single-kind
+ * files always work, including percussion loops dropped onto samplers. */
+export function pianoMidiNotes(midi, { start = 0, barSteps = 16, existing = 0, kit = false } = {}) {
+  const toStep = midiTiming(midi);
+  const matches = (n) => (n.ch === 9) === kit;
+  const mixed = midi.tracks.some((t) => t.notes.some(matches));
+  const notes = [];
+  let end = 0;
+  for (const track of midi.tracks) {
+    let used = false;
+    for (const n of track.notes) {
+      if (mixed && !matches(n)) continue;
+      if (existing + notes.length >= MAX_EDIT_NOTES) throw new RangeError('This drop would create over a million notes. Split the MIDI file first.');
+      const note = midiNote(n, toStep, start);
+      end = Math.max(end, note.s + note.l);
+      notes.push(note);
+      used = true;
+    }
+    if (used && track.end) end = Math.max(end, start + toStep(track.end));
+  }
+  if (!notes.length) throw new Error('The MIDI file contains no notes.');
+  const bars = Math.max(1, Math.ceil(end / barSteps - 1e-6));
+  checkStep(Math.max(end, bars * barSteps));
+  return { notes, bars };
+}
+
 /**
  * Import a parsed MIDI file into the project: one channel per (track, MIDI channel, program) and a pattern holding all
  * of them (like FL Studio's MIDI import). Drums (MIDI channel 10) become a full drum-kit channel.
@@ -165,8 +203,7 @@ export function parseMidi(input) {
  */
 export function importMidi(store, midi, { name = 'MIDI import', setTempo = true, maxChannels = 256, start = 0, track = 0 } = {}) {
   const proj = store.project;
-  const division = midi.division > 0 ? midi.division : 96; // a missing division would make every step infinite
-  const toStep = (tick) => (tick / division) * STEPS_PER_BEAT;
+  const toStep = midiTiming(midi);
   const groups = new Map();
   const firstPrograms = new Map();
   for (const tr of midi.tracks) {
@@ -199,10 +236,9 @@ export function importMidi(store, midi, { name = 'MIDI import', setTempo = true,
     }
     const chan = store._addChannel(spec);
     pat.notes[chan.id] = notes.map((n) => {
-      const s = toStep(n.tick);
-      const l = toStep(Math.max(1, n.dur));
-      end = Math.max(end, s + l);
-      return { p: n.key, s, l, v: n.vel / 127 };
+      const note = midiNote(n, toStep);
+      end = Math.max(end, note.s + note.l);
+      return note;
     });
   }
   if (setTempo && midi.tempo) proj.bpm = Math.min(522, Math.max(10, Math.round((60000000 / midi.tempo) * 1000) / 1000));

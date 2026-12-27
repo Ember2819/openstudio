@@ -8,7 +8,7 @@ test('graph paints chords and interpolates in either direction without adding hi
   let calls = 0;
   const before = () => calls++;
   paintGraph(notes, 'v', { step: 4, value: 1 }, { step: 0, value: 0 }, before);
-  assert.deepEqual([a.v, b.v, c.v], [0.02, 0.02, 0.5]);
+  assert.deepEqual([a.v, b.v, c.v], [1 / 127, 1 / 127, 0.5]);
   assert.equal(calls, 1);
   assert.equal(notes.size, 2);
   paintGraph(notes, 'pan', { step: 0, value: -1 }, { step: 2, value: 1 }, before);
