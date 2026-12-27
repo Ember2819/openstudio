@@ -591,9 +591,11 @@ export function createActions(app) {
      * Recordings become samples and clips together. The recorder supplies
      * per-pass mutes so seeks and material before a loop remain audible.
      */
-    addAudioTakes(takes) {
+    addAudioTakes(takes, mixer = 0) {
       if (!takes.length) return [];
-      const { tracks } = store.project.playlist;
+      const { tracks, clips: placed } = store.project.playlist;
+      const occupied = new Set(placed.map((c) => c.track));
+      const solo = playlistSolo(store.project);
       let stacked = false;
       const clips = store.transaction(() => {
         const names = new Set([...store.samples.values()].map((s) => s.name));
@@ -603,20 +605,29 @@ export function createActions(app) {
           const id = store.addSample(`Take ${n++}.wav`, encodeWav(buffer, { float: true }), buffer);
           const start = Math.max(0, Math.round(step * 1e6) / 1e6);
           const len = transport.songTempo.stepsForDuration(start, buffer.duration);
-          let [track] = store.freePlaylistTracks(start, len, { audio: true });
+          const free = store.freePlaylistTracks(start, len, { solo });
+          // Reuse an existing input lane or route a fresh, untouched lane.
+          // A gap on a populated track is never permission to rewire it.
+          let track = free.find((i) => tracks[i].mixer === mixer);
           if (track == null) {
-            // Never lose a recorded pass if every lane is occupied. Prefer a direct route to the master.
-            stacked = true;
-            track = tracks.findLastIndex((t) => !t.mute && t.mixer === 0);
-            if (track === -1) track = tracks.length - 1;
+            track = free.find((i) => !occupied.has(i) && !tracks[i].mixer);
+            if (track != null) tracks[track].mixer = mixer;
           }
+          if (track == null) {
+            stacked = true;
+            const audible = (t) => !t.mute && (!solo || t.solo);
+            track = tracks.findLastIndex((t) => audible(t) && t.mixer === mixer);
+            if (track === -1) track = free[0] ?? tracks.findLastIndex(audible);
+            if (track === -1) track = tracks.length - 1;
+          } else if (solo) tracks[track].solo = true;
+          occupied.add(track);
           if (/^Track \d+$/.test(tracks[track].name)) tracks[track].name = 'Audio';
           return store.addClip({ type: 'audio', sampleId: id, track, start, len, mute: mute ?? i < takes.length - 1 });
         });
       });
       store.emit('playlist');
       for (const clip of clips) store.emit('sampleReady', clip.sampleId);
-      if (stacked && app.wm) messageDialog('Recording saved', 'No empty track with a direct route to the master was available. Check the recording for overlapping clips and track mutes.');
+      if (stacked && app.wm) messageDialog('Recording saved', 'No free lane with the requested mixer route was available. Check the recording for overlaps, routing and track mutes.');
       return clips;
     },
 

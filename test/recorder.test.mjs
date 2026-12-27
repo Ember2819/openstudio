@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AudioRecorder } from '../src/audio/recorder.js';
+import { AudioRecorder, inputDelay } from '../src/audio/recorder.js';
 
 class FakeNode {
   constructor() {
@@ -11,8 +11,9 @@ class FakeNode {
   disconnect() { this.disconnected = true; }
 }
 class FakeBuffer {
-  constructor({ length, sampleRate }) {
-    this.data = [new Float32Array(length), new Float32Array(length)];
+  constructor({ length, sampleRate, numberOfChannels }) {
+    this.data = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+    this.numberOfChannels = numberOfChannels;
     this.length = length;
     this.sampleRate = sampleRate;
   }
@@ -162,4 +163,43 @@ test('a disconnected input is released once and a replacement can be armed', asy
   assert.equal(rec.armed, true);
   assert.deepEqual(errors, ['The audio input disconnected']);
   rec.disarm();
+});
+
+test('recording compensation includes the monitored mix, output device and explicit offset', () => {
+  const engine = {
+    ctx: { sampleRate: 48000, baseLatency: 0.004, outputLatency: 0.02 },
+    profile: { compressor: 288 }, timing: [{ end: 480 }],
+  };
+  assert.equal(inputDelay(engine), 0.04);
+  assert.equal(inputDelay(engine, 15), 0.055);
+  assert.equal(inputDelay(engine, -500), 0);
+});
+
+test('mono capture selects exactly one side, meters catch single frame peaks, and settings lock while recording', async () => {
+  const { rec } = setup();
+  await rec.arm();
+  assert.equal(rec.setCorrection(501), false);
+  assert.equal(rec.setLayout('sum'), false);
+  for (const [mode, sample] of [['right', 1], ['left', -0.5]]) {
+    assert.ok(rec.setLayout(mode));
+    assert.ok(rec.setCorrection(13.5));
+    rec.start(1);
+    rec.receive({ t: 0, l: new Float32Array(128), r: new Float32Array(128) });
+    assert.equal(rec.active.chunks.length, 0, 'the lead-in is discarded');
+    const l = new Float32Array(128), r = new Float32Array(128);
+    l[31] = -0.5;
+    r[31] = 1;
+    rec.receive({ t: 1, l, r });
+    assert.deepEqual(rec.peaks, [0.5, 1]);
+    assert.equal(rec.setLayout('stereo'), false);
+    const result = rec.stop(1.016);
+    assert.equal(rec.setCorrection(0), false, 'lock until the worklet responds');
+    rec.receive({ flushed: rec.node.port.messages.at(-1).flush });
+    const buffer = await result;
+    assert.equal(buffer.numberOfChannels, 1);
+    assert.equal(buffer.length, 128);
+    assert.equal(buffer.getChannelData(0)[31], sample);
+  }
+  rec.disarm();
+  assert.deepEqual(rec.peaks, [0, 0]);
 });

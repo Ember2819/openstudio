@@ -4,7 +4,7 @@
 // tracks with the earlier passes muted, like FL Studio's loop takes.
 import { stripId, stripIndex } from './mixerorder.js';
 import { captureStart, captureSpan, captureSeek, splitTake } from './audio/takes.js';
-import { AudioRecorder } from './audio/recorder.js';
+import { AudioRecorder, inputDelay } from './audio/recorder.js';
 import { messageDialog } from './ui/dialog.js';
 
 export function installAudioRecording(app) {
@@ -15,28 +15,42 @@ export function installAudioRecording(app) {
   let take = null; // { t0, step0, jumps: [{ time, step }] } while capturing
   let busy = Promise.resolve();
 
-  // monitoring keeps the input device open even when not recording
-  let monitorTrack = null, monitorId = null;
-  const wanted = () => (transport.recording && transport.recordAudio) || monitorTrack != null;
-  rec.setMonitor = async (track) => {
-    monitorId = track == null ? null : stripId(app.store.project, track);
-    monitorTrack = track;
-    rec.monitorTrack = track;
-    rec.monitor(track == null ? null : engine.track(track).source);
+  // A monitoring route is also the playback destination for the dry take.
+  // Keep the strip identity across reorders and undo, never across projects.
+  let route = 0, session = app.store.session;
+  rec.recordTrack = 0;
+  rec.monitorTrack = null;
+  const wanted = () => (transport.recording && transport.recordAudio) || rec.monitorTrack != null;
+  function applyRoute(monitor) {
+    rec.recordTrack = stripIndex(app.store.project, route);
+    rec.monitorTrack = monitor ? rec.recordTrack : null;
+    const dest = monitor ? engine.track(rec.recordTrack).source : null;
+    if (dest !== rec.monitorDest) rec.monitor(dest);
     app.store.emit('monitor');
+  }
+  rec.setRecordTrack = (track) => {
+    if (!Number.isInteger(track) || !app.store.project.mixer[track] || rec.capturing) return false;
+    route = stripId(app.store.project, track);
+    applyRoute(rec.monitorTrack != null);
+    return true;
+  };
+  rec.setMonitor = async (track) => {
+    if (track != null && track !== rec.recordTrack && !rec.setRecordTrack(track)) return;
+    applyRoute(track != null);
     await sync();
   };
-
-  app.store.on('project', (event) => {
-    if (monitorTrack == null) return;
-    if (event?.history) monitorTrack = rec.monitorTrack = stripIndex(app.store.project, monitorId);
-    else monitorId = stripId(app.store.project, monitorTrack);
-    app.store.emit('monitor');
+  app.store.on('project', () => {
+    if (session !== app.store.session) {
+      session = app.store.session;
+      route = 0;
+      applyRoute(false);
+      sync();
+    } else if (route || rec.monitorTrack != null) applyRoute(rec.monitorTrack != null);
   });
 
   function inputFailed(err) {
     if (!wanted()) return;
-    monitorId = monitorTrack = rec.monitorTrack = null;
+    rec.monitorTrack = null;
     rec.monitor(null);
     app.store.emit('monitor');
     transport.setRecordAudio(false);
@@ -62,15 +76,16 @@ export function installAudioRecording(app) {
   function startTake() {
     take = captureStart(transport);
     take.session = app.store.session;
+    take.route = route;
+    take.latency = inputDelay(engine, rec.correction);
     rec.start(take.t0);
     app.emit?.('recording', true);
   }
 
   function finishTake() {
-    const { t0, step0, jumps, session, end: stopAt } = take;
+    const { t0, step0, jumps, session, end: stopAt, route: strip, latency } = take;
     take = null;
     const ctx = engine.ctx;
-    const latency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
     const end = Math.min(ctx.currentTime, stopAt ?? Infinity);
     // Detach immediately. Only the project edits are serialized, so the next
     // take can start while the worklet still owes us the end of this one.
@@ -78,7 +93,7 @@ export function installAudioRecording(app) {
     busy = Promise.all([busy, audio]).then(([, buffer]) => {
       if (!buffer || app.store.session !== session) return;
       const passes = splitTake(buffer, t0, step0, jumps.filter((j) => j.time > t0 && j.time < end));
-      if (passes.length) app.actions.addAudioTakes(passes);
+      if (passes.length) app.actions.addAudioTakes(passes, stripIndex(app.store.project, strip));
     }).catch((err) => {
       messageDialog('Audio recording', 'The take was lost: ' + err.message);
     }).finally(() => {

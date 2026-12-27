@@ -132,6 +132,20 @@
   ok('the monitored input follows a moved insert', a.recorder.monitorTrack === 9 && a.engine.track(9).source === monitorSource);
   s.undo();
   ok('undo keeps the monitored input on the original insert', a.recorder.monitorTrack === 5 && a.engine.track(5).source === monitorSource);
+  a.recorder.setLayout('left');
+  t.setRecording(true);
+  t.seek(4);
+  t.play();
+  await wait(330);
+  t.stop();
+  await a.recorder.whenFinished();
+  const returned = s.project.playlist.clips.filter((c) => c.type === 'audio').at(-1);
+  ok('mono input records a one-channel WAV routed to its monitoring insert',
+    s.project.playlist.tracks[returned.track].mixer === 5 &&
+    s.samples.get(returned.sampleId).buffer.numberOfChannels === 1 &&
+    new DataView(s.samples.get(returned.sampleId).data).getUint16(22, true) === 1);
+  t.setRecording(false);
+  a.recorder.setLayout('stereo');
   await a.recorder.setMonitor(null);
   ok('monitoring off closes the input', await until(() => !a.recorder.armed, 2000));
 

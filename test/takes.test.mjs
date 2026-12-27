@@ -97,3 +97,24 @@ test('a short take keeps its exact starting step and both channels across undo a
   s.redo();
   assert.equal(s.samples.get(c.sampleId).buffer, buffer);
 });
+
+test('return dry takes to the original insert without rewiring a populated track or changing unrelated solos', () => {
+  const { store, actions } = armed();
+  const { tracks } = store.project.playlist;
+  const data = new Float32Array(2400);
+  const buffer = { length: data.length, sampleRate: 48000, duration: 0.05, numberOfChannels: 1, getChannelData: () => data };
+  tracks[3].mixer = 500;
+  const [a, b] = actions.addAudioTakes([{ buffer, step: 16 }, { buffer, step: 16 }], 500);
+  assert.equal(a.track, 3);
+  assert.equal(b.track, 1);
+  assert.equal(tracks[1].mixer, 500);
+  assert.equal(tracks[0].mixer, 0);
+  tracks[0].solo = true;
+  const [solo] = actions.addAudioTakes([{ buffer, step: 16 }], 500);
+  assert.equal(solo.track, 2);
+  assert.equal(tracks[2].mixer, 500);
+  assert.ok(tracks[0].solo && tracks[2].solo && !tracks[3].solo && !tracks[1].solo);
+  store.undo();
+  assert.equal(store.project.playlist.tracks[2].mixer, 0);
+  assert.equal(store.project.playlist.tracks[2].solo, false);
+});
