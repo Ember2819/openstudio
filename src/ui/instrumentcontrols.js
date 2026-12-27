@@ -1,19 +1,13 @@
 import { h, clamp } from '../util.js';
 import { PARAM_META } from '../audio/instruments.js';
 import { createKnob } from './knob.js';
+import { parameterUnits } from './parameterunits.js';
 import { formDialog } from './dialog.js';
 import { showMenuBelow } from './menu.js';
 import { samplerValue } from './samplerwave.js';
 import { icon } from './icons.js';
 
 const position = ['start', 'end', 'loopStart', 'loopEnd'];
-
-function unitOf(meta) {
-  const example = meta.fmt?.((meta.min + meta.max) / 2) ?? '';
-  const suffix = /(ms|st|ct|Hz|s|%)$/.exec(example)?.[0] ?? '';
-  return { suffix: suffix === 's' && !/[\d.] s$/.test(example) ? '' : suffix,
-    factor: suffix === 'ms' ? 1000 : suffix === '%' ? 100 : 1 };
-}
 
 /** Controls stay mounted while an agent, controller, automation or the
  * sample waveform changes values. A numeric readout doubles as text entry. */
@@ -65,7 +59,7 @@ export function instrumentControls(store, ch) {
       });
       const value = h('button', { class: 'cs-value', 'data-hint': 'Enter an exact value · Double-click the knob to reset' });
       value.addEventListener('click', async () => {
-        const { suffix, factor } = unitOf(meta);
+        const { suffix, factor } = parameterUnits(meta);
         const from = read();
         const data = await formDialog('Set ' + label.toLowerCase(), [
           { key: 'value', label: label + (suffix ? ' (' + suffix + ')' : ''), value: +(from * factor).toFixed(8),
