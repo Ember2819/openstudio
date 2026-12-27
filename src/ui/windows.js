@@ -113,7 +113,9 @@ class AppWindow extends Emitter {
       // a saved layout may come from a bigger screen
       if (dw && dh) this.clampToDesktop();
     }
-    const vis = initial && saved ? saved.visible : this.defaultVisible;
+    // Editors attached to a project object can restore their placement
+    // on launch, but have no channel, slot or curve to show yet.
+    const vis = initial && saved && this.opts.restoreVisible !== false ? saved.visible : this.defaultVisible;
     if (vis) this.show(); else this.hide();
     if (initial && saved?.max) this.toggleMaximize();
   }

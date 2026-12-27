@@ -1,12 +1,12 @@
 # Working with AI agents (MCP)
 
-OpenStudio runs a [Model Context Protocol](https://modelcontextprotocol.io) server, so any MCP-capable agent
-(Claude Code, Claude Desktop, Codex, OpenCode, Antigravity, Pi, Cursor, your own) can work on a project the same way you do: write notes,
-build the arrangement, mix, add effects, automate, render and export. There is nothing agent-specific to learn —
-it is a plain MCP server exposing tools.
+OpenStudio runs a [Model Context Protocol](https://modelcontextprotocol.io) server. Connect an MCP client
+to work in the open project. Use tools for individual operations, read resources for current project
+context, or choose a review prompt in a client that supports them.
 
-Everything an agent does goes through the same model the UI uses, so you watch the edits happen live, and every
-call is one step on your undo stack (**Ctrl+Z** undoes an agent's edit). The toolbar shows what the agent is doing.
+Most project edits are undoable with **Ctrl+Z**. Use `apply_edits` to commit several changes as one undo
+step. Undo does not reverse file writes, local preset changes, playback or workspace changes. Opening
+or replacing a project starts a new history.
 
 ## Connect
 
@@ -72,6 +72,50 @@ and client capabilities in `params._meta`. Supply matching [HTTP headers](https:
 for the version, method and, on a tool call, the tool name. Call `server/discover` to read the supported versions
 and server instructions. The server checks this metadata before forwarding any edit to the project.
 
+### Live resources
+
+Clients can list five JSON resources with [resources/list](https://modelcontextprotocol.io/specification/2026-07-28/server/resources).
+Each read reflects the current project. Check `revision` when combining several reads. The server does
+not publish change notifications. Read again after an edit or a project switch.
+
+| URI | Contents |
+| --- | --- |
+| `openstudio://project/summary` | Tempo, transport, counts, selection, history and revision |
+| `openstudio://project/index` | Names and IDs for lookup |
+| `openstudio://project/selection` | Current highlights and selection revision |
+| `openstudio://project/workspace` | Open editors, their targets and positions |
+| `openstudio://project/playlist` | Used lanes and clips |
+
+`resources/templates/list` adds the following addresses. Substitute one decimal ID from the index.
+
+| Template | Corresponding reader |
+| --- | --- |
+| `openstudio://project/patterns/{pattern}` | `get_pattern` with note indices |
+| `openstudio://project/mixer/{track}` | `get_mixer_track`, including master at 0 |
+| `openstudio://project/automation/{id}` | `get_automation` |
+| `openstudio://project/pads/{channel}` | `get_pads` for both banks |
+
+Selection, playlist, note and curve resources return the first 128 items. Continue with the matching
+tool, passing `page.nextOffset` as `offset`, a `limit` and `revision` as `expectedRevision`. For selections
+also pass `selectionRevision` as `expectedSelection`. A null next offset means the page is complete.
+Resource addresses never open local files.
+
+### Review prompts and editor windows
+
+Choose a [prompt](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts) from
+`prompts/list`. `prompts/get` returns a message for the client. Fetching it does not execute tools.
+Use string arguments, including for track and slot numbers.
+
+- `review_selection` accepts an optional `focus` of `timing`, `dynamics`, `harmony` or `all`.
+- `check_mix` takes an optional `scope` of `auto`, `song`, `pattern` or `loop`.
+- `explain_effect` takes `track` and `slot`. Master is track 0 and the first slot is 0.
+
+`get_workspace` reports window bounds in CSS pixels relative to the app viewport. Open the effect on
+insert 4 in its first slot with `show_window` and `{"window":"effect","track":4,"slot":0}`. Supply
+`expectedRevision` to avoid targeting a replaced effect. For floating editors, use `maximized` to
+maximize or restore the window. Use `visible:false` to hide it. Opening Channel settings can select
+the channel and change the revision. Call `screenshot` separately when you need an image.
+
 ## Making a song: the producer workflow
 
 For an existing project, read its structure and work on the requested part. For a new song,
@@ -123,7 +167,7 @@ referred to by id (channels and patterns also by unique name).
 | Playlist | `get_playlist`, `edit_takes` (stack, choose, unstack), `add_clips` (pattern, audio, automation), `update_clips` (incl. audio gain, fades, reverse), `edit_clips` (remove, group, ungroup, duplicate with fresh group IDs, make unique, fit, split by channel, render to audio, mute), `update_playlist_track`, `markers` (named time markers, jump, loop between them) |
 | Mixer | `get_mixer_track`, `update_mixer_track`, `move_mixer_track`, `route_channels`, `route_mixer_tracks`, `set_effect`, `save_effect_preset`, `move_effect`, `set_send`, `reset_mixer` |
 | Automation | `create_automation` (any knob, fader, effect or instrument parameter, or the tempo), `get_automation`, `edit_automation` (individual points or segments), `update_automation`, `remove_automation` |
-| Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `show_window`, `get_selection`, `set_selection` |
+| Hear & see | `render_audio` (optional `audioPreview`, offline render + analysis: peak/RMS/crest, clipping, loudness per bar, spectral balance, warnings; optional WAV, FLAC or MP3 file; optionally one channel soloed; `stems` per-channel breakdown), `export_stems` (one WAV, FLAC or MP3 per mixer track plus the master), `screenshot`, `get_workspace`, `show_window`, `get_selection`, `set_selection` |
 
 ### Effect parameters
 

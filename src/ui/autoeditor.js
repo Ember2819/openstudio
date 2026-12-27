@@ -19,10 +19,8 @@ export function createAutomationEditor(app) {
   const win = wm.create({
     id: 'automation', title: 'Automation', icon: 'fx', minW: 420, minH: 220,
     rect: (w, h) => ({ x: Math.max(0, (w - 770) / 2), y: Math.max(0, (h - 398) / 2), w: 770, h: 398 }),
-    visible: false,
+    visible: false, restoreVisible: false,
   });
-  // A saved window layout has no source id until the user opens a curve.
-  if (win.visible) win.hide();
   const state = {
     mode: 'points', slide: false, stretch: false, normalized: false, cursor: 0, selection: new Set([0]),
     draft: null, drag: null, view: null, band: null, hover: null, tip: '',
@@ -277,5 +275,5 @@ export function createAutomationEditor(app) {
   app.on('snap', () => redraw());
   appearance.on('change', () => redraw());
   new ResizeObserver(resize).observe(grid);
-  return { open, win, update };
+  return { open, win, update, current: () => id };
 }

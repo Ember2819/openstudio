@@ -36,13 +36,17 @@ function snapshot({ store, editors, rackSelection }, revision, expected) {
   return { channel, pattern, mixerTrack, rackChannels, mixerTracks, selectionRevision, list, indices, clips };
 }
 
+export function activeWindow(app) {
+  return app.wm?.tiling ? app.tiler?.focus ?? null : app.wm?.active?.id ?? null;
+}
+
 export function getSelection(app, a = {}) {
   const page = readPage(app.store, { limit: 128, ...a });
   const { list, indices, clips, ...state } = snapshot(app, page.revision, a.expectedSelection);
   const notes = page.take(indices, ascending).map((index) => ({ index, ...noteOut(list[index]) }));
   const shown = page.take(clips, (x, y) => x.id - y.id).map(clipInfo);
   return {
-    ...page.meta(), ...state, activeWindow: app.wm?.active?.id ?? null,
+    ...page.meta(), ...state, activeWindow: activeWindow(app),
     snap: app.ui.snap, scale: app.ui.noteScale?.label ?? null,
     noteCount: indices.length, clipCount: clips.length, notes, clips: shown, clipIds: shown.map((c) => c.id),
   };

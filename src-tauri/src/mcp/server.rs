@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
+use super::context;
 use super::protocol::{self, Protocol};
 
 const MAX_BATCH: usize = 128;
@@ -58,10 +59,14 @@ pub(super) fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 
 impl<B: Backend> Server<B> {
     async fn run(&self, method: &str, params: Option<&Value>, protocol: Protocol) -> Result<Value, RpcError> {
+        if matches!(method, "tools/list" | "resources/list" | "resources/templates/list" | "prompts/list") && params.is_some_and(|p| p.get("cursor").is_some())
+        {
+            return Err(RpcError::new(INVALID_PARAMS, format!("Unknown cursor. Request {method} without a cursor.")));
+        }
         match method {
             "server/discover" if protocol == Protocol::Modern => Ok(json!({
                 "supportedVersions": protocol::versions(),
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
                 "instructions": self.instructions,
             })),
             "initialize" if protocol == Protocol::Legacy => {
@@ -69,18 +74,18 @@ impl<B: Backend> Server<B> {
                 let version = asked.filter(|v| protocol::LEGACY.contains(v)).unwrap_or(protocol::LEGACY[0]);
                 Ok(json!({
                     "protocolVersion": version,
-                    "capabilities": { "tools": { "listChanged": false } },
+                    "capabilities": { "tools": { "listChanged": false }, "resources": {}, "prompts": {} },
                     "serverInfo": { "name": self.name, "version": self.version },
                     "instructions": self.instructions,
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => {
-                if params.is_some_and(|p| p.get("cursor").is_some()) {
-                    return Err(RpcError::new(INVALID_PARAMS, "Unknown tool cursor. Request tools/list without a cursor."));
-                }
-                Ok(json!({ "tools": self.backend.list_tools().await? }))
-            }
+            "resources/list" => Ok(context::resources(false)),
+            "resources/templates/list" => Ok(context::resources(true)),
+            "resources/read" => context::read(&self.backend, params.unwrap_or(&Value::Null), protocol).await,
+            "prompts/list" => Ok(context::prompts()),
+            "prompts/get" => context::prompt(params.unwrap_or(&Value::Null)),
+            "tools/list" => Ok(json!({ "tools": self.backend.list_tools().await? })),
             "tools/call" => {
                 let name =
                     params.and_then(|p| p.get("name")).and_then(Value::as_str).ok_or_else(|| RpcError::new(INVALID_PARAMS, "tools/call needs a tool name"))?;
@@ -243,6 +248,10 @@ mod tests {
         fn call_tool(&self, name: String, args: Value) -> BoxFuture<'_, Result<Value, RpcError>> {
             Box::pin(async move {
                 match name.as_str() {
+                    "get_project" | "get_pattern" | "get_playlist" | "get_workspace" | "get_selection" | "get_mixer_track" | "get_automation" | "get_pads" => {
+                        let value = json!({"name":name, "arguments":args, "revision":"open-17"});
+                        Ok(json!({"content": [{"type": "text", "text": value.to_string()}], "structuredContent": value}))
+                    }
                     "add" => Ok(json!({ "structuredContent": { "sum": args["a"].as_i64().unwrap() + args["b"].as_i64().unwrap() } })),
                     _ => Err(RpcError::new(INVALID_PARAMS, format!("Unknown tool: {name}"))),
                 }
@@ -289,7 +298,74 @@ mod tests {
         assert_eq!(rpc(&url, "tools/call", json!({ "name": "ghost" })).await["error"]["message"], "Unknown tool: ghost");
         assert_eq!(rpc(&url, "tools/call", json!({})).await["error"]["code"], INVALID_PARAMS);
         assert_eq!(rpc(&url, "tools/call", json!({ "name": "add", "arguments": [1] })).await["error"]["code"], INVALID_PARAMS);
-        assert_eq!(rpc(&url, "resources/list", json!({})).await["error"]["code"], METHOD_NOT_FOUND);
+        assert_eq!(rpc(&url, "resources/subscribe", json!({})).await["error"]["code"], METHOD_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn resource_views_are_live_json_and_templates_only_accept_one_decimal_id() {
+        let url = start().await;
+        let capabilities = &rpc(&url, "initialize", json!({})).await["result"]["capabilities"];
+        assert_eq!(capabilities["resources"], json!({}));
+        assert_eq!(capabilities["prompts"], json!({}));
+        let list = rpc(&url, "resources/list", json!({})).await;
+        let resources = list["result"]["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), 5);
+        let templates = rpc(&url, "resources/templates/list", json!({})).await;
+        let templates = templates["result"]["resourceTemplates"].as_array().unwrap();
+        assert_eq!(templates.len(), 4);
+        for view in resources.iter().chain(templates) {
+            let uri = view["uri"].as_str().map(String::from).unwrap_or_else(|| {
+                let prefix = view["uriTemplate"].as_str().unwrap().split_once('{').unwrap().0;
+                format!("{prefix}17")
+            });
+            let reply = rpc(&url, "resources/read", json!({"uri": uri})).await;
+            let content = &reply["result"]["contents"][0];
+            assert_eq!(content["uri"], uri);
+            assert_eq!(content["mimeType"], "application/json");
+            let parsed: Value = serde_json::from_str(content["text"].as_str().unwrap()).unwrap();
+            assert_eq!(parsed["revision"], "open-17");
+            if view.get("uriTemplate").is_some() {
+                assert!(parsed["arguments"].as_object().unwrap().values().any(|v| *v == 17));
+            }
+            if parsed["name"] == "get_pattern" {
+                assert_eq!(parsed["arguments"], json!({"pattern":17,"includeIndices":true,"limit":128}));
+            }
+        }
+        for suffix in ["", "summary/", "mixer", "mixer/-1", "mixer/01", "mixer/1/2", "pads/9007199254740992", "patterns/1?limit=1", "save_project"] {
+            let response = rpc(&url, "resources/read", json!({"uri":format!("openstudio://project/{suffix}")})).await;
+            assert_eq!(response["error"]["code"], -32002);
+        }
+        for method in ["resources/list", "resources/templates/list", "prompts/list"] {
+            assert_eq!(rpc(&url, method, json!({"cursor":"missing"})).await["error"]["code"], INVALID_PARAMS);
+        }
+    }
+
+    #[tokio::test]
+    async fn review_prompts_return_text_and_check_all_arguments() {
+        let url = start().await;
+        let listed = rpc(&url, "prompts/list", json!({})).await;
+        assert_eq!(listed["result"]["prompts"].as_array().unwrap().len(), 3);
+        for (name, args, expected) in [
+            ("review_selection", json!({"focus":"timing"}), "get_selection"),
+            ("check_mix", json!({}), "render_audio"),
+            ("explain_effect", json!({"track":"500","slot":"9"}), "mixer track 500"),
+        ] {
+            let response = rpc(&url, "prompts/get", json!({"name":name,"arguments":args})).await;
+            let message = &response["result"]["messages"][0];
+            assert_eq!(message["role"], "user");
+            assert_eq!(message["content"]["type"], "text");
+            assert!(message["content"]["text"].as_str().unwrap().contains(expected));
+        }
+        for params in [
+            json!({"name":"missing"}),
+            json!({"name":"explain_effect"}),
+            json!({"name":"explain_effect","arguments":{"track":"501","slot":"0"}}),
+            json!({"name":"explain_effect","arguments":{"track":"1","slot":0}}),
+            json!({"name":"review_selection","arguments":{"focus":"other"}}),
+            json!({"name":"check_mix","arguments":{"unknown":"x"}}),
+        ] {
+            assert_eq!(rpc(&url, "prompts/get", params).await["error"]["code"], INVALID_PARAMS);
+        }
     }
 
     #[tokio::test]
@@ -330,6 +406,26 @@ mod tests {
                 "io.modelcontextprotocol/clientCapabilities": {}
             } }
         })
+    }
+
+    #[tokio::test]
+    async fn modern_context_reads_use_matching_headers_and_complete_results() {
+        let url = start().await;
+        for (method, key, name) in [("prompts/get", "name", "review_selection"), ("resources/read", "uri", "openstudio://project/summary")] {
+            let mut body = modern(method);
+            let headers = [("MCP-Protocol-Version", CURRENT), ("Mcp-Method", method), ("Mcp-Name", name)];
+            body["params"][key] = name.into();
+            let response: Value = post_with(&url, &body, &headers).await.json().await.unwrap();
+            assert_eq!(response["result"]["resultType"], "complete");
+            body["params"][key] = "different".into();
+            let bad: Value = post_with(&url, &body, &headers).await.json().await.unwrap();
+            assert_eq!(bad["error"]["code"], -32020);
+        }
+        let mut read = modern("resources/read");
+        read["params"]["uri"] = "openstudio://project/missing".into();
+        let headers = [("MCP-Protocol-Version", CURRENT), ("Mcp-Method", "resources/read"), ("Mcp-Name", "openstudio://project/missing")];
+        let response: Value = post_with(&url, read, &headers).await.json().await.unwrap();
+        assert_eq!(response["error"]["code"], INVALID_PARAMS);
     }
 
     #[tokio::test]

@@ -123,7 +123,7 @@ setControllerHandler({
 });
 const piano = createPianoRoll(app);
 const mixer = createMixer(app);
-app.editors = { rack, playlist, piano, mixer };
+app.editors = { rack, playlist, piano, mixer, settings, automation: autoEditor };
 app.effectWindow = createEffectWindow(app);
 app.actions.openEffect = (track, slot) => app.effectWindow.open(track, slot);
 installShortcuts(app);

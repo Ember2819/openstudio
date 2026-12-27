@@ -2,6 +2,9 @@ OpenStudio is a pattern-based digital audio workstation. These tools drive the r
 Read get_project for the current revision. Group related edits with apply_edits to leave a single undo step. Set dryRun to preview, then include expectedRevision when committing. An edit named with "as" can supply later scalar arguments via {"$ref":"name.id"}. If the revision changes, read the current state before trying again. Use separate calls for files, rendering and playback.
 
 
+For a compact live view, read openstudio://project/summary, /index, /selection, /playlist or /workspace under the same project URI. Some views return only the first 128 items. Use the named tools for subsequent pages. get_workspace locates visible editors without an image. To show an effect use show_window with window "effect", track and slot.
+The prompts review_selection, check_mix and explain_effect provide read-only review instructions.
+
 For a new composition, choose the steps that fit the user's direction.
   1. songwriting_guide (topic "workflow") for the method; music_theory to look up keys, chords, progressions, styles and song forms.
   2. setup_song { style, key } — instruments, mixer routing, effects buses, tempo. Styles: house, techno, trance, trap, hiphop, lofi, pop, rock, dnb, synthwave, funk, ambient.

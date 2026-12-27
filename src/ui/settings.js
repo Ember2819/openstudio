@@ -25,7 +25,7 @@ export function createSettings(app) {
   const win = wm.create({
     id: 'settings', title: 'Channel settings', icon: 'settings', minW: 420, minH: 220,
     rect: (dw, dh) => ({ x: Math.max(20, dw / 2 - 320), y: Math.max(40, dh / 2 - 190), w: 640, h: 360 }),
-    visible: false,
+    visible: false, restoreVisible: false,
   });
   win.body.classList.add('cs-body');
 
@@ -326,5 +326,5 @@ export function createSettings(app) {
   });
   win.on('collapse', () => { if (win.collapsed) keys?.stop(); });
 
-  return { open, win, update: () => { if (win.visible && !win.collapsed) editor?.update(); } };
+  return { open, win, current: () => chId, update: () => { if (win.visible && !win.collapsed) editor?.update(); } };
 }

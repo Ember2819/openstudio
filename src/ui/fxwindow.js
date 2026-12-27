@@ -16,7 +16,7 @@ export function createEffectWindow(app) {
   const win = wm.create({
     id: 'effect', title: 'Effect', icon: 'mixer', minW: 380, minH: 220,
     rect: (dw, dh) => ({ x: Math.max(20, dw / 2 - 330), y: Math.max(20, dh / 2 - 240), w: 660, h: 480 }),
-    visible: false,
+    visible: false, restoreVisible: false,
   });
 
   let cur = null; // { track, slot, type }

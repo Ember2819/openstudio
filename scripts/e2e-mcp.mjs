@@ -84,7 +84,7 @@ try {
     const headers = {
       'content-type': 'application/json', accept: 'application/json, text/event-stream',
       'mcp-protocol-version': version, 'mcp-method': method,
-      ...(params.name ? { 'mcp-name': params.name } : {}),
+      ...(params.name || params.uri ? { 'mcp-name': params.name ?? params.uri } : {}),
     };
     const _meta = {
       'io.modelcontextprotocol/protocolVersion': version,
@@ -102,7 +102,32 @@ try {
   const initialProject = await modern('tools/call', { name: 'get_project', arguments: {} });
   ok('per-request tool calls return structured project data without initialization', initialProject.resultType === 'complete' && initialProject.structuredContent.patterns.length > 0);
 
+  const summaryUri = 'openstudio://project/summary';
+  const modernSummary = await modern('resources/read', { uri: summaryUri });
+  const prompt = await modern('prompts/get', { name: 'check_mix', arguments: { scope: 'loop' } });
+  ok('modern clients can read the project and choose a review prompt', info.capabilities.resources && info.capabilities.prompts &&
+    modernSummary.contents[0].uri === summaryUri && JSON.parse(modernSummary.contents[0].text).revision === initialProject.structuredContent.revision &&
+    prompt.messages[0].content.text.includes('scope loop'));
+
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+  const { resources } = await client.listResources();
+  const { resourceTemplates } = await client.listResourceTemplates();
+  const { prompts } = await client.listPrompts();
+  const read = async (suffix) => {
+    const uri = 'openstudio://project/' + suffix;
+    const { contents } = await client.readResource({ uri });
+    if (contents.length !== 1 || contents[0].uri !== uri || contents[0].mimeType !== 'application/json') throw new Error('Unexpected resource ' + uri);
+    return JSON.parse(contents[0].text);
+  };
+  ok('SDK discovery includes five live views and four object templates', resources.length === 5 &&
+    resources.some((r) => r.uri === summaryUri) && resourceTemplates.length === 4 &&
+    resourceTemplates.some((r) => r.uriTemplate === 'openstudio://project/mixer/{track}'));
+  const effectPrompt = await client.getPrompt({ name: 'explain_effect', arguments: { track: '4', slot: '2' } });
+  ok('prompts are returned as user messages without executing tools', prompts.length === 3 && effectPrompt.messages[0].role === 'user' &&
+    effectPrompt.messages[0].content.text.includes('mixer track 4') && (await read('summary')).revision === initialProject.structuredContent.revision);
+  let missing;
+  try { await read('patterns/9007199254740991'); } catch (err) { missing = err; }
+  ok('a missing object produces a resource error', missing?.code === -32002, missing?.message);
   const run = async (name, a = {}) => {
     // the app allows 5 minutes: a machine without a fast CPU takes a while to render a song
     const res = await client.callTool({ name, arguments: a }, undefined, { timeout: 300000 });
@@ -188,6 +213,8 @@ try {
   ] });
   const id = kit.results[0].value.id;
   const pad = (await must('get_pads', { channel: id, pad: 'B2' })).pads[0];
+  const drumView = await read('pads/' + id);
+  ok('the pads resource sees the committed second bank', drumView.pads.length === 32 && drumView.pads[17].mixer === 500 && drumView.pads[17].layers.length === 2);
   const hits = await must('render_audio', { scope: 'pattern', channel: id, tail: 0, range: { start: 0, end: 8 } });
   ok('agent pad edits reach an audible kit with two velocity layers', pad.key === 40 && pad.mixer === 500 &&
     pad.layers[0].max === 64 && pad.layers[1].min === 65 && !hits.silent);
@@ -211,6 +238,11 @@ try {
   const placed = await must('add_clips', { clips: [{ type: 'pattern', pattern, track: 0, start: 0, length: 64 }] });
   await must('set_effect', { track: 6, type: 'reverb', params: { mix: 0.25 } });
   const curve = await must('create_automation', { target: { kind: 'mixer', track: 6, param: 'vol' }, length: 64, points: [{ step: 0, value: 0.4 }, { step: 64, value: 0.8 }] });
+
+  const views = await Promise.all(['index', 'playlist', 'patterns/' + pattern, 'automation/' + curve.id, 'mixer/6'].map(read));
+  ok('independent resource reads agree on the edited revision', views.every((view) => view.revision === curve.revision) &&
+    views[0].channels.some((c) => c.id === piano.id) && views[1].clips.some((c) => c.id === placed.added[0].id) &&
+    views[2].channels.some((c) => c.notes[0]?.index === 0) && views[3].points.length === 2 && views[4].effects[0].type === 'reverb');
 
   const curveEdits = [
     { tool: 'edit_automation', as: 'split', arguments: { id: curve.id, action: 'insert', step: 32, expectedPoints: 2 } },
@@ -249,6 +281,9 @@ try {
   ok('editor selections and focus round-trip across requests', picked.activeWindow === 'piano' && picked.notes[0].pitch === voice.pitch &&
     picked.channel === piano.id && picked.rackChannels.length === 2 && picked.mixerTracks.join() === '6,500' &&
     selectionPage.clipIds[0] === placed.added[0].id && selectionPage.page.nextOffset === null);
+  const selectedView = await read('selection');
+  ok('the selection resource follows current highlights', selectedView.selectionRevision === picked.selectionRevision &&
+    selectedView.notes[0].index === voice.index && selectedView.clipIds[0] === placed.added[0].id);
   const rejected = await run('set_selection', { pattern: 'absent', channel: 'Hat', focus: 'playlist' });
   ok('invalid multi-editor request leaves highlights alone', !!rejected.error &&
     (await must('get_selection', { expectedSelection: picked.selectionRevision })).activeWindow === 'piano');
@@ -495,6 +530,14 @@ try {
   const eqPatch = { f3: 165, type3: 'highpass', slope3: '24 dB/oct', enabled2: false, q3: 0.7 };
   const equalized = await must('set_effect', { ...eqSlot, type: 'peq', params: eqPatch });
   ok('EQ settings come back in the mixer summary', Object.entries(eqPatch).every(([k, v]) => equalized.effects[0].params[k] === v));
+  const workspace = await must('get_workspace');
+  const inspector = await must('show_window', { window: 'effect', ...eqSlot, maximized: true, expectedRevision: workspace.revision });
+  const openEditors = await read('workspace');
+  const openEq = openEditors.windows.find((w) => w.window === 'effect');
+  ok('an effect can be opened and located in the workspace without a screenshot', inspector.type === 'peq' && openEditors.active === 'effect' &&
+    openEq.maximized && openEq.track === 4 && openEq.slot === 0 && openEq.bounds.width > 0 && openEditors.revision === workspace.revision);
+  await must('show_window', { window: 'effect', ...eqSlot, maximized: false });
+  await must('show_window', { window: 'effect', visible: false });
   const badShape = await run('set_effect', { ...eqSlot, params: { enabled2: true, slope3: '96 dB/oct' } });
   ok('an unsupported slope rolls back the entire edit', badShape.error?.includes('slope3') &&
     (await must('get_mixer_track', { track: 4 })).effects[0].params.enabled2 === false);
