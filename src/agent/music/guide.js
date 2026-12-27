@@ -51,7 +51,7 @@ const MELODY = `# Melody
 
 const RHYTHM = `# Rhythm and groove
 
-- 16 steps per bar, 4 per beat. Kick on beats 1 and 3 (or all four for dance music), snare / clap on 2 and 4 (beat 3 for half-time trap).
+- In 4/4 there are 16 steps per bar, 4 per beat. Kick on beats 1 and 3 (or all four for dance music), snare / clap on 2 and 4 (beat 3 for half-time trap).
 - Hats carry the feel: accent the off-beats, vary velocity (loud 0.9, medium 0.65, soft 0.35). Identical velocities sound like a machine.
 - Add ghost notes (very quiet snare hits between backbeats) for funk, hip-hop, lo-fi, dnb: compose does it through "variation".
 - Swing (set_project swing 0–1) shifts every second 16th later: 0.15–0.3 for hip-hop / lo-fi / funk, 0 for dance.

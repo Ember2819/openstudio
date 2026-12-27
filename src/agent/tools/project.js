@@ -52,10 +52,10 @@ export const tools = [
   {
     name: 'get_project',
     title: 'Get project',
-    description: 'Overview of the open project: tempo, mode, loop, channels (with their settings), patterns, playlist summary, the mixer tracks in use, automations, samples, transport state and unsaved-changes flag. Includes a revision token for apply_edits. Call this first. Use get_pattern for notes, get_playlist for clips.',
-    inputSchema: obj({}),
+    description: 'Overview of the open project: tempo, mode, loop, channels (with their settings), patterns, playlist summary, the mixer tracks in use, automations, samples, transport state and unsaved-changes flag. Includes a revision token for apply_edits and paged reads. Request detail index for ids or summary for counts. Call this first. Use get_pattern for notes, get_playlist for clips.',
+    inputSchema: obj({ detail: choice(['summary', 'index', 'full'], 'summary for counts and transport, index for ids and names, full for all settings (default)') }),
     annotations: { ...RO, title: 'Get project' },
-    run: (_, app) => summarize(app),
+    run: (a, app) => summarize(app, a.detail),
   },
   {
     name: 'set_project',

@@ -1,5 +1,6 @@
 import { COLOR, PITCH, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { channelOf, clamp01, edit, fail, noteIn, noteOut, parsePitch, patternOf, round, MAX_PITCH } from '../helpers.js';
+import { PAGE, readPage } from '../read.js';
 import { patternInfo } from '../describe.js';
 import { arpeggiate, strum, chop, flam, snapToScale, velocityRamp, articulate, limitRange, flipVertical, glue, quickLegato } from '../../notetools.js';
 import { SCALES } from '../music/theory.js';
@@ -8,8 +9,9 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fals
 
 const NOTE = obj({
   pitch: PITCH,
+  name: str('Optional display name from get_pattern. Pitch determines the sound.'),
   start: step('Start in steps from the pattern start (4 steps = 1 quarter note)'),
-  length: step('Length in steps (1 = a 16th note)', { minimum: 0.0625 }),
+  length: step('Positive length in steps (1 = a 16th note)'),
   velocity: num('0-1 (default 0.78)', { minimum: 0, maximum: 1 }),
   muted: bool('Note is muted'),
   pan: num('Per-note pan -1 (left) .. 1 (right), default 0', { minimum: -1, maximum: 1 }),
@@ -86,17 +88,21 @@ export const tools = [
   {
     name: 'get_pattern',
     title: 'Get pattern',
-    description: 'Read a pattern\'s notes, per channel, sorted by start time. Defaults to the selected pattern; pass channel to read just one channel.',
-    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel') }),
+    description: 'Read notes in channel rack order, then by start time and pitch. Defaults to the selected pattern. Filter by channel or note start in [from, to). Use limit and page.nextOffset to read large patterns.',
+    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), ...PAGE }),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Get pattern' },
     run(a, app) {
       const { store } = app;
       const pat = patternOf(store, a.pattern);
       const only = a.channel === undefined ? null : channelOf(store, a.channel);
-      const channels = store.project.channels
-        .filter((c) => (only ? c.id === only.id : (pat.notes[c.id] || []).length))
-        .map((c) => ({ channel: c.id, name: c.name, notes: [...(pat.notes[c.id] || [])].sort((x, y) => x.s - y.s || x.p - y.p).map(noteOut) }));
-      return { ...patternInfo(store, pat), channels };
+      const page = readPage(store, a);
+      const channels = [];
+      for (const ch of only ? [only] : store.project.channels) {
+        const matches = (pat.notes[ch.id] ?? []).filter((n) => n.s >= page.from && n.s < page.to);
+        const notes = page.take(matches, (x, y) => x.s - y.s || x.p - y.p);
+        if (notes.length || only) channels.push({ channel: ch.id, name: ch.name, notes: notes.map(noteOut) });
+      }
+      return { ...patternInfo(store, pat), ...page.meta(), channels };
     },
   },
   {
@@ -161,7 +167,7 @@ export const tools = [
   {
     name: 'set_notes',
     title: 'Set notes',
-    description: 'REPLACE all notes of a channel in a pattern with the given list (an empty list clears the channel). Best for writing a part from scratch or rewriting one after get_pattern. Positions are in steps: 1 step = 16th note, 4 = beat, 16 = bar. Pitch is a number or a name like "C5" (MIDI 60 = C5). For drum kits the pitch is the kit key (see list_catalog drum_kits); for single-piece drum channels any pitch triggers the piece (use 60). Pass `parts` to write several channels in one call. Defaults to the selected pattern.',
+    description: 'REPLACE all notes of a channel in a pattern with the given list (an empty list clears the channel). Best for writing a part from scratch or rewriting one after get_pattern. A step is one sixteenth note (16 steps per bar in 4/4). Pitch is a number or a name like "C5" (MIDI 60 = C5). For drum kits the pitch is the kit key (see list_catalog drum_kits); for single-piece drum channels any pitch triggers the piece (use 60). Pass `parts` to write several channels in one call. Defaults to the selected pattern.',
     inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), notes: arr(NOTE, 'The complete note list'), parts: PARTS }),
     annotations: { ...WRITE, destructiveHint: true, idempotentHint: true, title: 'Set notes' },
     run(a, app) {

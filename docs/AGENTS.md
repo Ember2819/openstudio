@@ -131,6 +131,20 @@ Every channel is one of:
 | `drum` | 26 synthesized drum voices (808 / punchy / acoustic-style kicks and snares, claps, snaps, rimshots, hats, toms, congas, bongos, cowbell, wood block, triangle, cabasa, shakers, cymbals) |
 | `sampler` | Plays an audio file |
 
+### Reading a large project
+
+`get_project` defaults to full settings. Request `{"detail":"summary"}` to check the current selection,
+transport, object counts and undo history, or `{"detail":"index"}` to look up IDs and names.
+
+`get_pattern` and `get_playlist` take an optional step range and page size. For example,
+`{"from":32,"to":64,"limit":50}` returns up to 50 notes starting in that range or clips overlapping it.
+The end is exclusive. Notes are ordered by rack channel, start and pitch. Clips are ordered by track and start.
+
+For the next page, send the same filters with `offset` set to `page.nextOffset` and `expectedRevision`
+set to the returned `revision`. A null next offset means you have reached the end. If the revision changes,
+start again. To change only a range, use a filtered `transform_notes` or `remove_notes` followed by
+`add_notes` in a batch. **`set_notes` replaces the entire part**, including notes outside the page.
+
 ### Preview and commit a group of edits
 
 Use `get_project` to read the current `revision`. A single `apply_edits` request can prepare up to

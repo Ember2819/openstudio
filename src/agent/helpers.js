@@ -69,7 +69,7 @@ export const pickColor = (i) => COLORS[i % COLORS.length];
 export const edit = (store, fn) => store.transaction(fn);
 
 /** Notes as the agent sees them. */
-export const noteOut = (n) => ({ pitch: n.p, name: noteName(n.p), start: n.s, length: n.l, velocity: round(n.v), ...(n.m ? { muted: true } : {}), ...(n.pan ? { pan: n.pan } : {}), ...(n.fine ? { fine: n.fine } : {}), ...(n.mx ? { modX: n.mx } : {}), ...(n.my ? { modY: n.my } : {}), ...(n.sl ? { slide: true } : {}) });
+export const noteOut = (n) => ({ pitch: n.p, name: noteName(n.p), start: n.s, length: n.l, velocity: n.v, ...(n.m ? { muted: true } : {}), ...(n.pan ? { pan: n.pan } : {}), ...(n.fine ? { fine: n.fine } : {}), ...(n.mx ? { modX: n.mx } : {}), ...(n.my ? { modY: n.my } : {}), ...(n.sl ? { slide: true } : {}) });
 
 /** Notes as the agent sends them -> project notes. */
 export function noteIn(n, i = 0) {

@@ -118,6 +118,13 @@ try {
   const project = await must('get_project');
   ok('project reflects the edits', project.bpm === 120 && project.name === 'MCP demo' && project.channels.length === 5 && project.playlist.clipCount === 2 && project.unsavedChanges);
 
+  const summary = await must('get_project', { detail: 'summary' });
+  const first = await must('get_pattern', { pattern, channel: piano.id, limit: 3, expectedRevision: summary.revision });
+  const last = await must('get_pattern', { pattern, channel: piano.id, limit: 3, offset: first.page.nextOffset, expectedRevision: first.revision });
+  ok('compact views and paged reads agree across requests', !summary.channels && summary.counts.channels === 5 &&
+    first.page.total === 6 && first.page.nextOffset === 3 && last.page.nextOffset === null &&
+    first.channels[0].notes.every((n) => n.start === 0) && last.channels[0].notes.every((n) => n.start === 8));
+
   // render and listen (analytically)
   const mix = await must('render_audio', { scope: 'song' });
   ok('rendered mix has signal', !mix.silent && mix.peakDb > -30 && mix.peakDb <= 0.5, JSON.stringify({ peak: mix.peakDb, warnings: mix.warnings }));

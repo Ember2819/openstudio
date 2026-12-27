@@ -1,7 +1,9 @@
 import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
+import { PAGE, readPage } from '../read.js';
 import { clipInfo } from '../describe.js';
 import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
+import { watchProject } from '../../projectio.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TRACK = int('Playlist track, 0-124 (0 is the top track)', { minimum: 0, maximum: 124 });
@@ -12,7 +14,7 @@ const NEW_CLIP = obj({
   sample: int('Sample id from import_sample (for audio clips)'),
   automation: int('Automation id from create_automation (for automation clips)'),
   track: TRACK,
-  start: step('Start in steps (16 per bar)'),
+  start: step('Start in steps (16 per bar in 4/4)'),
   length: step('Length in steps (default: the pattern / sample / automation length)', { minimum: 0.25 }),
   offset: step('Steps into the source where playback starts'),
   gain: num('Audio clip gain, 1 = unchanged', { minimum: 0, maximum: 4 }),
@@ -30,7 +32,7 @@ const CLIP_PATCH = obj({
   fadeOut: step('Audio clip fade-out length in steps (0 = none)'),
   reverse: bool('Play the audio clip backwards'),
   pitch: num('Audio clip pitch shift in semitones, keeping its length (0 = none)', { minimum: -24, maximum: 24 }),
-  stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off. The clip length is not changed — set length too.', properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
+  stretch: { type: ['object', 'null'], description: 'Make an audio clip follow the project tempo: { mode: "stretch" (keep pitch) | "resample" (pitch follows), bpm: the loop\'s own tempo }, or null for off. The clip length is not changed — set length too.', additionalProperties: false, properties: { mode: { type: 'string', enum: ['stretch', 'resample'] }, bpm: { type: 'number', minimum: 20, maximum: 400 } }, required: ['mode', 'bpm'] },
 }, ['id']);
 
 export const tools = [
@@ -72,36 +74,42 @@ export const tools = [
   {
     name: 'get_playlist',
     title: 'Get playlist',
-    description: 'List playlist clips (id, type, track, start, length in steps, source), sorted by track then start, and the used playlist tracks. Filter by track or by a step range.',
-    inputSchema: obj({ track: TRACK, from: num('Only clips ending after this step'), to: num('Only clips starting before this step') }),
+    description: 'List playlist clips (id, type, track, start, length in steps, source), sorted by track then start, and the used playlist tracks. Filter by track or overlap with [from, to). Use limit and page.nextOffset to read large playlists.',
+    inputSchema: obj({ track: TRACK, ...PAGE }),
     annotations: { readOnlyHint: true, openWorldHint: false, title: 'Get playlist' },
     run(a, app) {
       const { store } = app;
-      const clips = store.project.playlist.clips
-        .filter((c) => (a.track === undefined || c.track === a.track) && (a.from === undefined || c.start + c.len > a.from) && (a.to === undefined || c.start < a.to))
-        .sort((x, y) => x.track - y.track || x.start - y.start)
-        .map(clipInfo);
+      const page = readPage(store, a);
+      const used = new Set();
+      const matches = store.project.playlist.clips.filter((c) => {
+        used.add(c.track);
+        return (a.track === undefined || c.track === a.track) && c.start + c.len > page.from && c.start < page.to;
+      });
+      const clips = page.take(matches, (x, y) => x.track - y.track || x.start - y.start).map(clipInfo);
       const tracks = store.project.playlist.tracks
         .map((t, i) => ({ track: i, name: t.name, mute: t.mute, mixer: t.mixer, color: t.color }))
-        .filter((t) => store.project.playlist.clips.some((c) => c.track === t.track) || t.mute || t.mixer || t.color || t.name !== `Track ${t.track + 1}`);
+        .filter((t) => used.has(t.track) || t.mute || t.mixer || t.color || t.name !== `Track ${t.track + 1}`);
       const end = store.playlistEndStep();
-      return { endStep: end, endBar: end / store.barSteps, tracks, clips };
+      return { endStep: end, endBar: end / store.barSteps, tracks, clips, ...page.meta() };
     },
   },
   {
     name: 'add_clips',
     title: 'Add clips',
-    description: 'Place clips on the playlist: pattern clips (play a pattern), audio clips (play an imported sample) and automation clips. Positions are in steps (16 = 1 bar). Returns the new clip ids. Only plays in song mode (set_project mode "song").',
+    description: 'Place clips on the playlist: pattern clips (play a pattern), audio clips (play an imported sample) and automation clips. Positions are in steps (16 per bar in 4/4). Returns the new clip ids. Only plays in song mode (set_project mode "song").',
     inputSchema: obj({ clips: arr(NEW_CLIP, 'Clips to place', { minItems: 1, maxItems: 500 }) }, ['clips']),
     annotations: { ...WRITE, title: 'Add clips' },
     async run(a, app) {
       const { store, engine, transport } = app;
       // resolve everything first (audio needs decoding) so a bad entry changes nothing
-      const { project } = store;
+      const unchanged = a.clips.some((c) => c.type === 'audio') && watchProject(store);
       const planned = [];
       for (const [i, c] of a.clips.entries()) {
         playlistTrackOf(store, c.track);
         const at = `clips[${i}]`;
+        for (const [field, type] of Object.entries({ pattern: 'pattern', sample: 'audio', gain: 'audio', automation: 'automation' })) {
+          if (c[field] !== undefined && c.type !== type) fail(`${at}.${field} is for ${type} clips only.`);
+        }
         if (c.type === 'pattern') {
           if (c.pattern === undefined) fail(`${at}: pattern clips need pattern`);
           const pat = patternOf(store, c.pattern);
@@ -110,7 +118,6 @@ export const tools = [
           if (!store.samples.has(c.sample)) fail(`${at}: no sample with id ${c.sample} — use import_sample`);
           const buf = await engine.ensureSample(c.sample);
           app.signal?.throwIfAborted();
-          if (project !== store.project) fail('The project changed while decoding clips. Try again.');
           if (!buf) fail(`${at}: sample ${c.sample} could not be decoded`);
           planned.push({ type: 'audio', sampleId: c.sample, len: Math.max(0.25, transport.tempo.stepsForDuration(c.start, buf.duration) - (c.offset ?? 0)), ...(c.gain !== undefined ? { gain: c.gain } : {}) });
         } else {
@@ -118,6 +125,7 @@ export const tools = [
           planned.push({ type: 'auto', autoId: automationOf(store, c.automation).id, len: automationOf(store, c.automation).len });
         }
       }
+      if (unchanged && !unchanged()) fail('The project changed while decoding clips. Try again.');
       const made = edit(store, () => a.clips.map((c, i) => {
         const p = planned[i];
         const clip = store.addClip({ ...p, track: c.track, start: c.start, len: c.length ?? p.len, offset: c.offset ?? 0 });
@@ -136,7 +144,17 @@ export const tools = [
     run(a, app) {
       const { store } = app;
       const targets = a.clips.map((p) => ({ p, clip: clipOf(store, p.id) }));
-      for (const { p } of targets) if (p.track !== undefined) playlistTrackOf(store, p.track);
+      const seen = new Set();
+      for (const { p, clip } of targets) {
+        if (seen.has(p.id)) fail(`Only specify clip ${p.id} once in update_clips.`);
+        seen.add(p.id);
+        if (p.track !== undefined) playlistTrackOf(store, p.track);
+        if (clip.type !== 'audio') {
+          for (const key of ['gain', 'fadeIn', 'fadeOut', 'reverse', 'pitch', 'stretch']) {
+            if (p[key] !== undefined) fail(`${key} is only available on audio clips.`);
+          }
+        }
+      }
       edit(store, () => {
         for (const { p, clip } of targets) {
           if (p.track !== undefined) clip.track = p.track;
@@ -145,7 +163,11 @@ export const tools = [
           if (p.offset !== undefined) clip.offset = p.offset;
           if (p.mute !== undefined) clip.mute = p.mute;
           if (p.gain !== undefined) clip.gain = p.gain;
-          for (const k of ['fadeIn', 'fadeOut']) if (p[k] !== undefined) { if (p[k] > 0) clip[k] = Math.min(p[k], clip.len); else delete clip[k]; }
+          for (const k of ['fadeIn', 'fadeOut']) {
+            const duration = p[k] ?? clip[k];
+            if (duration > 0) clip[k] = Math.min(duration, clip.len);
+            else delete clip[k];
+          }
           if (p.reverse !== undefined) { if (p.reverse) clip.reverse = true; else delete clip.reverse; }
           if (p.pitch !== undefined) { if (p.pitch) clip.pitch = p.pitch; else delete clip.pitch; }
           if (p.stretch !== undefined) { if (p.stretch) clip.stretch = { mode: p.stretch.mode, bpm: p.stretch.bpm }; else delete clip.stretch; }

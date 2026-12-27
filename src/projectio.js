@@ -1,10 +1,25 @@
-// File dialogs and MCP requests can both be in flight while the musician keeps editing.
-// Selection changes are harmless. Comparing the contents also catches direct edits during a drag.
-export function watchProject(store) {
+// Keep only weak sample identities in long-lived revision checks. Decoding a
+// sample may populate its cache, but only replacing it changes the recording.
+const samples = new WeakMap();
+let serial = 0;
+function sampleIdentity(sample) {
+  if (!samples.has(sample)) samples.set(sample, ++serial);
+  return samples.get(sample);
+}
+
+// Selection changes are harmless during file dialogs. Agent previews also use
+// the selection to resolve references, so their guards include it.
+export function watchProject(store, { selection = false } = {}) {
   const { session } = store;
-  const contents = () => JSON.stringify({ ...store.project, selected: undefined });
+  const contents = () => selection ? store.snapshot() : JSON.stringify({ ...store.project, selected: undefined });
   const before = contents();
-  return () => session === store.session && before === contents();
+  const bank = new Map();
+  for (const [id, sample] of store.samples) bank.set(id, sampleIdentity(sample));
+  return () => {
+    if (session !== store.session || store.samples.size !== bank.size) return false;
+    for (const [id, sample] of store.samples) if (!bank.has(id) || bank.get(id) !== samples.get(sample)) return false;
+    return before === contents();
+  };
 }
 
 const saving = new WeakSet();

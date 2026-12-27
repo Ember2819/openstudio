@@ -20,7 +20,8 @@ Model:
 - Volumes and pans: channel vol 0-1 (default 0.78), mixer vol 0-1 (0.8 = 0 dB, 1 = +6 dB), pan -1 (left) to 1 (right).
 
 Working well:
-- Start with get_project to see the current state, and list_catalog to find instruments, presets, effects and parameter ranges.
+- Start with get_project. Use detail "summary" for counts and the revision, "index" for ids and names, or the default "full" for settings. Use list_catalog for instruments, presets, effects and parameter ranges.
+- Limit get_pattern and get_playlist by step range (from inclusive, to exclusive) or limit. For the next page pass offset from page.nextOffset and expectedRevision from revision. A null nextOffset ends the list. Never replace a whole part with a partial page.
 - Every mutating call is one undo step for the user (undo / redo tools mirror Ctrl+Z / Ctrl+Y). Do not discard the user's unsaved work: new_project, open_project, setup_song and build_song refuse unless you save first or pass force / clear.
 - Prefer compose / set_notes / add_notes with many notes at once over many single calls.
 - Check the result: analyze_song for the writing, render_audio for the sound, screenshot for the UI.

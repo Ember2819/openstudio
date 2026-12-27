@@ -85,20 +85,11 @@ export function transportInfo(app) {
   };
 }
 
-export function summarize(app) {
+export function summarize(app, detail = 'full') {
   const { store } = app;
   const p = store.project;
-  const usedTracks = [];
-  const perTrack = new Map();
-  for (const c of p.playlist.clips) perTrack.set(c.track, (perTrack.get(c.track) || 0) + 1);
-  p.playlist.tracks.forEach((t, i) => {
-    if (perTrack.has(i) || t.mute || t.mixer || t.color || t.name !== `Track ${i + 1}`) usedTracks.push({ track: i, name: t.name, mute: t.mute, mixer: t.mixer, clips: perTrack.get(i) || 0 });
-  });
   const end = store.playlistEndStep();
-  const mixerTracks = [];
-  const used = store.usedMixerTracks();
-  for (let i = 0; i < MIXER_TRACKS; i++) if (used.has(i)) mixerTracks.push(mixerTrackInfo(store, i));
-  return {
+  const basic = {
     name: p.name,
     revision: projectRevision(store),
     filePath: store.filePath,
@@ -113,13 +104,31 @@ export function summarize(app) {
     loop: p.loop ? { ...p.loop, enabled: app.transport.loopEnabled } : null,
     selected: { channel: p.selected.channel, pattern: p.selected.pattern, mixerTrack: p.selected.mixer },
     transport: transportInfo(app),
-    channels: p.channels.map((c) => channelInfo(app, c)),
-    patterns: p.patterns.map((pat) => patternInfo(store, pat)),
-    playlist: { clipCount: p.playlist.clips.length, endStep: end, endBar: end / store.barSteps, tracks: usedTracks },
-    mixer: mixerTracks,
+    playlist: { clipCount: p.playlist.clips.length, endStep: end, endBar: end / store.barSteps },
+    counts: { channels: p.channels.length, patterns: p.patterns.length, markers: p.markers.length, automations: p.automations.length, samples: store.samples.size },
+    history: { canUndo: store.undoStack.length > 0, canRedo: store.redoStack.length > 0, undoSteps: store.undoStack.length, redoSteps: store.redoStack.length },
+  };
+  if (detail === 'summary') return basic;
+  const full = detail === 'full';
+  const usedTracks = [];
+  const perTrack = new Map();
+  for (const c of p.playlist.clips) perTrack.set(c.track, (perTrack.get(c.track) || 0) + 1);
+  p.playlist.tracks.forEach((t, i) => {
+    if (perTrack.has(i) || t.mute || t.mixer || t.color || t.name !== `Track ${i + 1}`) usedTracks.push({ track: i, name: t.name, mute: t.mute, mixer: t.mixer, clips: perTrack.get(i) || 0 });
+  });
+  const mixer = [];
+  const used = store.usedMixerTracks();
+  for (let i = 0; i < MIXER_TRACKS; i++) {
+    if (used.has(i)) mixer.push(full ? mixerTrackInfo(store, i) : { track: i, name: p.mixer[i].name });
+  }
+  return {
+    ...basic,
+    channels: p.channels.map((c) => full ? channelInfo(app, c) : { id: c.id, name: c.name, type: c.type, role: roleOf(c), mixer: c.mixer }),
+    patterns: p.patterns.map((pat) => full ? patternInfo(store, pat) : { id: pat.id, name: pat.name, bars: pat.bars }),
+    playlist: { ...basic.playlist, tracks: usedTracks },
+    mixer,
     automations: p.automations.map((a) => automationInfo(store, a)),
     samples: [...store.samples].map(([id, s]) => ({ id, name: s.name, bytes: s.data.byteLength })),
-    history: { canUndo: store.undoStack.length > 0, canRedo: store.redoStack.length > 0 },
   };
 }
 

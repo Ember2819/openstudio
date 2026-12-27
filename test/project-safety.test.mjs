@@ -162,3 +162,16 @@ test('edits arriving as the autosave is cleared keep the window open', async () 
   assert.equal(app.store.currentPattern.name, 'Keep me');
   assert.ok(app.store.dirty);
 });
+
+test('a pending save detects a replaced sample even when the project JSON stays the same', async () => {
+  const app = makeApp();
+  const id = app.store.addSample('take.wav', new ArrayBuffer(32));
+  app.store.dirty = true;
+  app.files.write = async (path) => {
+    app.store.samples.set(id, { name: 'take.wav', data: new ArrayBuffer(64), buffer: null });
+    return path;
+  };
+  await call(app, 'save_project', { path: '/projects/take.osp' });
+  assert.equal(app.store.dirty, true);
+  assert.equal(app.store.samples.get(id).data.byteLength, 64);
+});
