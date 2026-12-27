@@ -739,7 +739,9 @@ export function createPlaylist(app) {
 
   function paint(a, b) {
     const { track, start, len, patId } = drag;
-    const positions = paintStarts(clips(), track, start, len, a, b);
+    let positions;
+    try { positions = paintStarts(clips(), track, start, len, a, b); }
+    catch (error) { showToast(error.message); return; }
     if (!positions.length) return;
     beginDragEdit();
     for (const pos of positions) S.selection.add(placeClip(patId, track, pos, len).id);

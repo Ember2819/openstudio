@@ -1,4 +1,6 @@
 import { h, clamp, isBlackKey, noteName, rgba, MAX_PITCH } from '../util.js';
+import { keymap } from '../keymap.js';
+import { installNoteGestures } from './pianogestures.js';
 import { noteColors, readableInk } from './clipcolors.js';
 import { centeredPitch, pianoView, zoomPiano } from './pianoview.js';
 import { showToast } from './toast.js';
@@ -20,14 +22,15 @@ const KEYS_W = 84;
 const RULER_H = 22;
 const VEL_H = 86;
 const PITCHES = MAX_PITCH + 1;
-const MIN_LEN = 0.0625;
 
 const TOOLS = [
-  ['draw', 'pencil', 'Draw — click to add notes, drag to move or resize, right-click to delete'],
-  ['select', 'select', 'Select — drag a box to select notes (hold Ctrl for a temporary select tool)'],
-  ['delete', 'eraser', 'Delete — click or drag over notes to remove them'],
-  ['mute', 'mute', 'Mute — click notes to mute or unmute them'],
-  ['slice', 'slice', 'Slice — click a note to cut it in two'],
+  ['draw', 'pencil', 'P', 'Draw', 'Add, move or resize a note · Shift-drag to clone · Right-drag to delete'],
+  ['paint', 'paint', 'B', 'Paint', 'Draw a line of notes · Shift replaces pitches · Alt halves the spacing'],
+  ['drum', 'drum', 'N', 'Drums', 'Paint at the snap length · Click a hit to mute it · Alt for double time'],
+  ['delete', 'eraser', 'D', 'Delete', 'Click or drag across notes to delete them'],
+  ['mute', 'mute', 'T', 'Mute', 'Click or drag across notes to mute or restore them'],
+  ['slice', 'slice', 'C', 'Slice', 'Drag a cut across one or more pitches · Alt ignores snap'],
+  ['select', 'select', 'E', 'Select', 'Drag to select notes · Shift adds to the selection · Hold Ctrl in other tools'],
 ];
 
 const SCALES = {
@@ -63,16 +66,22 @@ export function createPianoRoll(app) {
     visible: false,
   });
 
-  const S = { tool: 'draw', px: 24, rowH: 16, selection: new Set(), lastLen: null, clipboard: [], ghosts: true, band: null, pressed: new Set(), scale: null /* {root, name} */, chord: null, lane: 'v', slide: false };
+  const S = { tool: 'draw', px: 24, rowH: 16, selection: new Set(), lastLen: null, clipboard: [], ghosts: true, editGhosts: false, resizeLeft: true, band: null, cut: null, pressed: new Set(), scale: null /* {root, name} */, chord: null, lane: 'v', slide: false };
 
   // ---------------------------------------------------------------- layout
-  const toolBtns = TOOLS.map(([id, ico, tip]) => {
-    const b = h('button', { class: 'tbtn', 'data-hint': tip, onClick: () => { S.tool = id; refreshTools(); } }, icon(ico));
-    b._id = id;
-    return b;
-  });
-  const refreshTools = () => toolBtns.forEach((b) => b.classList.toggle('on', b._id === S.tool));
-  refreshTools();
+  const toolBtns = TOOLS.map(([id, ico, key, label, tip]) => h('button', {
+    class: 'tbtn', 'data-tool': id, 'aria-label': label, 'data-hint': `${label} (${key} with typing piano off) — ${tip}`,
+    onClick: () => chooseTool(id),
+  }, icon(ico), h('span', {}, label)));
+  function chooseTool(id) {
+    S.tool = id;
+    for (const b of toolBtns) {
+      const active = b.dataset.tool === id;
+      b.classList.toggle('on', active);
+      b.setAttribute('aria-pressed', String(active));
+    }
+  }
+  chooseTool('draw');
 
   const chanLabel = h('span', { class: 'pr-chan-name' }, '');
   const chanSwatch = h('span', { class: 'pat-swatch' });
@@ -106,6 +115,9 @@ export function createPianoRoll(app) {
   const toolsBtn = h('button', { class: 'dd', 'data-hint': 'Piano roll tools — act on the selection, or on every note when nothing is selected' }, h('span', {}, 'Tools'), h('span', { class: 'caret' }, '▼'));
   toolsBtn.addEventListener('click', () => {
     showMenuBelow(toolsBtn, [
+      { label: 'Resize from left edge', checked: S.resizeLeft, shortcut: 'Ctrl+Alt+Home', action: () => { S.resizeLeft = !S.resizeLeft; } },
+      { label: 'Editable ghost notes', checked: S.editGhosts, shortcut: 'Ctrl+Alt+V', action: () => setGhosts(true, !S.editGhosts) },
+      { separator: true },
       { label: 'Quick quantize', shortcut: 'Ctrl+Q', action: () => quantize() },
       { label: 'Quantize start times only', action: () => quantize(true) },
       { label: 'Quick legato', shortcut: 'Ctrl+L', action: () => legato() },
@@ -143,7 +155,27 @@ export function createPianoRoll(app) {
   });
   // slide mode: new notes are slide notes (they bend the notes under them instead of playing)
   const slideBtn = h('button', { class: 'tbtn', 'data-hint': 'Slide — new notes glide the notes already playing to their pitch (FL slide notes)', onClick: () => { S.slide = !S.slide; slideBtn.classList.toggle('on', S.slide); } }, icon('slide'));
-  const ghostBtn = h('button', { class: 'tbtn on', 'data-hint': 'Show notes of other channels as ghosts', onClick: () => { S.ghosts = !S.ghosts; ghostBtn.classList.toggle('on', S.ghosts); invalidate(); } }, icon('note'));
+  function setGhosts(show, edit = false) {
+    S.ghosts = show;
+    S.editGhosts = show && edit;
+    ghostBtn.classList.toggle('on', show);
+    ghostBtn.classList.toggle('editable', S.editGhosts);
+    ghostBtn.setAttribute('aria-pressed', String(show));
+    ghostBtn.dataset.hint = S.editGhosts ? 'Edit ghost notes · Ctrl+Alt+V to lock them'
+      : 'Ghost notes · Alt+V to toggle · Double right-click a ghost to open its channel';
+    invalidate();
+  }
+  const ghostBtn = h('button', {
+    class: 'tbtn', 'aria-label': 'Ghost notes',
+    onClick: () => setGhosts(!S.ghosts),
+    onContextmenu: (e) => {
+      e.preventDefault();
+      showMenuBelow(ghostBtn, [
+        { label: 'Show ghost notes', checked: S.ghosts, shortcut: 'Alt+V', action: () => setGhosts(!S.ghosts) },
+        { label: 'Editable ghost notes', checked: S.editGhosts, shortcut: 'Ctrl+Alt+V', action: () => setGhosts(true, !S.editGhosts) },
+      ]);
+    },
+  }, icon('note'));
   const zoomOut = h('button', { class: 'tbtn', 'data-hint': 'Zoom out (Page Down)', onClick: () => zoom(1 / 1.3) }, icon('minus'));
   const zoomIn = h('button', { class: 'tbtn', 'data-hint': 'Zoom in (Page Up)', onClick: () => zoom(1.3) }, icon('plus'));
   const fit = h('button', {
@@ -163,7 +195,7 @@ export function createPianoRoll(app) {
     h('div', { class: 'tb-group pr-zoom' }, zoomOut, fit, zoomIn));
 
   const toolbar = h('div', { class: 'pr-toolbar' },
-    h('div', { class: 'tb-group' }, toolBtns),
+    h('div', { class: 'tb-group pr-tools', role: 'group', 'aria-label': 'Piano roll tools' }, toolBtns),
     h('div', { class: 'pr-sep' }),
     createSnapSelect(app),
     h('div', { class: 'pr-sep' }),
@@ -209,7 +241,7 @@ export function createPianoRoll(app) {
   const g2 = { grid: cGrid.getContext('2d'), ruler: cRuler.getContext('2d'), keys: cKeys.getContext('2d'), vel: cVel.getContext('2d') };
   const sizes = { gw: 0, gh: 0 };
 
-  let firstLayout = true, openingView = null, previousView = null, pointer = null;
+  let firstLayout = true, openingView = null, previousView = null;
   function layout() {
     const gw = gridWrap.clientWidth;
     const gh = gridWrap.clientHeight;
@@ -414,6 +446,20 @@ export function createPianoRoll(app) {
       }
     }
 
+    if (S.cut) {
+      const { from, to } = S.cut;
+      const dir = from.pitch >= to.pitch ? 1 : -1;
+      const y = (pitch) => (MAX_PITCH + 0.5 - pitch) * rh - sy;
+      ctx.strokeStyle = T.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(from.step * px - sx, y(from.pitch) - dir * rh / 2);
+      ctx.lineTo(from.step * px - sx, y(from.pitch));
+      ctx.lineTo(to.step * px - sx, y(to.pitch));
+      ctx.lineTo(to.step * px - sx, y(to.pitch) + dir * rh / 2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
     if (S.band) {
       const b = S.band;
       const x = Math.min(b.x0, b.x1) - sx;
@@ -564,29 +610,19 @@ export function createPianoRoll(app) {
     const r = scroller.getBoundingClientRect();
     return { x: e.clientX - r.left + scroller.scrollLeft, y: e.clientY - r.top + scroller.scrollTop, vx: e.clientX - r.left, vy: e.clientY - r.top };
   };
-  const onScrollbar = (e) => {
-    const r = scroller.getBoundingClientRect();
-    return e.clientX - r.left > scroller.clientWidth || e.clientY - r.top > scroller.clientHeight;
-  };
   const pitchAt = (y) => clamp(PITCHES - 1 - Math.floor(y / S.rowH), 0, PITCHES - 1);
 
-  function noteAt(x, y) {
-    const list = notes();
+  function noteAt(x, y, list = notes()) {
     const row = pitchAt(y);
     for (let i = list.length - 1; i >= 0; i--) {
       const n = list[i];
       if (n.p !== row) continue;
       const x0 = n.s * S.px;
       const x1 = x0 + Math.max(n.l * S.px, 5);
-      if (x >= x0 && x <= x1) return n;
+      if (x >= x0 && x < x1) return n;
     }
     return null;
   }
-  const onRightEdge = (n, x) => {
-    const x1 = (n.s + n.l) * S.px;
-    return x1 - x <= 6 && n.l * S.px > 10;
-  };
-
   let notesDirty = false;
   function emitNotes() {
     if (notesDirty) return;
@@ -594,154 +630,10 @@ export function createPianoRoll(app) {
     requestAnimationFrame(() => { notesDirty = false; store.emit('notes'); });
   }
 
-  let drag = null;
-  // Checkpoints are taken lazily — right before a tool's first real change — so clicks that change nothing
-  // (erase on empty space, mute without a hit, grabbing a note without moving it) leave no undo step behind.
-  const ensureCheckpoint = () => { if (!drag.cp) { store.checkpoint(); drag.cp = true; } };
-  scroller.addEventListener('contextmenu', (e) => e.preventDefault());
-  scroller.addEventListener('pointerdown', (e) => {
-    if (onScrollbar(e)) return;
-    root.focus({ preventScroll: true });
-    const ch = chan();
-    if (!ch) return;
-    const w = world(e);
-    const step = w.x / S.px;
-    const pitch = pitchAt(w.y);
-    const hit = noteAt(w.x, w.y);
-    const sz = e.altKey ? 0 : snap();
-    let tool = S.tool;
-    if (e.button === 2) tool = 'erase';
-    else if (e.ctrlKey || e.metaKey) tool = 'select';
-    scroller.setPointerCapture(e.pointerId);
-
-    if (tool === 'erase' || tool === 'delete') {
-      drag = { type: 'erase', cp: false };
-      eraseAt(w);
-      return;
-    }
-
-    if (tool === 'mute') {
-      drag = { type: 'mute', done: new Set(), cp: false };
-      if (hit) { ensureCheckpoint(); hit.m = !hit.m; drag.done.add(hit); emitNotes(); invalidate(); }
-      return;
-    }
-    if (tool === 'slice') {
-      if (!hit) return;
-      const at = snapRound(step, sz || 0.25);
-      if (at <= hit.s + 0.01 || at >= hit.s + hit.l - 0.01) return;
-      store.checkpoint();
-      const tail = { ...hit, s: at, l: hit.s + hit.l - at };
-      hit.l = at - hit.s;
-      store.notesOf(pat(), chan().id).push(tail);
-      emitNotes(); invalidate();
-      return;
-    }
-
-    if (hit) {
-      if (!S.selection.has(hit)) { if (!e.shiftKey) S.selection.clear(); S.selection.add(hit); }
-      else if (e.shiftKey) { S.selection.delete(hit); invalidate(); return; }
-      const sel = [...S.selection];
-      if (onRightEdge(hit, w.x)) {
-        drag = { type: 'resize', anchor: step, orig: sel.map((n) => ({ n, l: n.l })), primary: hit, cp: false };
-      } else {
-        drag = { type: 'move', anchor: step, anchorPitch: pitch, bounds: noteBounds(sel), orig: sel.map((n) => ({ n, s: n.s, p: n.p })), primary: hit, lastPitch: pitch, cp: false };
-        playPreview(ch, hit.p, hit.v);
-      }
-      invalidate();
-      return;
-    }
-
-    if (tool === 'select') {
-      if (!e.shiftKey) S.selection.clear();
-      drag = { type: 'band', base: new Set(S.selection) };
-      S.band = { x0: w.x, y0: w.y, x1: w.x, y1: w.y };
-      invalidate();
-      return;
-    }
-
-    // draw: create a note
-    S.selection.clear();
-    store.checkpoint();
-    const len = S.lastLen ?? (snap() || 1);
-    const start = Math.max(0, snapFloor(step, sz));
-    const pitches = (S.chord ? CHORDS[S.chord] : [0]).map((i) => pitch + i).filter((p) => p < PITCHES);
-    const made = pitches.map((p) => store.addNote(pat(), ch.id, { p, s: start, l: len, v: 0.78, sl: S.slide }));
-    made.forEach((n) => S.selection.add(n));
-    drag = { type: 'resize', anchor: step, orig: made.map((n) => ({ n, l: n.l })), primary: made[0], created: true, cp: true };
-    for (const p of pitches) playPreview(ch, p, 0.78, true);
-    updateSpacer();
-    emitNotes();
-    invalidate();
+  installNoteGestures({
+    store, win, root, grid: scroller, S, chords: CHORDS, world, pitchAt, snap, notes, noteAt,
+    updateSpacer, emitNotes, invalidate, playPreview,
   });
-
-  scroller.addEventListener('pointerleave', () => { pointer = null; });
-  scroller.addEventListener('pointermove', (e) => {
-    const w = world(e);
-    pointer = { x: w.vx, y: w.vy };
-    if (!drag) {
-      // cursor hints
-      const hit = onScrollbar(e) ? null : noteAt(w.x, w.y);
-      scroller.style.cursor = hit && onRightEdge(hit, w.x) ? 'ew-resize' : hit ? 'grab' : S.tool === 'draw' ? 'crosshair' : 'default';
-      return;
-    }
-    const step = w.x / S.px;
-    const sz = e.altKey ? 0 : snap();
-    if (drag.type === 'move') {
-      let ds = snapRound(step - drag.anchor, sz);
-      const dp = pitchAt(w.y) - drag.anchorPitch;
-      const { start, low, high } = drag.bounds;
-      ds = Math.max(ds, -start);
-      const dpc = clamp(dp, -low, PITCHES - 1 - high);
-      if (ds !== 0 || dpc !== 0) ensureCheckpoint();
-      for (const o of drag.orig) { o.n.s = o.s + ds; o.n.p = o.p + dpc; }
-      if (drag.primary.p !== drag.lastPitch) { drag.lastPitch = drag.primary.p; playPreview(chan(), drag.primary.p, drag.primary.v); }
-      store.normalizePattern(pat());
-      updateSpacer();
-    } else if (drag.type === 'resize') {
-      const delta = step - drag.anchor;
-      const len = drag.orig.map((o) => Math.max(sz || MIN_LEN, snapRound(o.l + delta, sz || 0.0625)));
-      if (len.some((l, i) => l !== drag.orig[i].l)) ensureCheckpoint();
-      drag.orig.forEach((o, i) => { o.n.l = len[i]; });
-      S.lastLen = drag.primary.l;
-      store.normalizePattern(pat());
-      updateSpacer();
-    } else if (drag.type === 'band') {
-      S.band.x1 = w.x; S.band.y1 = w.y;
-      const x0 = Math.min(S.band.x0, S.band.x1) / S.px, x1 = Math.max(S.band.x0, S.band.x1) / S.px;
-      const p1 = pitchAt(Math.min(S.band.y0, S.band.y1)), p0 = pitchAt(Math.max(S.band.y0, S.band.y1));
-      S.selection = new Set(drag.base);
-      for (const n of notes()) if (n.s < x1 && n.s + n.l > x0 && n.p >= p0 && n.p <= p1) S.selection.add(n);
-    } else if (drag.type === 'erase') {
-      eraseAt(w);
-    } else if (drag.type === 'mute') {
-      const hit = noteAt(w.x, w.y);
-      if (hit && !drag.done.has(hit)) { ensureCheckpoint(); hit.m = !hit.m; drag.done.add(hit); }
-    }
-    emitNotes();
-    invalidate();
-  });
-
-  const endDrag = () => {
-    if (!drag) return;
-    if ((drag.type === 'move' || drag.type === 'resize') && drag.cp) { store.dirty = true; } // cp: something actually changed
-    drag = null;
-    S.band = null;
-    invalidate();
-    emitNotes();
-  };
-  scroller.addEventListener('pointerup', endDrag);
-  scroller.addEventListener('pointercancel', endDrag);
-
-  function eraseAt(w) {
-    const hit = noteAt(w.x, w.y);
-    if (!hit) return;
-    ensureCheckpoint();
-    const list = notes();
-    list.splice(list.indexOf(hit), 1);
-    S.selection.delete(hit);
-    emitNotes();
-    invalidate();
-  }
 
   let previewVoices = [];
   function playPreview(ch, pitch, vel, keepOthers = false) {
@@ -1018,13 +910,26 @@ export function createPianoRoll(app) {
     const sel = [...S.selection];
     const key = e.key.toLowerCase();
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
-    if (!ctrl && !e.altKey && ['PageUp', 'PageDown'].includes(e.key)) {
+    if (!ctrl && !e.altKey && !e.shiftKey && !app.ui.typingPiano && !e.isComposing && !keymap.capturing) {
+      const letter = e.key.toUpperCase();
+      const tool = TOOLS.find(([, , shortcut]) => shortcut === letter);
+      if (tool && !keymap.map().has(letter)) { handled(); chooseTool(tool[0]); return; }
+    }
+    if (e.altKey && key === 'v') {
       handled();
-      zoom(e.key === 'PageUp' ? 1.3 : 1 / 1.3, pointer?.x);
+      if (ctrl) setGhosts(true, !S.editGhosts);
+      else setGhosts(!S.ghosts);
+    } else if (ctrl && e.altKey && e.key === 'Home') {
+      handled();
+      S.resizeLeft = !S.resizeLeft;
+      showToast(S.resizeLeft ? 'Resize from either edge' : 'Resize from the right edge only');
+    } else if (!ctrl && !e.altKey && ['PageUp', 'PageDown'].includes(e.key)) {
+      handled();
+      zoom(e.key === 'PageUp' ? 1.3 : 1 / 1.3, S.pointer?.x);
     } else if (!ctrl && !e.altKey && e.shiftKey && ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyZ'].includes(e.code)) {
       handled();
       const scale = { Digit1: 8, Digit2: 24, Digit3: 64 }[e.code];
-      if (scale) zoom(scale / S.px, pointer?.x);
+      if (scale) zoom(scale / S.px, S.pointer?.x);
       else if (e.code === 'Digit4' && previousView) setView(previousView);
       else fitView(e.code !== 'Digit4');
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -1147,6 +1052,7 @@ export function createPianoRoll(app) {
   app.on('snap', invalidate);
   app.on('keyboardNote', ({ pitch, on }) => { on ? S.pressed.add(pitch) : S.pressed.delete(pitch); invalidate(); });
   win.on('show', () => { layout(); invalidate(); });
+  setGhosts(true);
   refreshTitle();
 
   function update() {

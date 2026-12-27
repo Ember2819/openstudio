@@ -89,3 +89,8 @@ test('a fast drag across tiny clips only touches clips along the pointer path', 
   assert.deepEqual(sweptClips(clips, to, from), clips.slice(0, 40));
   assert.deepEqual(sweptClips(clips, { step: 10, row: 1.5 }, { step: 14.5, row: 1.5 }), clips.slice(10, 15));
 });
+
+
+test('a single drag cannot accidentally paint millions of clips at low zoom', () => {
+  assert.throws(() => paintStarts([], 0, 0, 0.01, 0, 1e8), /shorter range/);
+});

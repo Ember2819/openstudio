@@ -91,6 +91,16 @@
 .pr-toolbar.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
 .pr-sep { width: 1px; height: 20px; background: var(--line-soft); }
 .win[data-win=piano] { container: piano / inline-size; }
+.pr-tools .tbtn span { display: none; }
+.pr-toolbar .tbtn.editable { box-shadow: inset 0 -2px var(--accent); }
+@container piano (min-width: 1000px) {
+  .pr-tools .tbtn { width: auto; padding: 0 7px; gap: 5px; }
+  .pr-tools .tbtn span { display: inline; font-size: 11.5px; }
+}
+@container piano (max-width: 820px) {
+  .pr-toolbar { gap: 5px; padding-inline: 5px; }
+  .pr-toolbar .pr-sep { display: none; }
+}
 .pr-chan { min-width: 120px; width: clamp(148px, 18cqi, 190px); font-weight: 500; font-size: 12px; height: 23px; justify-content: flex-start; }
 .pr-chan .pr-chan-name { flex: 1; text-align: left; text-overflow: ellipsis; overflow: hidden; }
 .pr-status { min-width: 0; color: var(--text-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }

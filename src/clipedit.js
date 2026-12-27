@@ -2,6 +2,7 @@
 // Callers own undo grouping and notifications.
 import { clamp } from './util.js';
 import { checkClipTime, MAX_STEP } from './timeline.js';
+import { sweepTest } from './sweep.js';
 import { remapGroups } from './playlistops.js';
 
 export function clipBounds(clips) {
@@ -102,6 +103,7 @@ export function paintStarts(clips, track, origin, length, a, b) {
   const first = Math.max(Math.min(a, b), Math.ceil(-origin / length));
   const last = Math.min(Math.max(a, b), Math.floor((MAX_STEP - origin) / length) - 1);
   if (last < first) return [];
+  if (last - first >= 65536) throw new RangeError('Zoom in or paint a shorter range of clips.');
   const lo = origin + first * length, hi = origin + (last + 1) * length;
   const lane = clips.filter((c) => c.track === track && c.start < hi && c.start + c.len > lo)
     .sort((x, y) => x.start - y.start);
@@ -117,16 +119,6 @@ export function paintStarts(clips, track, origin, length, a, b) {
 
 /** Intersections with a pointer path, in timeline steps and fractional track rows. */
 export function sweptClips(clips, from, to) {
-  const dx = to.step - from.step, dy = to.row - from.row;
-  return clips.filter((c) => {
-    let a = 0, b = 1;
-    if (dy) {
-      a = Math.max(a, (c.track + (dy < 0 ? 1 : 0) - from.row) / dy);
-      b = Math.min(b, (c.track + (dy < 0 ? 0 : 1) - from.row) / dy);
-    } else if (Math.floor(from.row) !== c.track) return false;
-    if (a > b) return false;
-    const left = from.step + dx * (dx < 0 ? b : a);
-    const right = from.step + dx * (dx < 0 ? a : b);
-    return right >= c.start && left < c.start + c.len;
-  });
+  const crossed = sweepTest(from, to);
+  return clips.filter((c) => crossed(c.track, c.start, c.len));
 }
