@@ -1,5 +1,7 @@
 import { bool, choice, int, num, obj, ref, str } from '../schema.js';
 import { channelOf, fail } from '../helpers.js';
+import { soundQuery } from '../../soundquery.js';
+import { PAGE, readPage } from '../read.js';
 import { projectRevision } from '../revision.js';
 import { CHANNEL_MODES } from '../../audio/sampleedit.js';
 import { openSampleCopy, SAMPLE_DESTINATIONS } from '../../samplecopy.js';
@@ -25,6 +27,66 @@ function destination(store, args) {
 }
 
 export const tools = [{
+  name: 'search_samples',
+  title: 'Search samples',
+  description: 'Search project samples and folders added to the Browser, including subfolders. Project results have IDs ready to use. Folder results have paths for import_sample. Search never reads audio. Space-separated words all match across names and folders. Supports quoted phrases, *, OR and NOT. Default 50 results. Follow page.nextOffset with expectedRevision and expectedFolderRevision.',
+  inputSchema: obj({
+    query: str('Name or folder terms. Empty lists all samples.', { maxLength: 512 }),
+    scope: choice(['all', 'project', 'folders'], 'Where to search. Default all.'),
+    offset: PAGE.offset,
+    limit: int('Page size, default 50', { minimum: 1, maximum: 250 }),
+    expectedRevision: PAGE.expectedRevision,
+    expectedFolderRevision: int('Require the folderRevision of a previous search', { minimum: 0 }),
+    refresh: bool('Refresh folder listings before the first page. Default false.'),
+  }),
+  annotations: { readOnlyHint: true, openWorldHint: false, title: 'Search samples' },
+  async run(args, app) {
+    const { store, signal } = app;
+    const { scope = 'all', query = '', refresh } = args;
+    const library = scope !== 'project' && app.browser?.library;
+    if (scope === 'folders' && !library) fail('The desktop sample library is unavailable.');
+    if (refresh && (!library || args.offset || args.expectedFolderRevision != null)) fail('Refresh folders only at the start of a new search.');
+    const page = readPage(store, { limit: 50, ...args });
+    const revision = page.meta().revision;
+    if (library) {
+      await library.ready;
+      signal?.throwIfAborted();
+      if (refresh) library.refresh();
+    }
+    const folderRevision = library?.revision ?? 0;
+    if (args.expectedFolderRevision != null && args.expectedFolderRevision !== folderRevision) fail('Sample folder revision mismatch. Restart the search.');
+    const index = library && await library.scan({ signal });
+    const filter = soundQuery(query);
+    const hits = [];
+    if (scope !== 'folders') {
+      for (const [id, sample] of store.samples) {
+        if (!filter.match(sample.name)) continue;
+        const { name, data, buffer } = sample;
+        hits.push({ id, name, bytes: data.byteLength, ...(buffer && { channels: buffer.numberOfChannels, frames: buffer.length, sampleRate: buffer.sampleRate }) });
+      }
+    }
+    if (index) {
+      for (let i = 0; i < index.files.length; i++) {
+        if (i && i % 4096 === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          signal?.throwIfAborted();
+        }
+        const file = index.files[i];
+        if (filter.match(file.parent + ' / ' + file.name)) hits.push(file);
+      }
+      if (library.revision !== folderRevision) fail('Sample folders changed. Restart the search.');
+    }
+    if (projectRevision(store) !== revision) fail('The project changed during search. Restart the search.');
+    const { first, end } = page.sortedRange(0, hits.length);
+    const samples = hits.slice(first, end).map((hit) => hit.path
+      ? { source: 'folder', name: hit.name, path: hit.path }
+      : { source: 'project', ...hit });
+    return {
+      ...page.meta(), folderRevision, samples,
+      ...(index && { folders: library.folders.length, unreadableFolders: index.errors.length }),
+    };
+  },
+}, {
   name: 'edit_sample',
   title: 'Edit a copy of a sample',
   description: 'Make a 32-bit float WAV copy of a project sample. Select decoded source frames [start, end), then optionally trim silence, process channels, reverse, remove DC, fade, normalize, adjust gain and invert. The original stays in the project. Default destination is the sample library. With a sampler, layer or clip destination, only that reference changes. Use dryRun to measure audio, then expectedRevision to apply as one undoable edit.',

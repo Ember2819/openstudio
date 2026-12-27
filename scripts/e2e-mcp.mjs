@@ -2,7 +2,7 @@
 // End-to-end test of the MCP server: launches the real app (headless via xvfb when there is no display),
 // connects with the official MCP client over HTTP and drives a small production through the tools.
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -12,6 +12,11 @@ import { buildDebugApp, launcher, root } from './app.mjs';
 const app = buildDebugApp();
 
 const work = mkdtempSync(join(tmpdir(), 'openstudio-mcp-'));
+const samples = join(work, 'Samples');
+const kitDir = join(samples, 'Dry kit');
+mkdirSync(kitDir, { recursive: true });
+mkdirSync(join(work, 'profile'), { recursive: true });
+writeFileSync(join(work, 'profile', 'library.json'), JSON.stringify({ folders: [samples] }));
 const [cmd, args] = launcher(app, [`--user-data-dir=${join(work, 'profile')}`, '--mcp-port=0']);
 // a process group of its own: xvfb-run does not pass signals on to the app
 const child = spawn(cmd, args, { cwd: root, detached: process.platform !== 'win32' });
@@ -266,7 +271,17 @@ try {
         ((data.readUInt16BE(20) >> 4) & 31) === 23 && data.readUInt32BE(22) === quote.frames;
     }));
 
+  const copy = join(kitDir, 'Test 10.wav');
+  copyFileSync(cropped, copy);
+  copyFileSync(cropped, join(kitDir, 'Test 2.wav'));
+  const lookup = await must('search_samples', { scope: 'folders', query: 'dry t*st', limit: 1, refresh: true });
+  const next = await must('search_samples', { scope: 'folders', query: 'dry t*st', offset: lookup.page.nextOffset,
+    expectedRevision: lookup.revision, expectedFolderRevision: lookup.folderRevision });
+  ok('sample search includes unopened directories and pages in natural order',
+    lookup.page.total === 2 && lookup.samples[0].name === 'Test 2.wav' && next.samples[0].path === copy && next.page.nextOffset === null);
   const imported = await must('import_sample', { path: cropped });
+  const cached = await must('search_samples', { scope: 'project' });
+  ok('sample search returns usable project IDs without importing new files', cached.samples.some((s) => s.id === imported.id && s.frames === quote.frames));
   ok('import_sample retains the rendered source rate, channel count and frames',
     imported.sampleRate === crop.sampleRate && imported.frames === quote.frames && imported.channels === 2);
   const take = { type: 'audio', sample: imported.id, track: 124, length: 3, stretch: { mode: 'resample', bpm: 120 } };

@@ -6,6 +6,7 @@ import { newSlot } from '../mixerroutes.js';
 import { EFFECT_DEFS, EFFECT_GROUPS } from '../audio/effects.js';
 import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
+import { SampleLibrary, fileName as baseName } from '../samplelibrary.js';
 import { filterBrowser } from './browserfilter.js';
 
 const channelIcon = (c) => ({ pads: 'drum', drum: 'drum', sampler: 'sampler', organ: 'keys', pluck: 'wave', sfx: 'wave', sf: c.bank === 128 ? 'drum' : 'piano' }[c.type] || 'synth');
@@ -84,34 +85,19 @@ export function createBrowser(app) {
 
   // ---------------------------------------------------------------- sample folders on disk
   const libApi = window.studioAPI?.library;
-  const lib = { folders: [], dirs: new Map(), data: new Map(), decoded: new Map() };
-  const baseName = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
-  if (libApi) libApi.folders().then((f) => { lib.folders = f; render(); }).catch(() => {});
-
+  const lib = libApi && new SampleLibrary(libApi, engine);
+  lib?.on('refresh', render);
   async function loadDir(dir) {
-    lib.dirs.set(dir, 'loading');
-    try { lib.dirs.set(dir, await libApi.list(dir)); } catch (err) { lib.dirs.set(dir, err); }
-    render();
+    try { await lib.list(dir); render(); }
+    catch (err) { if (err.name !== 'AbortError') messageDialog('Sample folder', err.message); }
   }
-  /** File contents, cached for the last few files (previews and adding the same file twice). */
-  async function readFile(file) {
-    if (lib.data.has(file)) return lib.data.get(file);
-    const data = await libApi.read(file);
-    lib.data.set(file, data);
-    if (lib.data.size > 24) lib.data.delete(lib.data.keys().next().value);
-    return data;
-  }
+  const readFile = (file) => lib.data.read(file);
   let previewSrc = null, previewRequest = 0;
   async function previewFile(file) {
     const request = ++previewRequest;
     try {
       engine.ensure();
-      let buf = lib.decoded.get(file);
-      if (!buf) {
-        buf = await engine.decodeSample(await readFile(file));
-        lib.decoded.set(file, buf);
-        if (lib.decoded.size > 24) lib.decoded.delete(lib.decoded.keys().next().value);
-      }
+      const buf = await lib.decoded.read(file);
       if (request !== previewRequest) return; // another sound was selected during decoding
       try { previewSrc?.stop(); } catch { /* already finished */ }
       const src = engine.ctx.createBufferSource();
@@ -123,7 +109,7 @@ export function createBrowser(app) {
       console.warn('Preview failed', err);
     }
   }
-  const audioFile = (path) => ({ name: baseName(path), arrayBuffer: () => readFile(path), buffer: lib.decoded.get(path) });
+  const audioFile = (path) => lib.audioFile(path);
   const addFileAsChannel = (path) => actions.addSamplerFromFile([audioFile(path)]);
   function fileNode(path) {
     return {
@@ -134,7 +120,7 @@ export function createBrowser(app) {
   }
   function dirNodes(dir) {
     const e = lib.dirs.get(dir);
-    if (!e || e === 'loading') return [{ label: 'Loading…', icon: 'wave' }];
+    if (!e) return [{ label: 'Loading…', icon: 'wave' }];
     if (e instanceof Error) return [{ label: 'Cannot read this folder', icon: 'wave' }];
     if (!e.length) return [{ label: '(no audio files)', icon: 'wave' }];
     return e.map((x) => (x.dir
@@ -142,15 +128,15 @@ export function createBrowser(app) {
       : fileNode(x.path)));
   }
   function libraryNode() {
-    const add = { label: 'Add a folder…', icon: 'plus', onClick: async () => { lib.folders = await libApi.add(); render(); } };
+    const add = { label: 'Add a folder…', icon: 'plus', onClick: () => lib.change('add').catch((err) => messageDialog('Sample folder', err.message)) };
     return {
       label: 'Sample folders', icon: 'folder',
       children: [
         ...lib.folders.map((f) => ({
           label: baseName(f), icon: 'folder', lazy: f, children: dirNodes(f), hint: f,
           onContext: (e) => showMenu([
-            { label: 'Refresh', action: () => { for (const k of [...lib.dirs.keys()]) if (k.startsWith(f)) lib.dirs.delete(k); render(); } },
-            { label: 'Remove from the browser', action: async () => { lib.folders = await libApi.remove(f); render(); } },
+            { label: 'Refresh', action: () => lib.refresh() },
+            { label: 'Remove from the browser', action: () => lib.change('remove', f).catch((err) => messageDialog('Sample folder', err.message)) },
           ], e.clientX, e.clientY),
         })),
         add,
@@ -299,7 +285,7 @@ export function createBrowser(app) {
       const list = [];
       for (const key of stars) {
         const file = key.slice(5);
-        if (key.startsWith('file:') && lib.folders.some((dir) => file.startsWith(dir + '/') || file.startsWith(dir + '\\'))) list.push(fileNode(file));
+        if (key.startsWith('file:') && lib?.folders.some((dir) => file.startsWith(dir + '/') || file.startsWith(dir + '\\'))) list.push(fileNode(file));
         else if (byFavorite.has(key)) list.push(byFavorite.get(key));
       }
       return list;
@@ -354,7 +340,7 @@ export function createBrowser(app) {
   let outline;
   function render() {
     outline = projectKey();
-    const q = search.value.trim().toLowerCase();
+    const q = search.value.trim();
     const fragment = document.createDocumentFragment();
     let count = 0;
     tree.removeAttribute('aria-activedescendant');
@@ -395,7 +381,7 @@ export function createBrowser(app) {
         });
         if (node.onDbl) row.addEventListener('dblclick', node.onDbl);
         if (node.onContext) row.addEventListener('contextmenu', (e) => { e.preventDefault(); node.onContext(e); });
-        if (node.lazy && isOpen && !lib.dirs.has(node.lazy)) loadDir(node.lazy);
+        if (node.lazy && isOpen && !lib.dirs.has(node.lazy) && !lib.loads.has(node.lazy)) loadDir(node.lazy);
         if (drag) row.addEventListener('dragstart', (e) => {
           e.dataTransfer.setData(`text/openstudio-${drag[0]}`, String(drag[1]));
           e.dataTransfer.effectAllowed = 'copy';
@@ -474,5 +460,5 @@ export function createBrowser(app) {
   });
   splitter.addEventListener('lostpointercapture', () => { drag = null; });
 
-  return { render, readFile, audioFile, focusSearch };
+  return { render, readFile, audioFile, focusSearch, library: lib };
 }
