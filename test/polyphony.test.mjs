@@ -4,7 +4,7 @@ import { Engine } from '../src/audio/engine.js';
 
 function session() {
   const engine = Object.assign(Object.create(Engine.prototype), {
-    ctx: { currentTime: 4 }, voices: new Set(), exclusive: new Map(), lastNote: new Map(), stepped: new Map(),
+    ctx: { currentTime: 4 }, voices: new Set(), clicks: new Set(), exclusive: new Map(), lastNote: new Map(), stepped: new Map(),
   });
   const add = (patch = {}) => {
     const stops = [];

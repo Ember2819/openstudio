@@ -145,3 +145,16 @@ test('the recording undo stops at an intervening edit, and a new session never e
   store.undo();
   assert.equal(list(), undefined);
 });
+
+test('a sustained overdub does not change the boundaries of an existing repeated clip', (t) => {
+  const { clock, store, pat, ch, move, press, release } = record(t);
+  store.addNote(pat, ch.id, { p: 72, v: 1, s: 0, l: 1 });
+  const clip = store.addClip({ pat: pat.id, start: 0, len: 4, track: 0 });
+  clock.play();
+  move(3);
+  press();
+  move(8);
+  release();
+  assert.equal(clip.len, 4);
+  assert.equal(pat.notes[ch.id].at(-1).l, 5);
+});

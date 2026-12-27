@@ -126,7 +126,7 @@ export class Engine {
     this.lastNote = new Map(); // channel id -> { voice, pitch, until } for glide / mono synths
     this.stepped = new Map(); // effects that follow the song step by step (volume shaper): slot key -> instance
     this.meterBuf = new Float32Array(512);
-    this.clickBuffer = null;
+    this.clicks = new Set();
 
     // WebKit can detach a chain when its final source finishes even
     // though a downstream delay still holds the last buffers. A shared
@@ -957,6 +957,8 @@ export class Engine {
   killAll(fade = 0.03) {
     this.resetAutomation();
     const now = this.ctx.currentTime;
+    for (const click of this.clicks) click.stop(now);
+    this.clicks.clear();
     this.lastNote.clear();
     this.exclusive.clear();
     this.padHistory = new WeakMap();
@@ -966,6 +968,8 @@ export class Engine {
   }
 
   click(when, accent) {
+    // Clicks enter after the master effects. Align them to the mix.
+    when += this.timing[0].end / this.ctx.sampleRate;
     const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     o.type = 'square';
@@ -974,6 +978,8 @@ export class Engine {
     g.gain.linearRampToValueAtTime(accent ? 0.35 : 0.22, when + 0.001);
     g.gain.exponentialRampToValueAtTime(0.0001, when + 0.045);
     o.connect(g).connect(this.tracks[0].gate);
+    this.clicks.add(o);
+    o.onended = () => { this.clicks.delete(o); o.disconnect(); g.disconnect(); };
     o.start(when);
     o.stop(when + 0.06);
   }

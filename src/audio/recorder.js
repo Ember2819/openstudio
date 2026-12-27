@@ -160,7 +160,9 @@ export class AudioRecorder extends Emitter {
     for (let i = 0; i < l.length; i += 16) peak = Math.max(peak, Math.abs(l[i]), Math.abs(r[i]));
     this.level = Math.max(peak, this.level * 0.7);
     // A batch can span the end of one take and the beginning of the next.
-    if (this.active) this.active.chunks.push(data);
+    // Count-in can last several bars. Do not retain batches of the
+    // pre-roll, even if the microphone is already monitoring.
+    if (this.active && data.t + l.length / this.ctx.sampleRate > this.active.from) this.active.chunks.push(data);
     for (const { take } of this.finishing.values()) take.chunks.push(data);
   }
 

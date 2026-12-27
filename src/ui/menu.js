@@ -1,4 +1,5 @@
 import { h } from '../util.js';
+import { icon } from './icons.js';
 
 const levels = [];
 let trigger, previousFocus, onClose, switchMenu;
@@ -156,7 +157,7 @@ function build(items, parent = null) {
       it.swatch ? h('span', { class: 'm-swatch', style: { background: it.swatch } }) : null,
       h('span', { class: 'm-label' }, it.label),
       it.shortcut ? h('span', { class: 'm-short' }, it.shortcut) : null,
-      it.submenu ? h('span', { class: 'm-arrow', 'aria-hidden': 'true' }, '▸') : null);
+      it.submenu ? icon('chevronRight', 'm-arrow') : null);
     menu.append(row);
     // Disabled commands stay discoverable to keyboard users. In particular,
     // an unavailable Undo must never make Clear the first command in Edit.

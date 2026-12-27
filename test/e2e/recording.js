@@ -13,10 +13,18 @@
   t.setRecordNotes(false);
   t.setRecordAudio(true);
   t.setRecording(true);
+  t.setCountIn(2);
+  t.play();
+  ok('playing before permission arrives waits for the device', t.state === 'opening');
   ok('arming opens the input device', await until(() => a.recorder.armed));
   ok('audio recording switches to song mode', await until(() => t.mode === 'song'));
   ok('the input has signal', await until(() => a.recorder.level > 0.01, 3000));
 
+  ok('the count-in starts once audio is ready', t.playing && t.countdown > 0 && !a.recorder.active.chunks.length);
+  t.stop();
+  await a.recorder.whenFinished();
+  ok('stop during a count-in leaves no empty clip or delayed click', !s.project.playlist.clips.length && a.engine.clicks.size === 0);
+  t.setCountIn(0);
   t.seek(16);
   t.play();
   await wait(1600);
@@ -114,5 +122,25 @@
 
   t.setRecordAudio(false);
   t.setRecordNotes(true);
+  s.resetToDefault();
+  const key = (code, ctrlKey = false) => document.body.dispatchEvent(new KeyboardEvent('keydown', {
+    code, ctrlKey, key: code.slice(-1).toLowerCase(), bubbles: true, cancelable: true,
+  }));
+  key('KeyP', true);
+  ok('Ctrl+P restores the last count length', t.countIn === 2);
+  key('KeyI', true);
+  t.setRecording(true);
+  t.play();
+  a.toolbar.update();
+  ok('Ctrl+I shows how to start even with a count-in selected', !t.playing && document.querySelector('.time-big').textContent === 'Play a note');
+  key('KeyZ');
+  await wait(110);
+  document.body.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', key: 'z', bubbles: true }));
+  const written = s.currentPattern.notes[s.selectedChannel.id];
+  ok('the first typing note starts the song and lands on the downbeat', t.playing && written?.length === 1 && written[0].s === 0);
+  t.stop();
+  t.setRecording(false);
+  t.setWaitForInput(false);
+  t.setCountIn(0);
   return log.join('\n');
 })()

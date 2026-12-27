@@ -43,7 +43,11 @@
 .tbtn.big .ico { width: 18px; height: 18px; }
 .tbtn.big.restart { width: 30px; }
 .tbtn.big.restart .ico { width: 14px; height: 14px; }
-.tbtn.big.rec { margin-left: 2px; color: var(--red); border-radius: var(--radius) 0 0 var(--radius); }
+.tbtn.big.rec { position: relative; margin-left: 2px; color: var(--red); border-radius: var(--radius) 0 0 var(--radius); }
+.tbtn.rec[data-lead]::after {
+  content: attr(data-lead); position: absolute; right: 1px; bottom: 1px;
+  padding-inline: 2px; font: 700 10px/1.1 var(--font-mono);
+}
 .tbtn.rec:hover { color: var(--rec-hover); }
 .tbtn.big.rec.on { color: var(--red-ink); background: var(--red); }
 .rec-options { width: 17px; margin-left: -3px; border-radius: 0 var(--radius) var(--radius) 0; }
@@ -80,6 +84,10 @@
 .time-box[data-state="playing"] .state-dot { background: var(--green); }
 .time-box[data-state="paused"] .time-state { color: var(--accent); }
 .time-box[data-state="paused"] .state-dot { background: var(--accent); }
+.time-box.preparing :is(.time-state, .time-big) { color: var(--accent); }
+.time-box.preparing .state-dot { background: var(--accent); }
+.time-box.preparing .time-label { display: none; }
+.time-box.preparing:not([data-state="playing"]) .time-big { font: 600 13px/1 var(--font); }
 .time-box.recording .time-state { color: var(--red); }
 .time-box.recording .state-dot { background: var(--red); }
 .time-digits { display: flex; align-items: baseline; justify-content: center; }

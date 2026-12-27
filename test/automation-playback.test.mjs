@@ -75,7 +75,7 @@ test('stopping cancels pending FX writes and restores automation without touchin
   s.project.mixer[2].fx[0] = { type: 'delay', params: { mix: 0.3 }, on: true };
   // Exercise the same automation lifetime and scheduler as a live Engine, without a device.
   Object.setPrototypeOf(engine, Engine.prototype);
-  Object.assign(engine, { offline: false, levels: new WeakMap([[gain, 0.8]]), voices: new Set(), lastNote: new Map(), exclusive: new Map([['zone', {}]]), stepped: new Map() });
+  Object.assign(engine, { offline: false, levels: new WeakMap([[gain, 0.8]]), voices: new Set(), clicks: new Set(), lastNote: new Map(), exclusive: new Map([['zone', {}]]), stepped: new Map() });
   applyTarget(s, engine, { kind: 'mixer', track: 1, param: 'vol' }, 0.3, 0, 0.9, 1);
   applyTarget(s, engine, t, 0.4, 0);
   applyTarget(s, engine, t, 0.9, 0.03);

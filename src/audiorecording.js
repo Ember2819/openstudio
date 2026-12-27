@@ -11,6 +11,7 @@ export function installAudioRecording(app) {
   const { transport, engine } = app;
   const rec = new AudioRecorder(engine.ctx);
   app.recorder = rec;
+  transport.audioReady = () => rec.armed;
   let take = null; // { t0, step0, jumps: [{ time, step }] } while capturing
   let busy = Promise.resolve();
 
@@ -52,6 +53,7 @@ export function installAudioRecording(app) {
     const taking = transport.recording && transport.recordAudio;
     // Audio takes go into the playlist, so they record against the song.
     if (taking && rec.armed && transport.mode !== 'song') transport.setMode('song');
+    if (taking && rec.armed) transport.audioPrepared();
     if (taking && transport.playing && rec.armed && !take) startTake();
     if (take && !(taking && transport.playing)) finishTake();
     if (!wanted() && !rec.capturing) rec.disarm();

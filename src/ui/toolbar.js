@@ -14,7 +14,6 @@ import { STYLES } from '../agent/music/styles.js';
 
 export function createToolbar(app) {
   const { store, transport, wm, actions } = app;
-  /** What Record captures (FL asks the same when you arm it). */
   // recent projects, kept fresh for the (synchronously built) File menu
   let recentFiles = [];
   const refreshRecent = () => window.studioAPI?.recent?.list().then((l) => { recentFiles = l; }).catch(() => {});
@@ -31,7 +30,18 @@ export function createToolbar(app) {
         label, checked: transport.recordTiming === mode, action: () => transport.setRecordTiming(mode),
       })),
     ] },
-    { label: 'Audio into the playlist', checked: app.transport.recordAudio, action: () => app.transport.setRecordAudio(!app.transport.recordAudio) },
+    { label: 'Audio into the playlist', checked: transport.recordAudio, action: () => transport.setRecordAudio(!transport.recordAudio) },
+    { separator: true },
+    { label: 'Count in before recording', shortcut: keymap.label('count-in'),
+      checked: !!transport.countIn && !transport.waitForInput, submenu: [
+      ...[0, 1, 2, 4].map((bars) => ({
+        label: bars ? `${bars} bar${bars === 1 ? '' : 's'}` : 'Off',
+        checked: (transport.waitForInput ? 0 : transport.countIn) === bars,
+        action: () => transport.setCountIn(bars),
+      })),
+    ] },
+    { label: 'Wait for first note', shortcut: keymap.label('wait-input'), checked: transport.waitForInput,
+      action: () => transport.setWaitForInput(!transport.waitForInput) },
   ];
   const root = document.getElementById('toolbar');
   const withKey = (label, id) => {
@@ -290,7 +300,7 @@ export function createToolbar(app) {
   let timeMode = 'ms';
   try { if (localStorage.getItem('openstudio.clock') === 'bst') timeMode = 'bst'; } catch { /* temporary session */ }
   const timeLabel = h('span', { class: 'time-label' });
-  const stateLabel = h('div', { class: 'time-state' }, h('i', { class: 'state-dot' }), h('span', {}, 'Stopped'));
+  const stateLabel = h('div', { class: 'time-state', role: 'status' }, h('i', { class: 'state-dot' }), h('span', {}, 'Stopped'));
   const timeBig = h('span', { class: 'time-big' }, '0:00');
   const timeSmall = h('span', { class: 'time-small' }, '.00');
   const timeBox = h('button', { class: 'time-box' },
@@ -444,17 +454,25 @@ export function createToolbar(app) {
     patBtn.classList.toggle('on', transport.mode === 'pattern');
     songBtn.classList.toggle('on', transport.mode === 'song');
     const state = transport.state;
-    playBtn.classList.toggle('on', state === 'playing');
+    const active = transport.playing || !!transport.pending;
+    playBtn.classList.toggle('on', active);
     playBtn.classList.toggle('paused', state === 'paused');
-    if (timeBox.dataset.state !== state) playBtn.replaceChildren(icon(state === 'playing' ? 'pause' : 'play'));
-    playBtn.dataset.hint = withKey(state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Play', 'play');
+    if (timeBox.dataset.state !== state) playBtn.replaceChildren(icon(active ? 'pause' : 'play'));
+    playBtn.dataset.hint = withKey(transport.pending ? 'Cancel start' : state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Play', 'play');
     playBtn.setAttribute('aria-label', playBtn.dataset.hint);
     stopBtn.classList.toggle('active', state !== 'stopped');
     restartBtn.disabled = state === 'stopped' && transport.resumeStep === 0;
     timeBox.dataset.state = state;
-    timeBox.classList.toggle('recording', transport.recording && transport.playing);
-    stateLabel.lastChild.textContent = transport.recording && transport.playing ? 'Recording' : state;
     recBtn.classList.toggle('on', transport.recording);
+    recBtn.setAttribute('aria-pressed', String(transport.recording));
+    const bars = transport.countIn;
+    const lead = transport.waitForInput ? 'Wait for first note' : bars ? `Count in ${bars} bar${bars === 1 ? '' : 's'}` : '';
+    const sources = [transport.recordNotes && 'notes', transport.recordAudio && 'audio'].filter(Boolean).join(' and ') || 'notes';
+    recBtn.dataset.hint = [`${transport.recording ? 'Disarm' : 'Record'} ${sources}`, lead, 'Right-click for options'].filter(Boolean).join(' · ');
+    recBtn.setAttribute('aria-label', recBtn.dataset.hint);
+    if (lead) recBtn.dataset.lead = transport.waitForInput ? '♪' : String(bars);
+    else delete recBtn.dataset.lead;
+    updateState();
     metroBtn.classList.toggle('on', transport.metronome);
     loopBtn.classList.toggle('on', transport.loopEnabled);
     typingBtn.classList.toggle('on', !!app.ui.typingPiano);
@@ -558,13 +576,29 @@ export function createToolbar(app) {
     }
   }
   const showText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-  let lastPos, lastMode, lastRev, lastBpm, lastTransportMode;
+  function updateState() {
+    const counting = transport.countdown;
+    const capturing = transport.recording && transport.playing && !counting;
+    const status = counting ? 'Count-in' : transport.pending === 'waiting' ? 'Ready' : transport.pending === 'opening'
+      ? 'Opening' : capturing ? 'Recording' : transport.recording ? 'Armed' : transport.state;
+    timeBox.classList.toggle('recording', !!capturing);
+    timeBox.classList.toggle('preparing', !!(transport.pending || counting));
+    if (stateLabel.lastChild.textContent !== status) stateLabel.lastChild.textContent = status;
+  }
+  let lastPos, lastMode, lastRev, lastBpm, lastTransportMode, lastLead;
   function update() {
     const pos = transport.playing && transport.effectiveMode === 'pattern' ? transport.patternPosition() : transport.position();
-    const changed = lastPos !== pos || lastMode !== timeMode || lastRev !== store.rev || lastBpm !== transport.bpm || lastTransportMode !== transport.mode;
+    const count = transport.countdown;
+    const lead = count || transport.pending;
+    const changed = lastLead !== lead || lastPos !== pos || lastMode !== timeMode || lastRev !== store.rev || lastBpm !== transport.bpm || lastTransportMode !== transport.mode;
     if (changed) {
       lastPos = pos; lastMode = timeMode; lastRev = store.rev; lastBpm = transport.bpm; lastTransportMode = transport.mode;
-      if (timeMode === 'ms') {
+      if (lastLead !== lead) updateState();
+      lastLead = lead;
+      if (lead) {
+        showText(timeBig, count ? String(count) : lead === 'opening' ? 'Audio input' : 'Play a note');
+        showText(timeSmall, '');
+      } else if (timeMode === 'ms') {
         const t = transport.formatTime(pos);
         showText(timeBig, `${t.m}:${String(t.s).padStart(2, '0')}`);
         showText(timeSmall, `.${String(t.cs).padStart(2, '0')}`);

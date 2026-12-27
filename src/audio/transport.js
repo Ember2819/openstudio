@@ -216,6 +216,12 @@ export class Transport extends Emitter {
     // what Record captures: notes from the keyboard / MIDI into the piano roll, audio input into the playlist
     this.recordNotes = globalThis.localStorage?.getItem('openstudio.recordNotes') !== '0';
     this.recordAudio = globalThis.localStorage?.getItem('openstudio.recordAudio') === '1';
+    const bars = Number(globalThis.localStorage?.getItem('openstudio.countIn'));
+    this.countIn = [1, 2, 4].includes(bars) ? bars : 0;
+    this.lastCountIn = this.countIn || 1;
+    this.waitForInput = false;
+    this.pending = null;
+    this.count = null;
     this.metronome = false;
     this.loopEnabled = false;
     this.jumped = true;
@@ -242,7 +248,7 @@ export class Transport extends Emitter {
       if (store.session !== session) {
         session = store.session;
         this.startStep = this.resumeStep = 0;
-        this.recording = this.loopEnabled = false;
+        this.recording = this.loopEnabled = this.waitForInput = false;
         this.stop();
       } else if (this.playing && !e?.history) this.stop();
       else refreshPlaylist(this, { restored: true });
@@ -284,7 +290,27 @@ export class Transport extends Emitter {
 
   setMetronome(on) { this.metronome = on; this.emit('change'); }
   setLoop(on) { this.loopEnabled = on; this.emit('change'); }
+  setCountIn(bars) {
+    if (![0, 1, 2, 4].includes(bars)) throw new RangeError('Choose 0, 1, 2 or 4 bars for the count-in');
+    this.countIn = bars;
+    if (bars) {
+      this.lastCountIn = bars;
+      this.waitForInput = false;
+      if (this.pending === 'waiting') this.pending = null;
+    }
+    globalThis.localStorage?.setItem('openstudio.countIn', String(bars));
+    this.emit('change');
+  }
+  toggleCountIn() { this.setCountIn(this.countIn && !this.waitForInput ? 0 : this.lastCountIn); }
+  setWaitForInput(on) {
+    this.waitForInput = on;
+    if (!on && this.pending === 'waiting') this.pending = null;
+    this.emit('change');
+  }
   setRecording(on) {
+    // Arming without any selected inputs must never request microphone access.
+    if (on && !this.recordNotes && !this.recordAudio) this.setRecordNotes(true);
+    if (!on && this.recording && (this.pending || this.countdown)) this._halt();
     if (!on) this.closeRecordNotes();
     else if (!this.recording && this.playing) this.noteRecorder.anchor = this.position();
     this.recording = on;
@@ -295,6 +321,7 @@ export class Transport extends Emitter {
     else if (!this.recordNotes && this.playing) this.noteRecorder.anchor = this.position();
     this.recordNotes = on;
     globalThis.localStorage?.setItem('openstudio.recordNotes', on ? '1' : '0');
+    if (!on && !this.recordAudio && this.recording) return this.setRecording(false);
     this.emit('change');
   }
   setRecordTiming(mode) {
@@ -303,18 +330,55 @@ export class Transport extends Emitter {
     globalThis.localStorage?.setItem('openstudio.recordTiming', mode);
     this.emit('change');
   }
-  setRecordAudio(on) { this.recordAudio = on; globalThis.localStorage?.setItem('openstudio.recordAudio', on ? '1' : '0'); this.emit('change'); }
+  setRecordAudio(on) {
+    this.recordAudio = on;
+    if (!on && this.pending === 'opening') this.pending = null;
+    globalThis.localStorage?.setItem('openstudio.recordAudio', on ? '1' : '0');
+    if (!on && !this.recordNotes && this.recording) return this.setRecording(false);
+    this.emit('change');
+  }
 
   // -------------------------------------------------------------- control
   play() {
-    if (this.playing) return;
+    if (this.playing || this.pending) return;
     this.engine.ensure();
+    if (this.recording && this.recordAudio && this.audioReady?.() === false) this.pending = 'opening';
+    else if (this.waitForInput) this.pending = 'waiting';
+    else return this._start(false);
+    this.emit('change');
+  }
+
+  // The device can finish opening long after a stop, project change or
+  // disarm. Only honor the Play request if it is still outstanding.
+  audioPrepared() {
+    if (this.pending !== 'opening' || !this.audioReady?.()) return;
+    this.pending = null;
+    this.play();
+  }
+
+  _start(triggered) {
+    this.pending = null;
     this.playing = true;
     this._arm(this.resumeStep);
-    this.nextTime = this.ctx.currentTime + 0.05;
+    this.nextTime = this.ctx.currentTime + (triggered ? 0 : 0.05);
+    if (!triggered && this.recording && this.countIn) {
+      const beats = this.store.barSteps / this.store.beatSteps;
+      const duration = this.tempo.stepDur(this.nextStep) * this.store.beatSteps;
+      const total = beats * this.countIn;
+      const end = this.nextTime + duration * total;
+      this.count = { start: this.nextTime, duration, beats, total, end, next: 0 };
+      this.nextTime = end;
+    }
+    const firstTime = this.nextTime;
     this._tick();
     this.timer = setInterval(() => this._tick(), TICK_MS);
     this.emit('change');
+    return firstTime;
+  }
+
+  get countdown() {
+    const c = this.count;
+    return c ? Math.max(0, Math.min(c.total, Math.ceil((c.end - this.ctx.currentTime) / c.duration))) : 0;
   }
 
   /**
@@ -344,17 +408,18 @@ export class Transport extends Emitter {
   }
 
   pause() {
-    if (!this.playing) return;
+    if (!this.playing && !this.pending) return;
     this.closeRecordNotes();
     this.resumeStep = this.position();
     this._halt();
     this.emit('change');
   }
 
-  togglePlay() { this.playing ? this.pause() : this.play(); }
+  togglePlay() { this.playing || this.pending ? this.pause() : this.play(); }
 
-  /** 'playing', 'paused' (stopped part-way through) or 'stopped' (at the start point). */
+  /** Preflight states distinguish opening the audio device and waiting for a first note. */
   get state() {
+    if (this.pending) return this.pending;
     if (this.playing) return 'playing';
     return Math.abs(this.resumeStep - this.startStep) > 1e-6 ? 'paused' : 'stopped';
   }
@@ -403,6 +468,7 @@ export class Transport extends Emitter {
   }
 
   _halt() {
+    this.pending = this.count = null;
     clearInterval(this.timer);
     this.timer = null;
     this.playing = false;
@@ -417,6 +483,7 @@ export class Transport extends Emitter {
     if (setStart) this.startStep = step;
     if (this.playing) {
       this.engine.killAll();
+      this.count = null;
       this._arm(step);
       this.nextTime = this.ctx.currentTime + 0.03;
       // Discard pending loop jumps. The scheduler reports the actual destination once.
@@ -473,6 +540,16 @@ export class Transport extends Emitter {
   // ------------------------------------------------------------ scheduling
   _tick() {
     const horizon = this.ctx.currentTime + LOOKAHEAD;
+    const c = this.count;
+    if (c) {
+      while (c.next < c.total && c.start + c.duration * c.next < horizon) {
+        const when = c.start + c.duration * c.next;
+        if (when >= this.ctx.currentTime - TICK_MS / 1000) this.engine.click(when, c.next % c.beats === 0);
+        c.next++;
+      }
+      if (this.ctx.currentTime >= c.end) this.count = null;
+      if (this.nextTime >= horizon) return;
+    }
     this._lengths = new Map(); // valid for this tick only: the user may edit patterns between ticks
     let songEnd = null; // the playlist end, looked up once per tick
     while (this.nextTime < horizon) {
@@ -541,8 +618,15 @@ export class Transport extends Emitter {
 
   // -------------------------------------------------------------- recording
   recordNoteOn(ch, pitch, vel, key = `${ch.id}:${pitch}`) {
-    if (!this.recording || !this.recordNotes || !this.playing) return;
-    this.noteRecorder.press(ch, pitch, vel, key);
+    let time;
+    if (this.pending === 'waiting') {
+      if (this.recording && this.recordAudio && this.audioReady?.() === false) return;
+      // Preparing voices and drawing the armed state may take several
+      // audio blocks. Timestamp the triggering key on the downbeat itself.
+      time = this._start(true);
+    }
+    if (!this.recording || !this.recordNotes || !this.playing || this.countdown) return;
+    this.noteRecorder.press(ch, pitch, vel, key, time);
   }
 
   recordNoteOff(ch, pitch, key = `${ch.id}:${pitch}`) {

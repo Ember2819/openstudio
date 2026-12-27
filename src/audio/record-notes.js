@@ -104,9 +104,8 @@ export class NoteRecorder {
     return { pat: target, clip, pos: position - start + offset, created: true, selected: used, grow: true };
   }
 
-  press(ch, pitch, velocity, key) {
+  press(ch, pitch, velocity, key, time = this.transport.ctx.currentTime) {
     const { transport, store } = this;
-    const time = transport.ctx.currentTime;
     const position = transport.position(false, time);
     const elapsed = transport.position(true, time);
     if (position >= MAX_STEP || store.channel(ch.id) !== ch) return;
@@ -123,7 +122,7 @@ export class NoteRecorder {
     // The live input already sounded this stroke. If a snap moved the
     // onset forward, suppress only its first scheduled echo.
     this.monitor.set(note, elapsed + step);
-    const open = { note, start: elapsed, pat, clip, position: position + step, ch: ch.id, pos, grid, mode };
+    const open = { note, start: elapsed, pat, clip: grow ? clip : null, position: position + step, ch: ch.id, pos, grid, mode };
     this.held.set(key, open);
     const grown = this.extend(open);
     if (target.selected) { store.emit('patterns'); store.emit('selection'); }
