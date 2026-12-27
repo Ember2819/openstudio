@@ -11,10 +11,14 @@ import { TempoMap } from '../tempo.js';
  * being applied all at once before rendering starts.
  * opts: { tail (seconds after the last step), sampleRate, from (first step to render, default 0), configure(engine),
  *         onProgress(fraction 0..1), signal (AbortSignal), channels (output channels, default 2),
- *         only (Set of clip ids: play just those clips) }
+ *         only (Set of clip ids: play just those clips), frameCount (exact duration including DSP latency),
+ *         until (release notes and stop audio clips at this time in seconds, leaving effect tails) }
  * Progress is reported each time the render pauses to schedule more steps (OfflineAudioContext has no progress events).
  */
-export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, from = 0, configure, onProgress, signal, channels = 2, only = null } = {}) {
+export async function renderSteps(store, steps, {
+  tail = 3, sampleRate = 44100, from = 0, configure, onProgress, signal,
+  channels = 2, only = null, frameCount, until,
+} = {}) {
   if (![from, steps, sampleRate, tail].every(Number.isFinite) || from < 0 || steps <= from || sampleRate <= 0 || tail < 0) {
     throw new RangeError('Choose a valid render range with an end after its start.');
   }
@@ -24,7 +28,7 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
   const t0 = tempo.timeAt(from);
   const at = (step) => tempo.timeAt(step) - t0;
   const seconds = at(steps) + tail;
-  const frames = Math.ceil(seconds * sampleRate);
+  const frames = frameCount ?? Math.ceil(seconds * sampleRate);
   if (!Number.isSafeInteger(frames) || frames <= 0 || frames > 0x7fffffff || !Number.isSafeInteger(Math.ceil(steps))) {
     throw new RangeError('The render is too long. Choose a shorter range.');
   }
@@ -70,7 +74,7 @@ export async function renderSteps(store, steps, { tail = 3, sampleRate = 44100, 
       for (; next < limit; next++) {
         const pos = Math.max(next, from);
         scheduleStep(store, engine, next, at(pos), tempo.stepDur(next), {
-          first: next === first, from: pos, to: steps, tempo, lengths, only,
+          first: next === first, from: pos, to: steps, tempo, lengths, only, until,
         });
       }
       if (next < steps) {

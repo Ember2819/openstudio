@@ -142,7 +142,11 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         const into = (n.s >= local - 1e-6 ? n.s : n.s + len) - local;
         const at = when + into * sd + (Math.floor(n.s + 1e-6) % 2 === 1 ? swing * sd * 0.5 : 0);
         // slide notes bend what is sounding, so they go after the notes that start with them
-        const duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
+        let duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
+        if (opts.until != null) {
+          if (at >= opts.until) continue; // e.g. a swung onset beyond a fractional selection
+          if (!n.sl) duration = Math.min(duration, opts.until - at);
+        }
         if (n.sl) (slides ??= []).push([n, at, duration]);
         else {
           const voice = engine.playNote(channelAt(store, lanes, ch, lo + into), n.p, n.v, at, duration, n.pan || n.fine || n.mx || n.my ? n : null);
@@ -185,7 +189,7 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
       if (clip.start < step + over - 1e-6 && !opts.first) continue; // already playing
       const sample = store.samples.get(clip.sampleId);
       if (!sample?.buffer) continue;
-      startAudioClip(engine, clip, sample, track?.mixer ?? 0, when, lo, sd, tempo);
+      startAudioClip(engine, clip, sample, track?.mixer ?? 0, when, lo, sd, tempo, opts.until);
     }
   }
 }

@@ -184,7 +184,8 @@ export class Engine {
     limiter.release.value = 0.1;
     // the compressor node adds its own makeup gain; take it back out so the master fader means what it says
     const out = this.ctx.createGain();
-    out.gain.value = Math.pow(10, -compressorMakeupDb(-2, 0, 20) / 20);
+    this.limiterGain = Math.pow(10, -compressorMakeupDb(-2, 0, 20) / 20);
+    out.gain.value = this.limiterGain;
     t.gate.connect(limiter).connect(out).connect(this.ctx.destination);
     this.limiter = limiter;
     this.limiterOut = out;
@@ -208,7 +209,10 @@ export class Engine {
     const t = this.tracks[0];
     t.gate.disconnect();
     if (t.split) t.gate.connect(t.split);
-    if (on) t.gate.connect(this.ctx.destination);
+    // The output can feed the first pair of a multichannel stem render.
+    // Bypassing must preserve that destination and remove the makeup trim.
+    this.limiterOut.gain.value = on ? 1 : this.limiterGain;
+    if (on) t.gate.connect(this.limiterOut);
     else t.gate.connect(this.limiter);
   }
 
@@ -540,9 +544,10 @@ export class Engine {
     const g = ctx.createGain();
     scheduleClipGain(g.gain, t, length, gain, opts);
     src.connect(g).connect(this.track(mixer in this.store.project.mixer ? mixer : 0).source);
-    if (opts.rates) { src.start(t, offset); src.stop(t + length); }
+    const end = Math.min(t + length, opts.until ?? Infinity);
+    if (opts.rates || end < t + length) { src.start(t, offset); src.stop(end); }
     else src.start(t, offset, length * rate);
-    const v = { nodes: [src], out: g, t0: t, end: t + length + 0.02, audio: true, release() {} };
+    const v = { nodes: [src], out: g, t0: t, end: end + 0.02, audio: true, release() {} };
     this.voices.add(v);
     return v;
   }

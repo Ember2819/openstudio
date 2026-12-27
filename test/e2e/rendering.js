@@ -3,6 +3,7 @@
 (async () => {
   const { Store } = await import('./src/state.js');
   const { renderSteps, renderStems } = await import('./src/audio/render.js');
+  const { exportPlan, exportBuffer, renderOptions, renderExport } = await import('./src/audio/export.js');
   const log = [];
   const check = (name, ok, detail) => log.push((ok ? 'ok ' : 'FAIL ') + name + (ok ? '' : ' ' + detail));
   const delta = (a, b) => {
@@ -74,6 +75,43 @@
     const immediate = await early();
     check('offline reverb automation updates in audio time without waiting for a UI timer',
       immediate > 0.01 && immediate > 5 * delayed, [delayed, immediate]);
+  }
+  {
+    // Put two impulses precisely on the first and last sample of a selection,
+    // plus another immediately outside it to detect tail leaks.
+    for (const sampleRate of [8000, 22050, 32000, 44100, 48000, 88200, 96000]) {
+      const store = blank();
+      store.project.mode = 'song';
+      store.project.playlist.tracks[0].mixer = 1;
+      const b = new AudioBuffer({ sampleRate, length: sampleRate * 2 });
+      const source = b.getChannelData(0);
+      const frames = sampleRate / 2;
+      source[frames] = source[2 * frames - 1] = source[2 * frames] = 0.1;
+      const sampleId = store.addSample('impulses', new ArrayBuffer(1), b);
+      store.addClip({ type: 'audio', sampleId, start: 0, track: 0, len: 16 });
+      const opts = { range: { start: 4, end: 8 }, sampleRate };
+      const matches = (buf) => {
+        const ch = buf.getChannelData(0);
+        return ch.findIndex((v) => v > 0.01) === 0 && ch.findLastIndex((v) => v > 0.01) === frames - 1;
+      };
+      const results = [];
+      for (const limiter of [true, false]) {
+        const plan = exportPlan(store, { ...opts, limiter, tail: 0.05 });
+        const mix = await renderExport(store, plan);
+        results.push(matches(mix));
+        await renderStems(store, plan.to, [1], {
+          ...renderOptions(plan),
+          async onStem(track, raw) {
+            const stem = await exportBuffer(raw, plan, { master: track === 0 });
+            results.push(matches(stem));
+            if (!track) results.push(delta(mix.getChannelData(0), stem.getChannelData(0)) < 1e-6);
+          },
+        });
+      }
+      const loop = await renderExport(store, exportPlan(store, { ...opts, tailMode: 'cut' }));
+      check('master, inserts and hard cut retain both boundary impulses at ' + sampleRate + ' Hz',
+        loop.length === frames && matches(loop) && results.length === 8 && results.every(Boolean), results);
+    }
   }
   return log.join('\n');
 })()

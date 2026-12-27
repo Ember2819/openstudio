@@ -14,7 +14,7 @@ export function clipSourceTime(clip, step, sd, tempo) {
  * a tempo-locked loop consumes one source sixteenth per project step. Transposition uses
  * a compensating stretch so it doesn't shorten the loop.
  */
-export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo) {
+export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo, until) {
   const start = clip.start;
   const offset = clip.offset || 0;
   const elapsed = (a, b) => secondsBetween(tempo, sd, a, b);
@@ -28,6 +28,7 @@ export function startAudioClip(engine, clip, sample, mixer, when, lo, sd, tempo)
   const time = elapsed(lo, end);
   const options = {
     reverse: clip.reverse,
+    ...(until == null ? {} : { until }),
     fadeIn: elapsed(start, Math.min(end, start + (clip.fadeIn || 0))),
     fadeOut: elapsed(Math.max(start, end - (clip.fadeOut || 0)), end),
     into,
