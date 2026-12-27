@@ -4,7 +4,7 @@ import { showMenu } from './menu.js';
 
 /** Both ordinary expansion and recursive search share the same directory
  * reads. Only search traverses closed folders, without changing expansion. */
-export function browserFiles(app, render, preview, reset) {
+export function browserFiles(app, render, sampleNode, reset) {
   const api = window.studioAPI?.library;
   const library = api && new SampleLibrary(api, app.engine);
   const readFile = (path) => library.data.read(path);
@@ -41,11 +41,10 @@ export function browserFiles(app, render, preview, reset) {
   }
 
   function fileNode(path, detail) {
-    return {
+    return sampleNode({
       label: fileName(path), title: path, detail, icon: 'wave', dragFile: path, favorite: 'file:' + path,
-      hint: 'Click to preview · Double-click to add a sampler · Drag to the Playlist or Channel Rack',
-      onClick: () => preview(path), onDbl: () => app.actions.addSamplerFromFile([audioFile(path)]),
-    };
+      hint: 'Click to preview · Alt-click to play through · Double-click to add a sampler · Drag to the Playlist or Channel Rack',
+    });
   }
 
   function load(dir) {

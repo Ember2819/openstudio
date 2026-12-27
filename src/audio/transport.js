@@ -545,6 +545,7 @@ export class Transport extends Emitter {
     this.playing = false;
     this.playlist = null;
     this.engine.killAll();
+    this.emit('halt');
   }
 
   seek(step, { setStart = true } = {}) {

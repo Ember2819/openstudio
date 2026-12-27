@@ -207,7 +207,16 @@ export function browserTree(tree, { expanded, toggle, load, starred, star, choos
     e.stopPropagation();
   });
   tree.addEventListener('scroll', display, { passive: true });
-  new ResizeObserver(display).observe(tree);
+  // Make room for the player without dragging a deliberately offscreen
+  // selection back into view when the panel or window changes size.
+  let height = tree.clientHeight;
+  new ResizeObserver(() => {
+    const end = (index + 1) * HEIGHT - tree.scrollTop;
+    const shrink = tree.clientHeight < height;
+    if (tree.clientHeight && shrink && index >= 0 && end > tree.clientHeight && end <= height + 1) select(index);
+    else display();
+    height = tree.clientHeight;
+  }).observe(tree);
   return {
     set, match, active,
     folders() { return rows.filter((r) => r.folder).map((r) => r.path); },

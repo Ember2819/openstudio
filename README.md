@@ -109,9 +109,13 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   **Hear current edit** to compare at the same position. Drag across a waveform, type bar and step positions
   or use **Playlist range**. **Use phrase** switches just that section. **Whole** selects a complete pass.
   Escape cancels. To compare existing recordings, select overlapping audio clips and right-click one to stack them.
-- **Browser** with All, Project and Starred views. Use **Ctrl+F** to search sounds, effects, project items and
-  loaded sample folders. Press **↓** to focus a result, **Space** to preview a sound, **Enter** to add it or
+- **Browser** with All, Project, Files and Starred views. **Ctrl+F** searches instruments, effects, project
+  items and subfolders of your sample folders, including closed folders. Try `kick OR "floor tom" -room`.
+  Press **↓** to focus a result, **F3** for the next one, **Space** to preview, **Enter** to add or
   <kbd>*</kbd> to star it. Favorites persist across sessions.
+- **Sample preview** shows the waveform, duration, channels and sample rate. Click to hear up to five seconds,
+  **Alt+click** for the full file, or drag along the waveform to start anywhere. The Browser menu can play
+  full samples by default or audition as you navigate. Click the pencil to edit a copy before importing.
 - **Accessibility & remappable shortcuts** — knobs, faders and menus are focusable sliders that screen readers announce
   with their value, every dialog is reachable from the keyboard, the system's "reduce motion" setting turns animations
   off, and **Settings → Keys** lets you add, remove or reset the keys of any command (with clash detection).

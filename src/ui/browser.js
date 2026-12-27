@@ -8,6 +8,7 @@ import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
 import { soundQuery } from '../soundquery.js';
 import { browserTree } from './browsertree.js';
+import { browserPlayer } from './browserplayer.js';
 import { browserFiles } from './browserfiles.js';
 import { filterBrowser } from './browserfilter.js';
 
@@ -19,7 +20,7 @@ export function createBrowser(app) {
   const splitter = document.getElementById('browser-splitter');
 
   const search = h('input', {
-    type: 'search', placeholder: 'Search sounds & effects', 'aria-label': 'Search Browser', class: 'br-search',
+    type: 'search', placeholder: 'Search Browser', 'aria-label': 'Search Browser', class: 'br-search',
     'data-hint': 'Search names and folders · Use quotes, *, OR or -exclude · F3 for next result',
   });
   const tree = h('div', { class: 'br-tree', role: 'tree', 'aria-label': 'Browser', tabIndex: 0 });
@@ -32,26 +33,29 @@ export function createBrowser(app) {
     const saved = JSON.parse(localStorage.getItem(starKey));
     if (Array.isArray(saved)) stars = new Set(saved.filter((s) => typeof s === 'string'));
   } catch { /* storage unavailable */ }
-  const files = browserFiles(app, render, previewFile, stop);
+  const files = browserFiles(app, render, (node) => player.sampleNode(node), () => player.clear());
+  const player = browserPlayer(app, files, tree, (path) => list.playing(path));
   let tab = 'All';
   let searching = false;
   const tabs = ['All', 'Project', ...(files.library ? ['Files'] : []), 'Starred'].map((name) => h('button', {
     class: 'br-tab', 'aria-label': name, 'aria-pressed': String(name === tab),
     onClick: () => {
       if (tab === name) return;
+      player.stop();
       tab = name;
       tabs.forEach((btn) => btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-label') === name)));
       reset();
     },
   }, name === 'Starred' ? icon('star') : null, h('span', {}, name)));
   const collapse = h('button', { class: 'win-btn', 'data-hint': 'Collapse all folders', onClick: () => {
+    player.stop();
     if (searching) for (const path of list.folders()) collapsed.add(path);
     else open.clear();
     render(true);
   } }, icon('collapse'));
   const refresh = files.library && h('button', { class: 'win-btn', 'data-hint': 'Refresh sample folders', onClick: files.refresh }, icon('refresh'));
-  const header = h('div', { class: 'br-header' }, icon('browser'), h('span', { class: 'br-title' }, 'Browser'), refresh, collapse);
-  root.append(header, h('div', { class: 'br-query' }, icon('search'), search), h('div', { class: 'br-tabs' }, tabs), status, tree);
+  const header = h('div', { class: 'br-header' }, icon('browser'), h('span', { class: 'br-title' }, 'Browser'), refresh, collapse, player.options);
+  root.append(header, h('div', { class: 'br-query' }, icon('search'), search), h('div', { class: 'br-tabs' }, tabs), status, tree, player.el);
 
   const spec = (type, extra) => ({ type, params: defaultParams(type), ...extra });
   /** Audition low sounds low, so a bass preset is judged where it will be played. */
@@ -90,28 +94,6 @@ export function createBrowser(app) {
     ];
   }
 
-  let previewSrc = null, previewRequest = 0;
-  function stop() {
-    previewRequest++;
-    previewSrc?.stop();
-    previewSrc = null;
-  }
-  async function previewFile(file) {
-    const request = ++previewRequest;
-    try {
-      engine.ensure();
-      const buf = await files.library.decoded.read(file);
-      if (request !== previewRequest) return; // another sound was selected during decoding
-      try { previewSrc?.stop(); } catch { /* already finished */ }
-      const src = engine.ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(engine.track(0).input);
-      src.start();
-      previewSrc = src;
-    } catch (err) {
-      console.warn('Preview failed', err);
-    }
-  }
   function projectNodes() {
     const proj = store.project;
     const routed = store.usedMixerTracks();
@@ -123,7 +105,7 @@ export function createBrowser(app) {
             label: 'Channels', icon: 'channelrack',
             children: proj.channels.map((c) => ({
               label: c.name, path: 'channel-' + c.id, icon: channelIcon(c), color: c.color,
-              onClick: () => { store.selectChannel(c.id); engine.preview(c, c.rootPitch ?? 60); },
+              onClick: () => { store.selectChannel(c.id); return engine.preview(c, c.rootPitch ?? 60); },
               onDbl: () => wm.get('piano').show(),
             })),
           },
@@ -167,14 +149,9 @@ export function createBrowser(app) {
         label: 'Samples', icon: 'wave',
         children: [
           { label: 'Import sample…', icon: 'plus', onClick: () => actions.importSamples() },
-          ...[...store.samples.entries()].map(([id, s]) => ({
+          ...[...store.samples.entries()].map(([id, s]) => player.sampleNode({
             label: s.name, path: 'sample-' + id, icon: 'wave', dragSample: id,
-            onContext: (e) => showMenu([
-              { label: 'Edit sample…', action: () => actions.editSample(id) },
-              { label: 'Open in new sampler', action: () => actions.addSamplerFromFile([{ id }]) },
-            ], e.clientX, e.clientY),
-            onClick: () => engine.previewSpec({ type: 'sampler', sampleId: id, params: defaultParams('sampler') }),
-            onDbl: () => store.addChannel({ name: s.name.replace(/\.[^.]+$/, ''), type: 'sampler', sampleId: id }),
+            hint: 'Click to preview · Alt-click to play through · Double-click to add a sampler',
           })),
         ],
       },
@@ -287,7 +264,8 @@ export function createBrowser(app) {
 
   const list = browserTree(tree, {
     expanded: (path) => searching ? !collapsed.has(path) : open.has(path),
-    toggle(path) {
+    toggle(path, e) {
+      if (!e.shiftKey) player.stop();
       const set = searching ? collapsed : open;
       if (set.has(path)) set.delete(path); else set.add(path);
       render();
@@ -300,10 +278,10 @@ export function createBrowser(app) {
       try { localStorage.setItem(starKey, JSON.stringify([...stars])); } catch { /* session only */ }
       if (tab === 'Starred') render();
     },
-    choose(node) { stop(); node.onClick?.(); },
-    navigate() { stop(); },
+    choose: player.choose,
+    navigate: player.navigate,
     escape() {
-      stop();
+      player.stop();
       if (search.value) clearSearch();
       else tree.blur();
     },
@@ -343,7 +321,7 @@ export function createBrowser(app) {
     if (e.isComposing) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      stop();
+      player.stop();
       if (search.value) clearSearch();
       else search.blur();
     } else if (['ArrowDown', 'Enter', 'F3'].includes(e.key)) {
