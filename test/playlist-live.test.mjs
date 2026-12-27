@@ -31,7 +31,7 @@ function fixture() {
     ctx: { currentTime: 0, state: 'running' }, voices, ensure() {}, killAll() { voices.clear(); },
     cutPlaylist: Engine.prototype.cutPlaylist, cutAudio: Engine.prototype.cutAudio,
     playAudio(buffer, mixer, time, into, length, gain) { return makeVoice(time, length, { audio: true, into, mixer, gain }); },
-    playNote(ch, pitch, velocity, time, length) { return makeVoice(time, length, { pitch }); },
+    playNote(ch, pitch, velocity, time, length) { return makeVoice(time, length, { pitch, channelId: ch.id, cutoff: ch.params.cutoff }); },
   };
   const t = new Transport(store, engine);
   return { store, engine, channel, t, track, part, audio, scheduled, stopped };
@@ -270,4 +270,66 @@ test('a swung onset still ahead of the clock is recovered after its grid span ha
   assert.equal(hits.length, 1);
   assert.equal(hits[0].pitch, 66);
   assert.ok(Math.abs(hits[0].t0 - 0.121875) < 1e-9);
+});
+
+test('muting an automation lane cancels its future writes and restores the fader; unmuting chases the current level', (ctx) => {
+  const { store, t, engine, track, scheduled } = fixture();
+  ctx.after(() => t.stop());
+  const changes = [];
+  const pan = {
+    setValueAtTime(v, t) { changes.push(['set', v, t]); },
+    linearRampToValueAtTime(v, t) { changes.push(['ramp', v, t]); },
+    cancelScheduledValues(t) { changes.push(['reset', t]); },
+  };
+  engine.track = () => ({ pan: { pan } });
+  engine.levels = new WeakMap([[pan, 0.1]]);
+  engine.resetAutomation = Engine.prototype.resetAutomation;
+  const target = { kind: 'mixer', track: 1, param: 'pan' };
+  const lane = store.addAutomation({ name: 'Pan', target, value: 0, len: 1 });
+  lane.points[1].y = 1;
+  store.addClip({ type: 'auto', track: 3, start: 0, len: 1, autoId: lane.id });
+  t.play();
+  const voices = scheduled.length, count = changes.length;
+  engine.ctx.currentTime = 0.1125; // halfway through the first step
+  track[3].name = 'Movement';
+  store.emit('playlist');
+  assert.equal(changes.length, count, 'renaming a track leaves the active ramp alone');
+  track[3].mute = true;
+  store.emit('playlist');
+  assert.deepEqual(changes.slice(-2), [['reset', 0.1125], ['set', 0.1, 0.1125]]);
+  track[3].mute = false;
+  store.emit('playlist');
+  assert.deepEqual(changes.slice(-3, -1), [['set', 0, 0.1125], ['ramp', 1, 0.175]]);
+  store.checkpoint();
+  lane.points[1].y = 0.25;
+  store.emit('playlist');
+  assert.equal(changes.at(-1)[1], -0.5);
+  store.undo();
+  assert.equal(changes.at(-1)[1], 1);
+  assert.equal(scheduled.length, voices, 'a fader edit cannot restart audio or notes');
+});
+
+test('instrument automation edits affect queued notes on that instrument without killing a held sound', (ctx) => {
+  const { store, t, engine, channel, part, scheduled, stopped } = fixture();
+  ctx.after(() => t.stop());
+  store.addNote(store.currentPattern, channel.id, { p: 62, s: 0.5, l: 2, v: 0.6 });
+  const other = store.project.channels[1];
+  store.addNote(store.currentPattern, other.id, { p: 74, s: 0.5, l: 2, v: 0.6 });
+  const target = { kind: 'chparam', id: channel.id, key: 'cutoff' };
+  const lane = store.addAutomation({ name: 'Filter', target, value: 0, len: 2 });
+  store.addClip({ type: 'auto', track: 3, start: 0, len: 2, autoId: lane.id });
+  t.play();
+  engine.ctx.currentTime = 0.075;
+  const first = scheduled.find((v) => v.pitch === 60);
+  const old = scheduled.find((v) => v.pitch === 62);
+  lane.points[0].y = lane.points[1].y = 1;
+  store.emit('playlist');
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0][0], old);
+  assert.equal(scheduled.at(-1).clipId, part.id);
+  assert.equal(scheduled.at(-1).pitch, 62);
+  assert.ok(scheduled.at(-1).cutoff > old.cutoff);
+  assert.equal(scheduled.at(-1).t0, old.t0);
+  assert.ok(engine.voices.has(first));
+  assert.equal(scheduled.filter((v) => v.channelId === other.id).length, 1);
 });

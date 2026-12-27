@@ -1,7 +1,30 @@
+import { automationLanes, scheduleControls } from './automation-playback.js';
 import { clipMuted, playlistSolo } from '../timeline.js';
 import { tempoClips } from '../tempo.js';
 import { playbackClips } from './crossfades.js';
 import { clipSource, startAudioClip } from './cliptime.js';
+
+// Compare what can be heard, not names or colors. A repeated curve needs
+// one point snapshot regardless of how many times it appears in the song.
+function automationState(store) {
+  const p = store.project, defs = new Map(p.automations.map((a) => [a.id, a]));
+  const controls = [], instruments = new Map(), seen = new Set();
+  for (const c of p.playlist.clips) {
+    if (c.type !== 'auto' || c.mute || p.playlist.tracks[c.track]?.mute) continue;
+    const a = defs.get(c.autoId);
+    if (!a || a.target.kind === 'tempo') continue;
+    let entries = controls;
+    if (a.target.kind === 'chparam') {
+      const id = a.target.id;
+      if (!instruments.has(id)) instruments.set(id, []);
+      entries = instruments.get(id);
+    }
+    entries.push(c.autoId, c.start, c.len, c.offset || 0);
+    if (!seen.has(c.autoId)) { entries.push(a.target, a.points); seen.add(c.autoId); }
+  }
+  for (const [id, entries] of instruments) instruments.set(id, JSON.stringify(entries));
+  return { controls: controls.length ? JSON.stringify(controls) : '', instruments };
+}
 
 // The audio engine schedules a whole recording at its first audible step.
 // Keep just the properties which can change the running sources. Renaming a
@@ -31,7 +54,7 @@ export function playlistSources(store) {
   }
   const tempo = audio.size ? JSON.stringify([p.bpm, ...tempoClips(store).map(({ clip, auto }) =>
     [clip.start, clip.len, clip.offset, auto.points])]) : null;
-  return { audio, notes, tempo, joins };
+  return { audio, notes, tempo, joins, ...automationState(store) };
 }
 
 /** Prepare the audible part of a seek before assigning its start time.
@@ -51,7 +74,7 @@ export function preparePlaylist(transport, step, horizon) {
 }
 
 /** Replace changed playlist sources without seeking, resetting effects or interrupting a take. */
-export function refreshPlaylist(transport) {
+export function refreshPlaylist(transport, { restored = false } = {}) {
   const { engine, store, queue, playlist } = transport;
   if (!transport.playing || transport.mode !== 'song' || !playlist || !engine.cutPlaylist) return;
   const next = playlistSources(store);
@@ -77,21 +100,29 @@ export function refreshPlaylist(transport) {
     if (prior) cut.add(id);
     restart.add(id);
   }
+  const channels = new Set();
+  for (const id of playlist.instruments.keys()) if (!next.instruments.has(id)) channels.add(id);
+  for (const [id, key] of next.instruments) if (key !== playlist.instruments.get(id)) channels.add(id);
+  const controls = next.controls !== playlist.controls || (restored && next.controls);
+  if (controls && !restored) engine.resetAutomation?.();
   const now = transport.ctx.currentTime;
-  if (cut.size) engine.cutPlaylist(cut, now, keepPlaying);
-  if (!restart.size && !patterns.size) return;
+  if (cut.size || channels.size) engine.cutPlaylist(cut, now, keepPlaying, channels);
+  const notes = patterns.size || channels.size;
+  if (!restart.size && !notes && !controls) return;
 
   // Refill the audio already scheduled in the look-ahead window, including
   // any loop boundary. The next ordinary tick takes over after the last span.
   const tempo = transport.tempo.varies ? transport.tempo : null;
   const lengths = new Map();
+  const lanes = controls ? automationLanes(store, lengths) : null;
   let first = true;
   for (const q of queue) {
     // An odd sixteenth may have swung into the next scheduling span.
-    if (patterns.size && q.time + (q.to - q.step + (store.project.swing || 0) / 2) * q.dur >= now)
-      transport.refillNotes(q, patterns, now, lengths);
+    if (notes && q.time + (q.to - q.step + (store.project.swing || 0) / 2) * q.dur >= now)
+      transport.refillNotes(q, patterns, channels, now, lengths);
     const from = q.step + Math.max(0, now - q.time) / q.dur;
     if (from >= q.to - 1e-6) continue;
+    if (lanes) scheduleControls(store, engine, lanes, from, q.to, Math.max(now, q.time), q.dur, first || q.jump);
     if (restart.size && !first && q.jump) engine.cutPlaylist(restart, q.time);
     for (const id of restart) {
       const { clip, sample, mixer } = next.audio.get(id);

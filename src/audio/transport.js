@@ -111,7 +111,9 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
     const k0 = Math.floor(local - 1e-6 - 1e-9);
     const k1 = Math.floor(local + span - 1e-6 + 1e-9);
     const w1 = Math.min(k0 - 1, Math.floor(local + span - len - 1e-6 + 1e-9));
+    const filter = opts.refill && !opts.refill.has(clipId);
     for (const ch of proj.channels) {
+      if (filter && !opts.channels.has(ch.id)) continue;
       if (ch.mute || (anySolo && !ch.solo)) continue;
       const list = ix.lists[ch.id];
       if (!list?.arr) continue;
@@ -173,7 +175,8 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
   const solo = playlistSolo(proj);
   for (const original of proj.playlist.clips) {
     const clip = opts.joins?.has(original) ? opts.joins.get(original) : original;
-    if (!clip || (opts.refill && !opts.refill.has(clip.id))) continue;
+    if (!clip) continue;
+    if (opts.refill && ((clip.type || 'pattern') !== 'pattern' || (!opts.channels.size && !opts.refill.has(clip.id)))) continue;
     // clips need not start or end on a step: [lo, hi) is the part of this step the clip covers
     const lo = Math.max(step + over, clip.start);
     const hi = Math.min(stepEnd, clip.start + clip.len);
@@ -236,7 +239,7 @@ export class Transport extends Emitter {
         this.recording = this.loopEnabled = false;
         this.stop();
       } else if (this.playing && !e?.history) this.stop();
-      else refreshPlaylist(this);
+      else refreshPlaylist(this, { restored: true });
     });
   }
 
@@ -499,9 +502,9 @@ export class Transport extends Emitter {
 
   /** Replace just the changed pattern clips in a span that the clock
    * already scheduled. Keep the original beat, offset and swing timing. */
-  refillNotes(q, ids, now, lengths) {
+  refillNotes(q, ids, channels, now, lengths) {
     scheduleStep(this.store, this.engine, Math.floor(q.step + 1e-6), q.time, q.dur, {
-      refill: ids, now, from: q.step, to: q.to, lengths, tempo: this.tempo,
+      refill: ids, channels, now, from: q.step, to: q.to, lengths, tempo: this.tempo,
     });
   }
 

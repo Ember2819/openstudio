@@ -56,5 +56,31 @@
     }
     ok(curve + ' matches the drawn mixer curve after a fractional trim, error ' + error.toFixed(5) + ' at ' + where, error < 0.006);
   }
+  {
+    const { transport, engine } = a;
+    const target = { kind: 'mixer', track: 1, param: 'pan' };
+    const movement = s.addAutomation({ name: 'Pan', target, len: 16, value: 0.75 });
+    const clip = s.addClip({ type: 'auto', autoId: movement.id, track: 0, start: 0, len: 16 });
+    s.emit('playlist');
+    transport.setMode('song');
+    engine.ensure();
+    const pan = engine.track(1).pan.pan;
+    const waitFor = async (value) => {
+      for (let i = 0; i < 120 && Math.abs(pan.value - value) > 1e-4; i++) await new Promise((done) => setTimeout(done, 10));
+      return Math.abs(pan.value - value) <= 1e-4;
+    };
+    transport.play();
+    try {
+      ok('live automation drives the mixer', await waitFor(0.5));
+      clip.mute = true;
+      s.emit('playlist');
+      ok('muting restores the base pan during playback', await waitFor(0));
+      clip.mute = false;
+      movement.points.forEach((pt) => { pt.y = 0.25; });
+      s.emit('playlist');
+      ok('unmuting follows the new curve while playing', await waitFor(-0.5));
+    } finally { transport.stop(); }
+    ok('stopping restores the saved setting', await waitFor(0));
+  }
   return log.join('\n');
 })()
