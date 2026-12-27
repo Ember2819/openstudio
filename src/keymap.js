@@ -17,7 +17,7 @@ export const COMMANDS = [
   ['score-log', 'Recover played notes', 'Tools', []],
   ['count-in', 'Count in before recording', 'Transport', ['Ctrl+P']],
   ['wait-input', 'Wait for first note', 'Transport', ['Ctrl+I']],
-  ['loop', 'Loop the loop region', 'Transport', []],
+  ['loop', 'Loop playback', 'Transport', []],
   ['undo', 'Undo', 'Edit', ['Ctrl+Z']],
   ['redo', 'Redo', 'Edit', ['Ctrl+Y', 'Ctrl+Shift+Z']],
   ['new', 'New project', 'File', ['Ctrl+N']],
@@ -104,7 +104,13 @@ class Keymap extends Emitter {
   }
 
   _save() {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(this.overrides));
+    try {
+      globalThis.localStorage?.setItem(KEY, JSON.stringify(this.overrides));
+      this.unsaved = false;
+    } catch {
+      // Keep the new shortcuts usable if the profile is full or read-only.
+      this.unsaved = true;
+    }
     this.emit('change');
   }
 }

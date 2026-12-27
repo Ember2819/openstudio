@@ -92,7 +92,7 @@ export function installShortcuts(app) {
   });
 
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'Space' && !isTyping(e.target)) e.preventDefault();
+    if (e.code === 'Space' && !isTyping(e.target) && !e.target.closest?.('.prefs')) e.preventDefault();
     input.noteOff(e.code);
   });
 

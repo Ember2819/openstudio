@@ -132,9 +132,21 @@ export function comboOf(e) {
   if (!k) return null;
   return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super', k].filter(Boolean).join('+');
 }
+// A trailing plus belongs to the physical Num+ key.
+const partsOf = (combo) => combo.split(/\+(?=.)/);
+
+/** Store bindings relative to the configured tiling modifier. */
+export function relativeCombo(combo, mod) {
+  const parts = partsOf(combo);
+  const key = parts.pop();
+  const prefix = partsOf(mod);
+  if (!prefix.every((m) => parts.includes(m))) return combo;
+  return ['Mod', ...parts.filter((m) => !prefix.includes(m)), key].join('+');
+}
+
 /** Resolve "Mod" and normalise modifier order. */
 export function resolveCombo(bind, mod) {
-  const parts = bind.replace(/^Mod(?=\+|$)/, mod).split('+');
+  const parts = partsOf(bind.replace(/^Mod(?=\+|$)/, mod));
   const key = parts.pop();
   const set = new Set(parts);
   return [set.has('Ctrl') && 'Ctrl', set.has('Alt') && 'Alt', set.has('Shift') && 'Shift', set.has('Super') && 'Super', key].filter(Boolean).join('+');
@@ -703,7 +715,7 @@ export class Tiler extends Emitter {
       if (e.repeat && !/focus|width|height/.test(this.bindingMap().get(comboOf(e)) || '')) return;
       if (this.capturing) return;
       const t = e.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (t?.closest?.('input, textarea, select, .prefs') || t?.isContentEditable) return;
       if (isMenuOpen() || document.querySelector('.modal-shade')) return;
       const combo = comboOf(e);
       if (!combo) return;
