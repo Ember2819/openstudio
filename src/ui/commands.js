@@ -1,6 +1,7 @@
 import { h } from '../util.js';
 import { COMMANDS, keymap } from '../keymap.js';
 import { commandIndex, searchCommands } from '../commandsearch.js';
+import { automationName, describeTarget } from '../automation.js';
 import { markers } from '../playlistops.js';
 import { icon } from './icons.js';
 import { pickerDialog } from './dialog.js';
@@ -65,6 +66,10 @@ function entries(app, run) {
       store.selectPattern(pat.id);
       reveal('rack');
     }, 'channel rack steps', pat.color);
+  }
+  for (const auto of p.automations) {
+    add('automation-' + auto.id, automationName(store, auto), 'Automation', 'fx', () => actions.openAutomation(auto.id),
+      'envelope curve ' + describeTarget(store, auto.target), auto.color);
   }
   for (const m of markers(store)) {
     add('marker-' + m.id, m.name, 'Marker', 'playlist', () => {

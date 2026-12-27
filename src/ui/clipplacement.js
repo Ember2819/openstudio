@@ -2,7 +2,7 @@ import { h } from '../util.js';
 import { checkedPlacement } from '../clipplacement.js';
 import { watchProject } from '../projectio.js';
 import { readPosition, formatPosition } from '../musicaltime.js';
-import { describeTarget } from '../automation.js';
+import { automationName, describeTarget } from '../automation.js';
 import { pickerDialog } from './dialog.js';
 
 /** Include the track number even when several lanes share a custom name. */
@@ -17,7 +17,11 @@ export function clipPlacement(store, original, at = {}) {
   const isPattern = kind === 'pattern';
   const sources = isPattern ? store.project.patterns : store.project.automations;
   const id = original?.[isPattern ? 'pat' : 'autoId'] ?? store.currentPattern.id;
-  const label = (s) => isPattern ? s.name : s.name + ' · ' + describeTarget(store, s.target);
+  const label = (s) => {
+    if (isPattern) return s.name;
+    const name = automationName(store, s), target = describeTarget(store, s.target);
+    return name === target ? name : name + ' · ' + target;
+  };
   const size = (s) => isPattern ? store.patternSteps(s) : s.len;
   const select = (name, items, initial) => h('select', { name },
     items.map(([value, name]) => h('option', { value, selected: initial === value }, name)));

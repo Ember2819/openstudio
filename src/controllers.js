@@ -1,10 +1,7 @@
 // MIDI controller links (FL Studio's "Link to controller"): a hardware knob, fader or slider (a MIDI CC) drives any
 // automatable control. Links are saved with the project: project.controllerLinks = [{ cc, channel, target }], where
 // channel is the MIDI channel 0-15 or -1 for any. Learning binds the next CC that moves.
-import { normToValue, writeTarget, targetValid, describeTarget } from './automation.js';
-
-const sameTarget = (a, b) => a.kind === b.kind && a.track === b.track && a.slot === b.slot &&
-  a.id === b.id && a.key === b.key && a.param === b.param;
+import { normToValue, writeTarget, targetValid, describeTarget, sameTarget } from './automation.js';
 
 export function controllerLinks(store) {
   store.project.controllerLinks ??= [];

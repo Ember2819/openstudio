@@ -1,10 +1,10 @@
-import { promptDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
+import { promptDialog, confirmDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
 import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
 import { importPadFiles } from './padedit.js';
 import { clipBounds } from './clipedit.js';
 import { renderableClips } from './playlistops.js';
-import { playlistSolo } from './timeline.js';
+import { MAX_STEP, playlistSolo } from './timeline.js';
 import { TempoMap } from './tempo.js';
 import { renderSteps } from './audio/render.js';
 import { sampleEditor } from './ui/sampleeditor.js';
@@ -23,7 +23,7 @@ import { parseFlp, importFlp, flpSamplePaths } from './flp.js';
 import { assignSlices } from './audio/slicing.js';
 import { tools as produceTools } from './agent/tools/produce.js';
 import { STYLES } from './agent/music/styles.js';
-import { describeTarget, readTarget, valueToNorm } from './automation.js';
+import { automationName, describeTarget, targetValid, readTarget, valueToNorm } from './automation.js';
 import { ACTIONS, resolveCombo } from './ui/tiling.js';
 import { keymap, COMMANDS, comboLabel } from './keymap.js';
 
@@ -642,22 +642,69 @@ export function createActions(app) {
       return clip;
     },
 
-    /** Create an automation clip for a knob/fader and open its editor. */
+    /** Create across the selected time range or the arrangement. For an
+     * empty song start with one bar at the playhead. */
     createAutomation(target) {
-      const norm = valueToNorm(store, target, readTarget(store, target));
-      const bar = store.barSteps;
-      const start = Math.floor(transport.startStep / bar) * bar;
-      const [track] = store.freePlaylistTracks(start, bar);
+      if (!targetValid(store, target)) return;
+      const { loop } = store.project;
+      const bar = store.barSteps, end = store.playlistEndStep();
+      const range = loop && loop.end > loop.start;
+      const start = range ? loop.start : end ? 0 : Math.min(MAX_STEP - bar, Math.floor(transport.startStep / bar) * bar);
+      const len = range ? loop.end - loop.start : end || bar;
+      const [track] = store.freePlaylistTracks(start, len);
       if (track == null) {
-        messageDialog('Create automation', 'Free a playlist track here or move the playhead to another bar.');
+        messageDialog('Create automation', 'Free a playlist track or select a shorter time range.');
         return;
       }
-      store.checkpoint();
-      const auto = store.addAutomation({ name: describeTarget(store, target), target, value: norm, len: bar });
-      store.addClip({ type: 'auto', autoId: auto.id, track, start, len: auto.len });
+      const value = valueToNorm(store, target, readTarget(store, target));
+      const clip = store.transaction(() => {
+        const auto = store.addAutomation({ name: describeTarget(store, target), target: { ...target }, value, len });
+        auto.followTarget = true;
+        return store.addClip({ type: 'auto', autoId: auto.id, track, start, len });
+      });
       store.emit('playlist');
-      app.wm.get('playlist').show();
-      a.openAutomation(auto.id);
+      a.revealClip(clip);
+      a.openAutomation(clip.autoId);
+      return clip;
+    },
+
+    placeAutomation(id, { start = transport.startStep, track } = {}) {
+      const auto = store.automation(id);
+      if (!auto) return;
+      const len = auto.len;
+      track ??= store.freePlaylistTracks(start, len)[0];
+      if (track == null || start < 0 || start + len > MAX_STEP) {
+        messageDialog('Place automation', 'Choose another location in the playlist with space for this curve.');
+        return;
+      }
+      const clip = store.transaction(() => store.addClip({ type: 'auto', autoId: id, start, track, len }));
+      store.emit('playlist');
+      a.revealClip(clip);
+      return clip;
+    },
+
+    async renameAutomation(id) {
+      const auto = store.automation(id);
+      if (!auto) return;
+      const name = await promptDialog('Rename automation', automationName(store, auto), 'Leave blank to follow the control name.');
+      if (name == null || store.automation(id) !== auto) return;
+      store.transaction(() => {
+        auto.name = name.trim() || describeTarget(store, auto.target);
+        if (name.trim()) delete auto.followTarget; else auto.followTarget = true;
+      });
+      store.emit('playlist');
+    },
+
+    async removeAutomation(id) {
+      const auto = store.automation(id);
+      if (!auto) return;
+      const current = watchProject(store);
+      const count = store.project.playlist.clips.filter((c) => c.type === 'auto' && c.autoId === id).length;
+      const uses = count ? ` and ${count} playlist clip${count === 1 ? '' : 's'}` : '';
+      const ok = await confirmDialog('Delete automation', `Delete “${automationName(store, auto)}”${uses}?`, 'Delete');
+      if (!ok) return;
+      if (!current()) { messageDialog('Delete automation', 'The project changed. Check the curve and its clips before deleting.'); return; }
+      store.removeAutomation(id);
     },
 
     /** Import a .mid file as a new pattern (with its own channels); optionally place it in the playlist. */

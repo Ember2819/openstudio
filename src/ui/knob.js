@@ -10,10 +10,14 @@ export const setControllerHandler = (fn) => { controllerHandler = fn; };
 export function showAutomationMenu(e, target, extra = []) {
   e.preventDefault();
   const t = typeof target === 'function' ? target() : target;
+  const existing = t && automationHandler?.existing(t);
   const linked = t && controllerHandler?.linked(t);
   showMenu([
     ...extra,
-    { label: 'Create automation clip', disabled: !t || !automationHandler, action: () => automationHandler(t) },
+    { label: 'Create automation clip', disabled: !t || !automationHandler, action: () => automationHandler.create(t) },
+    ...(existing?.length ? [existing.length === 1
+      ? { ...existing[0], label: 'Edit automation…' }
+      : { label: 'Edit automation', submenu: existing }] : []),
     { label: 'Link to controller…', disabled: !t || !controllerHandler, action: () => controllerHandler.learn(t) },
     ...(linked ? [{ label: `Unlink controller (${linked})`, action: () => controllerHandler.unlink(t) }] : []),
   ], e.clientX, e.clientY);

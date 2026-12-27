@@ -1,4 +1,5 @@
 import { h, clamp } from '../util.js';
+import { automationName, describeTarget } from '../automation.js';
 import { icon } from './icons.js';
 import { ENGINE_PRESETS, ENGINES, DRUM_KIT, defaultParams } from '../audio/instruments.js';
 import { EFFECT_DEFS, EFFECT_GROUPS, defaultEffectParams } from '../audio/effects.js';
@@ -179,6 +180,21 @@ export function createBrowser(app) {
               onDbl: () => wm.get('rack').show(),
             })),
           },
+          ...(proj.automations.length ? [{
+            label: 'Automation', icon: 'fx',
+            children: proj.automations.map((a) => ({
+              label: automationName(store, a), path: 'automation-' + a.id, icon: 'fx', color: a.color, dragAutomation: a.id,
+              hint: describeTarget(store, a.target) + ' · Double-click to edit · Drag to the playlist',
+              onDbl: () => actions.openAutomation(a.id),
+              onContext: (e) => showMenu([
+                { label: 'Edit automation…', action: () => actions.openAutomation(a.id) },
+                { label: 'Place at playhead', action: () => actions.placeAutomation(a.id) },
+                { label: 'Rename…', action: () => actions.renameAutomation(a.id) },
+                { separator: true },
+                { label: 'Delete automation…', action: () => actions.removeAutomation(a.id) },
+              ], e.clientX, e.clientY),
+            })),
+          }] : []),
           {
             label: 'Mixer', icon: 'mixer',
             children: proj.mixer.slice(0, 126).map((m, i) => ({ m, i })).filter(({ m, i }) => i === 0 || routed.has(i))
@@ -319,23 +335,32 @@ export function createBrowser(app) {
     return button;
   }
 
+  // Dragging clips and faders should not rebuild the sound library.
+  const automationKey = () => JSON.stringify(store.project.automations.map((a) => [a.id, a.color, automationName(store, a), describeTarget(store, a.target)]));
+  let curves;
   function render() {
+    curves = automationKey();
     const q = search.value.trim().toLowerCase();
     const fragment = document.createDocumentFragment();
     let count = 0;
     tree.removeAttribute('aria-activedescendant');
     const walk = (list, depth, parentPath) => {
       for (const node of list) {
-        const path = node.favorite || node.lazy || (parentPath ? `${parentPath}/${node.label}` : node.label);
+        const path = node.path || node.favorite || node.lazy || (parentPath ? `${parentPath}/${node.label}` : node.label);
         const isOpen = q ? !collapsed.has(path) : open.has(path);
         const folder = !!node.children;
+        const drag = node.dragFile != null ? ['file', node.dragFile]
+          : node.dragSample != null ? ['sample', node.dragSample]
+          : node.dragPattern != null ? ['pattern', node.dragPattern]
+          : node.dragAutomation != null ? ['automation', node.dragAutomation]
+          : node.dragEffect ? ['effect', node.dragEffect] : null;
         const row = h('div', {
           id: `br-row-${++count}`, role: 'treeitem', 'aria-level': depth + 1,
           'aria-expanded': folder ? String(isOpen) : null,
           dataset: { path }, class: `br-row${folder ? ' folder' : ''}${selectedPath === path ? ' selected' : ''}`,
           style: { paddingLeft: `${8 + depth * 14}px` },
           'data-hint': node.hint || (folder ? '' : node.onDbl ? 'Click to preview · double-click to add' : ''),
-          draggable: node.dragPattern != null || node.dragSample != null || node.dragFile != null || node.dragEffect != null,
+          draggable: !!drag,
         },
         folder ? h('span', { class: `br-caret${isOpen ? ' open' : ''}` }, icon('chevronRight')) : h('span', { class: 'br-caret-pad' }),
         h('span', { class: 'br-ico', style: node.color ? { color: node.color } : null }, icon(node.icon)),
@@ -357,7 +382,6 @@ export function createBrowser(app) {
         if (node.onDbl) row.addEventListener('dblclick', node.onDbl);
         if (node.onContext) row.addEventListener('contextmenu', (e) => { e.preventDefault(); node.onContext(e); });
         if (node.lazy && isOpen && !lib.dirs.has(node.lazy)) loadDir(node.lazy);
-        const drag = node.dragFile != null ? ['file', node.dragFile] : node.dragSample != null ? ['sample', node.dragSample] : node.dragPattern != null ? ['pattern', node.dragPattern] : node.dragEffect ? ['effect', node.dragEffect] : null;
         if (drag) row.addEventListener('dragstart', (e) => {
           e.dataTransfer.setData(`text/openstudio-${drag[0]}`, String(drag[1]));
           e.dataTransfer.effectAllowed = 'copy';
@@ -409,6 +433,9 @@ export function createBrowser(app) {
     } else if (e.key === 'Enter' && row) {
       row.click();
       if (!folder) row.dispatchEvent(new MouseEvent('dblclick'));
+    } else if (row && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+      const rect = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent('contextmenu', { clientX: rect.left + 32, clientY: rect.bottom, cancelable: true }));
     } else if (e.key === ' ' && row && !folder) row.click();
     else if (e.key === '*' && row) row.querySelector('.br-star')?.click();
     else return;
@@ -417,6 +444,7 @@ export function createBrowser(app) {
     if (next) { selectRow(next); next.scrollIntoView({ block: 'nearest' }); }
   });
   for (const evt of ['project', 'channels', 'patterns', 'sampleReady']) store.on(evt, render);
+  for (const evt of ['playlist', 'mixer']) store.on(evt, () => { if (curves !== automationKey()) render(); });
   store.on('soundfontReady', () => { sounds = null; byFavorite.clear(); render(); });
   render();
 

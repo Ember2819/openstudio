@@ -13,7 +13,7 @@ import { createMixer } from './ui/mixer.js';
 import { createEffectWindow } from './ui/fxwindow.js';
 import { showToast } from './ui/toast.js';
 import { linkFor, unlink, describeLink } from './controllers.js';
-import { describeTarget } from './automation.js';
+import { automationName, describeTarget, sameTarget } from './automation.js';
 import { createBrowser } from './ui/browser.js';
 import { createUpdater } from './ui/updater.js';
 import { createSettings } from './ui/settings.js';
@@ -80,9 +80,15 @@ app.actions.openChannelSettings = settings.open;
 app.browser = createBrowser(app);
 const rack = createChannelRack(app);
 const playlist = createPlaylist(app);
+app.actions.revealClip = playlist.reveal;
 const autoEditor = createAutomationEditor(app);
 app.actions.openAutomation = autoEditor.open;
-setAutomationHandler((target) => app.actions.createAutomation(target));
+setAutomationHandler({
+  create: app.actions.createAutomation,
+  existing: (target) => app.store.project.automations.filter((a) => sameTarget(a.target, target)).map((a) => ({
+    label: automationName(app.store, a), swatch: a.color, action: () => autoEditor.open(a.id),
+  })),
+});
 // MIDI controller links: learn binds the next CC that moves (src/controllers.js)
 app.controllers = { pending: null, lastMove: 0 };
 app.store.on('project', () => app.controllers.cancelLearn?.());

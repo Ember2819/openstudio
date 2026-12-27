@@ -578,6 +578,17 @@ export class Store extends Emitter {
     return a;
   }
 
+  removeAutomation(id) {
+    if (!this.automation(id)) return;
+    this.transaction(() => {
+      const p = this.project;
+      p.automations = p.automations.filter((a) => a.id !== id);
+      p.playlist.clips = p.playlist.clips.filter((c) => c.type !== 'auto' || c.autoId !== id);
+      pruneGroups(this);
+    });
+    this.emit('playlist');
+  }
+
   playlistEndStep() {
     let end = 0;
     for (const c of this.project.playlist.clips) end = Math.max(end, c.start + c.len);

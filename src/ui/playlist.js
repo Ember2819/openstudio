@@ -19,7 +19,7 @@ import { sizeCanvas, roundRect } from './draw.js';
 import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
 import { createClipHandles } from './cliphandles.js';
-import { curveAt, describeTarget } from '../automation.js';
+import { curveAt, automationName } from '../automation.js';
 import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
 import { keymap } from '../keymap.js';
 import { clipMuted, playlistSolo, MAX_STEP } from '../timeline.js';
@@ -430,7 +430,7 @@ export function createPlaylist(app) {
       return { color: '#4f8a9c', name: s?.name ?? 'Audio', muted, sample: s };
     }
     const auto = store.automation(c.autoId);
-    return auto ? { color: auto.color, name: describeTarget(store, auto.target), muted, auto } : null;
+    return auto ? { color: auto.color, name: automationName(store, auto), muted, auto } : null;
   }
 
   // Reuse the swatches across repeated clips and playhead updates.
@@ -1069,7 +1069,7 @@ export function createPlaylist(app) {
   picker.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
   // drag & drop: patterns, library samples, and audio files from the desktop
-  const accepts = (e) => e.dataTransfer.types.includes('text/openstudio-pattern') || acceptsAudio(e.dataTransfer);
+  const accepts = (e) => e.dataTransfer.types.includes('text/openstudio-pattern') || e.dataTransfer.types.includes('text/openstudio-automation') || acceptsAudio(e.dataTransfer);
   scroller.addEventListener('dragover', (e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
   scroller.addEventListener('drop', async (e) => {
     if (!accepts(e)) return;
@@ -1081,6 +1081,8 @@ export function createPlaylist(app) {
     const sz = snap();
     const start = snapFloor(w.x / pxStep(), sz || 1);
     let track = trackAt(w.y);
+    const autoId = droppedId(e.dataTransfer, 'automation');
+    if (autoId != null) { app.actions.placeAutomation(autoId, { start, track }); return; }
     const patId = droppedId(e.dataTransfer, 'pattern');
     if (patId != null && store.pattern(patId)) {
       store.checkpoint();
@@ -1255,5 +1257,16 @@ export function createPlaylist(app) {
     playhead.style.transform = `translateX(${x}px)`;
   }
 
-  return { win, update };
+  function reveal(clip) {
+    win.show();
+    selectClip(clip);
+    const x = clip.start * pxStep(), y = clip.track * trackHeight;
+    if (x < scroller.scrollLeft || x > scroller.scrollLeft + scroller.clientWidth - 48)
+      scroller.scrollLeft = Math.max(0, x - scroller.clientWidth / 4);
+    if (y < scroller.scrollTop || y + trackHeight > scroller.scrollTop + scroller.clientHeight)
+      scroller.scrollTop = Math.max(0, y + trackHeight - scroller.clientHeight);
+    cursor.follow(clip);
+  }
+
+  return { win, update, reveal };
 }

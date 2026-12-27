@@ -4,8 +4,7 @@ import { PAGE, readPage } from '../read.js';
 import { projectRevision } from '../revision.js';
 import { CURVES, curveAt, isPeriodic, pointIndex } from '../../automationcurve.js';
 import { MIN_LENGTH, applyCurve, insertPoint, invertPoints, movePoints, removePoints, setLevels, shapePoint, shapePoints, stretchCurve, flatCurve } from '../../automationedit.js';
-import { pruneGroups } from '../../playlistops.js';
-import { resizeAutomation, describeTarget, readTarget, targetRange, targetValid, normToValue, valueToNorm } from '../../automation.js';
+import { resizeAutomation, automationName, describeTarget, readTarget, targetRange, targetValid, normToValue, valueToNorm } from '../../automation.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -59,7 +58,7 @@ function describe(store, a, args = {}) {
   const { first, end } = page.sortedRange(start, until);
   const value = (n) => Number(normToValue(store, a.target, n).toPrecision(15));
   return {
-    id: a.id, name: a.name, color: a.color, target: a.target, length: a.len,
+    id: a.id, name: automationName(store, a), color: a.color, target: a.target, length: a.len,
     range: targetRange(store, a.target), pointCount: a.points.length, ...page.meta(),
     points: a.points.slice(first, end).map((p, i) => ({
       index: first + i, step: p.x, value: value(p.y), normalized: p.y, curve: p.curve || 'linear',
@@ -145,6 +144,7 @@ export const tools = [
       const points = a.points ? toPoints(store, target, a.points, len) : null;
       const made = edit(store, () => {
         const auto = store.addAutomation({ name: a.name?.trim() || describeTarget(store, target), target, value: valueToNorm(store, target, readTarget(store, target)), len });
+        if (!a.name?.trim()) auto.followTarget = true;
         if (points) auto.points = points;
         if (a.color) auto.color = a.color;
         const track = a.track ?? store.freePlaylistTracks(start, len)[0] ?? fail('No free playlist track. Choose another time or specify a track.');
@@ -184,7 +184,7 @@ export const tools = [
       const len = a.length ?? auto.len;
       const points = a.points ? toPoints(store, auto.target, a.points, len) : null;
       edit(store, () => {
-        if (a.name !== undefined) auto.name = a.name.trim() || auto.name;
+        if (a.name?.trim()) { auto.name = a.name.trim(); delete auto.followTarget; }
         if (a.color) auto.color = a.color;
         resizeAutomation(store, auto, len);
         if (points) auto.points = points;
@@ -230,12 +230,7 @@ export const tools = [
     run(a, app) {
       const { store } = app;
       const auto = automationOf(store, a.id);
-      edit(store, () => {
-        store.project.automations = store.project.automations.filter((x) => x !== auto);
-        store.project.playlist.clips = store.project.playlist.clips.filter((c) => !(c.type === 'auto' && c.autoId === auto.id));
-        pruneGroups(store);
-        store.emit('playlist');
-      });
+      store.removeAutomation(auto.id);
       return { removed: auto.id };
     },
   },

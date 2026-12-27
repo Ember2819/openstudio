@@ -43,6 +43,13 @@ export function targetRange(store, t) {
   }
 }
 
+export const sameTarget = (a, b) => a.kind === b.kind && a.track === b.track && a.slot === b.slot &&
+  a.id === b.id && a.key === b.key && a.param === b.param;
+
+export function automationName(store, auto) {
+  return !auto.name || auto.followTarget ? describeTarget(store, auto.target) : auto.name;
+}
+
 export function targetValid(store, t) {
   if (!t) return false;
   switch (t.kind) {

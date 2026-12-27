@@ -1,6 +1,7 @@
 // Read-only views of the project for agents: compact, named, and without the 125 empty mixer/playlist tracks.
 import { padName, padNumber } from '../audio/pads.js';
 import { PARAM_META } from '../audio/instruments.js';
+import { automationName } from '../automation.js';
 import { noteName } from '../util.js';
 import { MIXER_TRACKS } from '../state.js';
 import { round } from './helpers.js';
@@ -66,7 +67,7 @@ export function clipInfo(c) {
 }
 
 export function automationInfo(store, a, withPoints = false) {
-  return { id: a.id, name: a.name, target: a.target, length: a.len, ...(withPoints ? { points: a.points } : { pointCount: a.points.length }) };
+  return { id: a.id, name: automationName(store, a), target: a.target, length: a.len, ...(withPoints ? { points: a.points } : { pointCount: a.points.length }) };
 }
 
 export function mixerTrackInfo(store, i) {
