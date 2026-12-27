@@ -1,140 +1,196 @@
 // Standard MIDI File (type 0/1) reader and importer.
 import { STEPS_PER_BEAT, validTimeSig } from './state.js';
+import { addMarker } from './playlistops.js';
 import { GM_FAMILIES } from './audio/sf2.js';
 import { valueToNorm } from './automation.js';
 
 const GM_NAMES_FALLBACK = (program) => `${GM_FAMILIES[program >> 3] ?? 'Instrument'} ${program + 1}`;
 
-/**
- * Parse a Standard MIDI File.
- * Returns { format, division, tempo (µs per quarter, first one), tempos: [{ tick, us }] (every tempo change),
- *           timeSig: [num, den] | null,
- *           tracks: [{ name, notes: [{ tick, dur, key, vel, ch }], programs: Map(ch -> program) }] }
- */
-export function parseMidi(input) {
-  const b = input instanceof Uint8Array ? input : new Uint8Array(input);
-  let pos = 0;
-  const str = (n) => { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(b[pos + i]); return s; };
-  const u32 = () => { const v = ((b[pos] << 24) >>> 0) + (b[pos + 1] << 16) + (b[pos + 2] << 8) + b[pos + 3]; pos += 4; return v; };
-  const u16 = () => { const v = (b[pos] << 8) | b[pos + 1]; pos += 2; return v; };
-  const vlq = () => {
-    let v = 0;
-    for (let i = 0; i < 4 && pos < b.length; i++) { const c = b[pos++]; v = (v << 7) | (c & 0x7f); if (!(c & 0x80)) break; }
-    return v;
-  };
-
-  // some files carry a RIFF ("RMID") wrapper
-  if (str(4) === 'RIFF') {
-    pos = 12;
-    while (pos < b.length - 8 && str(4) !== 'data') { pos += 4; pos += u32(); }
-    pos += 8;
+// A RIFF container has little-endian sizes and word-aligned chunks. A raw
+// Standard MIDI File switches back to big-endian lengths inside the data chunk.
+function unwrap(bytes) {
+  if (tag(bytes, 0) !== 'RIFF') return bytes;
+  if (tag(bytes, 8) !== 'RMID') throw new Error('Not a RIFF MIDI file');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = Math.min(bytes.length, 8 + view.getUint32(4, true));
+  for (let i = 12; i + 8 <= end;) {
+    const length = view.getUint32(i + 4, true);
+    if (tag(bytes, i) === 'data') return bytes.subarray(i + 8, Math.min(i + 8 + length, end));
+    i += 8 + length + (length & 1);
   }
-  if (str(4) !== 'MThd') throw new Error('Not a MIDI file');
-  pos += 4;
-  const hlen = u32();
-  const hstart = pos;
-  const format = u16();
-  const ntracks = u16();
-  const division = u16() || 96;
-  if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
-  pos = hstart + hlen;
+  throw new Error('RIFF MIDI file has no data chunk');
+}
 
-  const tempos = []; // every tempo change, in file order (sorted by tick at the end)
+const tag = (b, i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+
+/** Parse a type 0 or type 1 Standard MIDI File, keeping original ticks until placement. */
+export function parseMidi(input) {
+  const b = unwrap(input instanceof Uint8Array ? input : new Uint8Array(input));
+  if (tag(b, 0) !== 'MThd') throw new Error('Not a MIDI file');
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 14) throw new Error('Truncated MIDI header');
+  const header = view.getUint32(4);
+  if (header < 6 || 8 + header > b.length) throw new Error('Invalid MIDI header length');
+  const format = view.getUint16(8);
+  if (format > 1) throw new Error('Unsupported MIDI format ' + format + '. Choose a type 0 or type 1 file.');
+  const ntracks = view.getUint16(10);
+  const division = view.getUint16(12) || 96;
+  if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+
+  const tempos = [];
+  const markers = [];
   let timeSig = null;
   const tracks = [];
-  for (let t = 0; t < ntracks && pos + 8 <= b.length; t++) {
-    const id = str(4);
-    pos += 4;
-    const len = u32();
+  const decoder = new TextDecoder();
+  let pos = 8 + header;
+  while (tracks.length < ntracks && pos + 8 <= b.length) {
+    const id = tag(b, pos);
+    const len = view.getUint32(pos + 4);
+    pos += 8;
     const end = Math.min(b.length, pos + len);
     if (id !== 'MTrk') { pos = end; continue; }
+    // A partial last event is recoverable. Never finish it with bytes belonging
+    // to the next track, even for a length field or running-status event.
+    const vlq = () => {
+      let value = 0;
+      for (let i = 0; i < 4 && pos < end; i++) {
+        const c = b[pos++];
+        value = (value << 7) | (c & 0x7f);
+        if (!(c & 0x80)) return value;
+      }
+      return null;
+    };
     const track = { name: '', notes: [], programs: new Map() };
-    const open = new Map(); // `${ch}:${key}` -> [note, ...] (stacked note-ons)
+    const channels = new Map();
     let tick = 0;
     let running = 0;
+    const release = (n) => { n.dur = Math.max(1, tick - n.tick); };
+    function pedalUp(state) {
+      for (const n of state.sustained) release(n);
+      state.sustained.length = 0;
+    }
+    function lift(state, n) {
+      if (state.pedal) state.sustained.push(n);
+      else release(n);
+    }
     while (pos < end) {
-      tick += vlq();
-      if (pos >= end) break; // the event after this delta is cut off by the chunk end
+      const delta = vlq();
+      if (delta == null) break;
+      tick += delta;
+      if (pos >= end) break;
       let status = b[pos];
       if (status & 0x80) pos++;
-      else if (running) status = running; // running status
-      else break; // a data byte with no running status: the file is broken
+      else if (running) status = running;
+      else break;
+      running = status < 0xf0 ? status : 0;
       if (status === 0xff) {
+        if (pos >= end) break;
         const type = b[pos++];
-        const l = vlq();
-        if (type === 0x03 && !track.name) track.name = new TextDecoder().decode(b.subarray(pos, pos + l)).replace(/\0/g, '').trim();
-        else if (type === 0x51 && l === 3 && pos + 3 <= b.length) {
+        const size = vlq();
+        if (size == null || pos + size > end) break;
+        if ((type === 0x03 && !track.name) || type === 0x06) {
+          const name = decoder.decode(b.subarray(pos, pos + size)).replace(/\0/g, '').trim();
+          if (type === 0x03) track.name = name;
+          else if (name) markers.push({ name, tick });
+        } else if (type === 0x51 && size >= 3) {
           const us = (b[pos] << 16) | (b[pos + 1] << 8) | b[pos + 2];
           if (us) tempos.push({ tick, us });
-        } else if (type === 0x58 && !timeSig && l >= 2 && pos + 2 <= b.length) timeSig = [b[pos], 2 ** b[pos + 1]];
-        pos += l;
+        } else if (type === 0x58 && !timeSig && size >= 2) timeSig = [b[pos], 2 ** b[pos + 1]];
+        pos += size;
         if (type === 0x2f) break;
         continue;
       }
-      if (status === 0xf0 || status === 0xf7) { const l = vlq(); pos += l; continue; }
-      if (status >= 0xf0) { // other system messages: clear running status and skip their data bytes
-        running = 0;
-        pos += status === 0xf2 ? 2 : status === 0xf1 || status === 0xf3 ? 1 : 0;
+      if (status === 0xf0 || status === 0xf7) {
+        const size = vlq();
+        if (size == null || pos + size > end) break;
+        pos += size;
         continue;
       }
-      running = status;
+      if (status >= 0xf0) break;
       const cmd = status & 0xf0;
       const ch = status & 0x0f;
+      const single = cmd === 0xc0 || cmd === 0xd0;
+      if (pos + (single ? 1 : 2) > end) break;
       const d1 = b[pos++];
-      if (d1 === undefined) break; // cut off inside the event
-      const d2 = cmd === 0xc0 || cmd === 0xd0 ? 0 : b[pos++];
-      if (d2 === undefined) break;
-      const key = `${ch}:${d1}`;
+      const d2 = single ? 0 : b[pos++];
+      if ((d1 | d2) & 0x80) break;
+      if (!channels.has(ch)) channels.set(ch, { open: new Map(), sustained: [], pedal: false });
+      const state = channels.get(ch);
       if (cmd === 0x90 && d2 > 0) {
-        const n = { tick, dur: 0, key: d1, vel: d2, ch };
+        const n = { tick, dur: 0, key: d1, vel: d2, ch, program: state.program };
+        if (state.program == null) state.started = true;
         track.notes.push(n);
-        if (!open.has(key)) open.set(key, []);
-        open.get(key).push(n);
-      } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
-        const n = open.get(key)?.shift();
-        if (n) n.dur = tick - n.tick;
+        // FIFO for repeated keys. Releasing a long series must stay linear.
+        if (!state.open.has(d1)) state.open.set(d1, { notes: [], first: 0 });
+        state.open.get(d1).notes.push(n);
+      } else if (cmd === 0x80 || cmd === 0x90) {
+        const held = state.open.get(d1);
+        if (!held) continue;
+        lift(state, held.notes[held.first++]);
+        if (held.first === held.notes.length) state.open.delete(d1);
       } else if (cmd === 0xc0) {
-        if (!track.programs.has(ch)) track.programs.set(ch, d1);
+        state.program = d1;
+        if (!track.programs.has(ch)) track.programs.set(ch, state.started ? 0 : d1);
+      } else if (cmd === 0xb0) {
+        if (d1 === 64 || d1 === 121) {
+          state.pedal = d1 === 64 && d2 >= 64;
+          if (!state.pedal) pedalUp(state);
+        } else if (d1 === 120 || d1 >= 123) {
+          if (d1 === 120) pedalUp(state);
+          for (const { notes, first } of state.open.values()) {
+            for (let i = first; i < notes.length; i++) {
+              if (d1 === 120) release(notes[i]); else lift(state, notes[i]);
+            }
+          }
+          state.open.clear();
+        }
       }
     }
-    // notes never released last until the end of the track
-    for (const list of open.values()) for (const n of list) if (!n.dur) n.dur = Math.max(1, tick - n.tick);
+    for (const n of track.notes) if (!n.dur) release(n);
+    track.end = tick;
     tracks.push(track);
     pos = end;
   }
   tempos.sort((a, b) => a.tick - b.tick);
+  markers.sort((a, b) => a.tick - b.tick);
   // MIDI starts at 120 BPM if the first tempo event occurs later. Last event at tick zero wins.
   const tempo = tempos.findLast((t) => t.tick === 0)?.us ?? (tempos.length ? 500000 : null);
-  return { format, division, tempo, tempos, timeSig, tracks };
+  return { format, division, tempo, tempos, timeSig, tracks, markers };
 }
 
 /**
- * Import a parsed MIDI file into the project: one channel per (track, MIDI channel) and one pattern holding all
+ * Import a parsed MIDI file into the project: one channel per (track, MIDI channel, program) and a pattern holding all
  * of them (like FL Studio's MIDI import). Drums (MIDI channel 10) become a full drum-kit channel.
  * Returns the new pattern. Call store.checkpoint() first if it should be undoable.
  */
-export function importMidi(store, midi, { name = 'MIDI import', setTempo = true, maxChannels = 64, start = 0, track = 0 } = {}) {
+export function importMidi(store, midi, { name = 'MIDI import', setTempo = true, maxChannels = 256, start = 0, track = 0 } = {}) {
   const proj = store.project;
   const division = midi.division > 0 ? midi.division : 96; // a missing division would make every step infinite
   const toStep = (tick) => (tick / division) * STEPS_PER_BEAT;
-  const groups = new Map(); // `${track}:${ch}` -> { track, ch, notes }
+  const groups = new Map();
+  const firstPrograms = new Map();
+  for (const tr of midi.tracks) {
+    for (const [ch, program] of tr.programs) if (!firstPrograms.has(ch)) firstPrograms.set(ch, program);
+  }
+  let end = 0;
   midi.tracks.forEach((tr, ti) => {
+    if (tr.end) end = Math.max(end, toStep(tr.end));
     for (const n of tr.notes) {
-      const k = `${ti}:${n.ch}`;
-      if (!groups.has(k)) groups.set(k, { tr, ch: n.ch, notes: [] });
+      const program = n.program ?? tr.programs.get(n.ch) ?? firstPrograms.get(n.ch) ?? 0;
+      const k = [ti, n.ch, program].join(':');
+      if (!groups.has(k)) groups.set(k, { tr, ch: n.ch, program, notes: [] });
       groups.get(k).notes.push(n);
     }
   });
   if (!groups.size) throw new Error('The MIDI file contains no notes');
+  if (groups.size > maxChannels) throw new Error('The MIDI file needs ' + groups.size + ' channels. Split it into groups of up to ' + maxChannels + ' first.');
 
   const pat = store._addPattern(name);
-  let end = 0;
-  for (const { tr, ch, notes } of [...groups.values()].slice(0, maxChannels)) {
+  for (const { tr, ch, program, notes } of groups.values()) {
     const drums = ch === 9;
-    const program = tr.programs.get(ch) ?? midi.tracks.find((t) => t.programs.has(ch))?.programs.get(ch) ?? 0;
     const label = tr.name || (drums ? 'Drums' : GM_NAMES_FALLBACK(program));
     const spec = drums
-      ? { name: label, type: 'sf', bank: 128, program: 0, rootPitch: 36 }
+      ? { name: label, type: 'sf', bank: 128, program, rootPitch: 36 }
       : { name: label, type: 'sf', bank: 0, program };
     const mixer = store.freeMixerTrack();
     if (mixer != null) {
@@ -144,9 +200,9 @@ export function importMidi(store, midi, { name = 'MIDI import', setTempo = true,
     const chan = store._addChannel(spec);
     pat.notes[chan.id] = notes.map((n) => {
       const s = toStep(n.tick);
-      const l = Math.max(0.0625, toStep(n.tick + n.dur) - s);
+      const l = toStep(Math.max(1, n.dur));
       end = Math.max(end, s + l);
-      return { p: n.key, s: Math.round(s * 1000) / 1000, l: Math.round(l * 1000) / 1000, v: Math.max(0.02, n.vel / 127) };
+      return { p: n.key, s, l, v: n.vel / 127 };
     });
   }
   if (setTempo && midi.tempo) proj.bpm = Math.min(522, Math.max(10, Math.round((60000000 / midi.tempo) * 1000) / 1000));
@@ -173,6 +229,15 @@ export function importMidi(store, midi, { name = 'MIDI import', setTempo = true,
       store.addClip({ type: 'auto', autoId: auto.id, track: lane, start, len });
     }
   }
+  if (midi.markers?.length) {
+    const seen = new Set(proj.markers.map((m) => m.step + ':' + m.name));
+    for (const m of midi.markers) {
+      const step = Math.round((start + toStep(m.tick)) * 1000) / 1000;
+      const key = step + ':' + m.name;
+      if (!seen.has(key)) addMarker(store, step, m.name);
+      seen.add(key);
+    }
+  }
   pat.bars = Math.max(1, Math.ceil(end / store.barSteps - 1e-6));
   proj.selected.pattern = pat.id;
   proj.selected.channel = proj.channels[proj.channels.length - 1]?.id ?? proj.selected.channel;
@@ -180,11 +245,11 @@ export function importMidi(store, midi, { name = 'MIDI import', setTempo = true,
 }
 
 /** Import and place one file as a single undo step, including tempo changes and mixer assignments. */
-export function importMidiClip(store, midi, { name, start = 0, track } = {}) {
+export function importMidiClip(store, midi, { name, start = 0, track, maxChannels } = {}) {
   const p = store.project;
   const setTempo = !p.playlist.clips.length && !p.patterns.some((pat) => Object.values(pat.notes).some((notes) => notes.length));
   return store.transaction(() => {
-    const pat = importMidi(store, midi, { name, setTempo, start, track });
+    const pat = importMidi(store, midi, { name, setTempo, start, track, maxChannels });
     const len = store.patternSteps(pat);
     const lane = track ?? store.freePlaylistTracks(start, len)[0];
     if (lane == null) throw new Error('No free playlist track. Choose another time or specify a track.');

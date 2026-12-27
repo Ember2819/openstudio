@@ -42,6 +42,22 @@ export function bpmAt(store, step, clips, mode = store.project.mode) {
   return normToValue(store, auto.target, curveAt(auto.points, local));
 }
 
+// Boundaries of monotone spans, including the constant sections between clips.
+// MIDI export and audio rendering can both skip long gaps and held values.
+export function tempoCuts(clips) {
+  const cuts = new Set([0]);
+  const cut = (s) => cuts.add(Math.ceil(s - 1e-9));
+  for (const { clip, auto } of clips) {
+    cut(clip.start);
+    cut(clip.start + clip.len);
+    for (const pt of auto.points) {
+      const local = pt.x - (clip.offset || 0);
+      if (local > 0 && local < clip.len) cut(clip.start + local);
+    }
+  }
+  return [...cuts].sort((a, b) => a - b);
+}
+
 /**
  * Cached tempo map for a store. Rebuilt lazily whenever the project changed (the store's revision counter), the
  * tempo was changed, or the transport mode flipped.
@@ -76,17 +92,7 @@ export class TempoMap {
   // actual ramps need per-step sums, even in projects with hours of empty space.
   _index() {
     if (this.runs) return this.runs;
-    const cuts = new Set([0]);
-    const cut = (s) => cuts.add(Math.ceil(s - 1e-9));
-    for (const { clip, auto } of this.clips) {
-      cut(clip.start);
-      cut(clip.start + clip.len);
-      for (const pt of auto.points) {
-        const local = pt.x - (clip.offset || 0);
-        if (local > 0 && local < clip.len) cut(clip.start + local);
-      }
-    }
-    const starts = [...cuts].sort((a, b) => a - b);
+    const starts = tempoCuts(this.clips);
     let time = 0;
     const runs = [];
     for (let i = 0; i < starts.length; i++) {

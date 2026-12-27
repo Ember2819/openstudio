@@ -588,8 +588,9 @@ export function createActions(app) {
 
     async exportMidi() {
       const song = store.project.mode === 'song';
-      const bytes = buildMidi(store, { song });
-      await tryFile('Export failed', () => window.studioAPI.writeFile({ suggestedName: `${store.project.name}.mid`, data: bytes, filters: [{ name: 'MIDI file', extensions: ['mid'] }] }));
+      await tryFile('Export failed', () => window.studioAPI.writeFile({
+        suggestedName: `${store.project.name}.mid`, data: buildMidi(store, { song }), filters: [{ name: 'MIDI file', extensions: ['mid'] }],
+      }));
     },
 
     loadDemo() {
