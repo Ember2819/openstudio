@@ -3,17 +3,14 @@ import { mixerRack } from './mixerrack.js';
 import { mixerStrip } from './mixerstrip.js';
 import { mixerControls } from './mixercontrols.js';
 import { mixerSources } from '../mixersources.js';
-import { MIXER_TRACKS } from '../state.js';
 import { overlayScrollbars, wheelScrollsHorizontally } from './scrollbars.js';
 import { createMixerMeters } from './mixermeters.js';
 import { fedTracks } from './mixerlogic.js';
 
-// Strips are built when the mixer first opens, not at startup: the first ones at once (enough to fill a wide
-// window), the rest a few at a time while the app is idle.
-const FIRST_STRIPS = 32;
-const STRIP_BATCH = 8;
-
-const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 250 }) : setTimeout(fn, 16));
+// Keep a few columns on either side ready for wheel/trackpad scrolling.
+// A small detached cache also makes jumping between buses inexpensive.
+const SPARE = 6;
+const CACHE = 40;
 
 export function createMixer(app) {
   const { store, wm } = app;
@@ -24,9 +21,9 @@ export function createMixer(app) {
     visible: false,
   });
 
-  const strips = []; // strips[i] is track i; built in order, so the array never has holes
+  const strips = []; // sparse, indexed by track number, only mounted controls
   const meters = createMixerMeters(app, win, strips);
-  const { scheduleSize, sizeMeters, update } = meters;
+  const { scheduleSize, sizeMeters } = meters;
   const stripsEl = h('div', { class: 'mx-strips' });
   const masterHolder = h('div', { class: 'mx-master' });
   const fxPanel = h('div', { class: 'mx-fx' });
@@ -38,22 +35,6 @@ export function createMixer(app) {
   win.body.append(controls.bar, h('div', { class: 'mx-console' }, masterHolder, stripsPane, fxPanel));
   overlayScrollbars(stripsScroll, { host: stripsPane, y: false });
   wheelScrollsHorizontally(stripsScroll);
-
-  // Fill the available width with whole strips, leaving horizontal scrolling
-  // for additional inserts. Only remeasure on a size or density change.
-  let stripWidth = 0;
-  function fitStrips() {
-    const available = stripsScroll.clientWidth;
-    if (!available) return;
-    const min = win.body.classList.contains('compact') ? 55 : 73;
-    const width = available / Math.max(1, Math.floor(available / min));
-    if (width === stripWidth) return;
-    const anchor = stripWidth && Math.round(stripsScroll.scrollLeft / stripWidth);
-    stripWidth = width;
-    stripsEl.style.setProperty('--mx-strip-width', width + 'px');
-    stripsScroll.scrollLeft = Math.round(anchor * width);
-  }
-  new ResizeObserver(() => { fitStrips(); scheduleSize(); }).observe(stripsScroll);
 
   const mixer = () => store.project.mixer;
   function view() {
@@ -68,97 +49,136 @@ export function createMixer(app) {
     ? new IntersectionObserver((entries) => {
       for (const en of entries) {
         const s = strips[Number(en.target.dataset.track)];
-        if (!s) continue;
+        if (s?.el !== en.target) continue;
         s.onScreen = en.isIntersecting;
         if (s.onScreen) s.frame.fill(NaN); // its canvas may be stale
       }
     }, { root: stripsScroll, rootMargin: '0px 80px' })
     : null;
 
-  // ------------------------------------------------------------------ building
-  let opened = false; // strips exist only once the mixer has been opened
-  let restJob = 0;
-  function buildUpTo(n) {
-    n = Math.min(n, MIXER_TRACKS);
-    if (strips.length >= n) return;
-    const state = view();
-    while (strips.length < n) {
-      const i = strips.length;
-      const s = mixerStrip(i, store, meters, controls, !onScreen || i === 0);
-      s.refresh(state);
-      strips.push(s);
-      if (i === 0) masterHolder.append(s.el);
-      else { stripsEl.append(s.el); onScreen?.observe(s.el); }
+  let state = null, order = [];
+  const cache = new Map();
+  function mount(i, before) {
+    const s = cache.get(i) ?? mixerStrip(i, store, meters, controls);
+    cache.delete(i);
+    strips[i] = s;
+    s.onScreen = !onScreen || i === 0;
+    meters.attach(s);
+    if (!i) masterHolder.append(s.el);
+    else {
+      stripsEl.insertBefore(s.el, before);
+      onScreen?.observe(s.el);
     }
     scheduleSize();
+    return s;
   }
-  function buildRest(deadline) {
-    restJob = 0;
-    do buildUpTo(strips.length + STRIP_BATCH);
-    while (strips.length < MIXER_TRACKS && deadline?.timeRemaining?.() > 4);
-    if (strips.length < MIXER_TRACKS) restJob = idle(buildRest);
+
+  function unmount(s) {
+    onScreen?.unobserve(s.el);
+    s.el.remove();
+    delete strips[s.i];
+    if (cache.size >= CACHE) cache.delete(cache.keys().next().value);
+    cache.set(s.i, s);
   }
-  function open() {
-    if (!opened) {
-      opened = true;
-      buildUpTo(Math.max(FIRST_STRIPS, store.project.selected.mixer + 1));
-      if (strips.length < MIXER_TRACKS && !restJob) restJob = idle(buildRest);
+
+  // Lay out by absolute column rather than adding rounded strip widths.
+  // This also keeps the scrollbar's full range available on first open.
+  let width = 0, columns = 0, extent = 0;
+  function display(first, refresh) {
+    const low = Math.max(0, Math.floor(first) - SPARE);
+    const high = Math.min(order.length, Math.ceil(first) + columns + SPARE);
+    const wanted = new Set(order.slice(low, high));
+    if (state.active) wanted.add(state.active); // keep the keyboard tab stop
+    strips.forEach((s) => {
+      if (s.i && !wanted.has(s.i)) {
+        if (s.el.contains(document.activeElement) && order.includes(s.i)) wanted.add(s.i);
+        else unmount(s);
+      }
+    });
+    if (refresh) strips[0].refresh(state);
+    let before = null;
+    for (let k = order.length - 1; k >= 0; k--) {
+      const i = order[k];
+      if (!wanted.has(i)) continue;
+      const current = strips[i];
+      const s = current ?? mount(i, before);
+      if (!current || refresh) s.refresh(state);
+      const left = k * width;
+      if (s.left !== left) { s.left = left; s.el.style.left = left + 'px'; }
+      before = s.el;
     }
-    if (stale) refreshAll();
-    showSelection();
-    revealSelection();
-    sizeMeters();
-    for (const s of strips) s.frame.fill(NaN);
   }
 
-  // ------------------------------------------------------------------ refresh
-  let stale = false;
-  function refreshAll() {
-    if (!win.visible) { stale = true; showSelection(); return; }
-    stale = false;
-    const state = view();
-    for (const s of strips) s.refresh(state);
-    showSelection(state);
+  function layout(reveal = false, refresh = false) {
+    if (!win.visible || !state) return;
+    // The master occupies a fixed column outside the scroll pane. Its
+    // width must already be reserved on the very first measurement.
+    if (!strips[0]) mount(0);
+    const available = stripsScroll.clientWidth;
+    if (!available) return;
+    const min = win.body.classList.contains('compact') ? 55 : 73;
+    const scroll = stripsScroll.scrollLeft || 0;
+    let first = width ? scroll / width : 0;
+    const selected = order.indexOf(state.active);
+    const wasVisible = selected >= Math.round(first) && selected < Math.round(first) + columns;
+    const oldColumns = columns;
+    columns = Math.max(1, Math.floor(available / min));
+    if (width !== available / columns) {
+      first = Math.round(first);
+      width = available / columns;
+      stripsEl.style.setProperty('--mx-strip-width', width + 'px');
+    }
+    if (extent !== order.length * width) {
+      extent = order.length * width;
+      stripsEl.style.width = extent + 'px';
+    }
+    if (selected >= 0 && (reveal || (wasVisible && oldColumns !== columns))) {
+      first = Math.min(selected, Math.max(Math.round(first), selected + 1 - columns));
+    }
+    first = Math.max(0, Math.min(first, order.length - columns));
+    display(first, refresh);
+    const x = Math.round(first * width);
+    if (x !== scroll) stripsScroll.scrollLeft = x;
   }
-  // channel and playlist edits only change which strips are lit: at most once a frame
-  let routeRaf = 0;
-  const scheduleRefresh = () => { if (!routeRaf) routeRaf = requestAnimationFrame(() => { routeRaf = 0; refreshAll(); }); };
+  function revealSelection() { layout(true); }
+  stripsScroll.addEventListener('scroll', () => {
+    if (win.visible && width && state) display(stripsScroll.scrollLeft / width, false);
+  }, { passive: true });
+  new ResizeObserver(() => { layout(); scheduleSize(); }).observe(stripsScroll);
 
-  // ------------------------------------------------------------------ selection
-  let shownSel = -1;
   let shownTitle = '';
-  function revealSelection() {
-    if (!win.visible) return;
-    fitStrips();
-    if (shownSel <= 0) return;
-    const el = strips[shownSel]?.el;
-    if (!el?.offsetWidth) return;
-    const pane = stripsScroll.getBoundingClientRect();
-    const rect = el.getBoundingClientRect();
-    const left = stripsScroll.scrollLeft + rect.left - pane.left;
-    const right = stripsScroll.scrollLeft + rect.right - pane.right;
-    // Layout rounds CSS widths to fractions of a pixel, which accumulate
-    // over 125 strips. Round the final scroll toward the selected edge.
-    const first = Math.round(stripsScroll.scrollLeft / rect.width) * rect.width;
-    stripsScroll.scrollLeft = Math.max(0, Math.min(Math.floor(left), Math.max(Math.round(first), Math.ceil(right))));
-  }
-  function showSelection(state) {
+  function refreshAll() {
     const i = store.project.selected.mixer;
     const title = `Mixer — ${mixer()[i]?.name ?? ''}`;
     if (title !== shownTitle) { shownTitle = title; win.setTitle(title); }
-    if (shownSel !== i) {
-      const headerFocused = document.activeElement === strips[shownSel]?.name && !!document.activeElement;
-      shownSel = i;
-      if (opened) buildUpTo(i + 1);
-      if (headerFocused && win.visible) strips[i]?.name.focus({ preventScroll: true });
-      revealSelection();
+    if (!win.visible) { state = null; return; }
+    const changed = i !== state?.active;
+    const headerFocused = changed && document.activeElement && document.activeElement === strips[state?.active]?.name;
+    state = view();
+    order = [];
+    for (let j = 1; j < mixer().length; j++) {
+      if (!state.used || state.used.has(j) || state.selection.has(j)) order.push(j);
     }
-    rack.syncFx(state?.inputs);
+    layout(changed, true);
+    if (headerFocused) strips[i]?.name.focus({ preventScroll: true });
+    rack.syncFx(state.inputs);
+  }
+
+  // Channel and playlist edits only change which strips are lit: at most once a frame.
+  let routeRaf = 0;
+  const scheduleRefresh = () => { if (!routeRaf) routeRaf = requestAnimationFrame(() => { routeRaf = 0; refreshAll(); }); };
+
+  function open() {
+    state = null;
+    refreshAll();
+    sizeMeters();
+    strips.forEach((s) => s.frame.fill(NaN));
   }
 
   // ------------------------------------------------------------------ wiring
   store.on('project', (e) => {
     // a different project: forget meter peaks and clips (an undo keeps them)
+    if (!e?.history) stripsScroll.scrollLeft = 0;
     meters.restore(e?.history);
     controls.restore(e?.history);
     rack.invalidate();
@@ -171,9 +191,9 @@ export function createMixer(app) {
   store.on('mixerSelection', refreshAll);
   store.on('monitor', scheduleRefresh);
   win.on('show', open);
-  win.on('resize', () => { fitStrips(); sizeMeters(); });
+  win.on('resize', () => { layout(); sizeMeters(); });
   if (win.visible) open(); // a saved layout may have opened it already
-  else showSelection();
+  else refreshAll();
 
-  return { win, update };
+  return { win, update() { if (state) meters.update(state.fed); } };
 }

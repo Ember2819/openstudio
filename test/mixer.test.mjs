@@ -135,7 +135,7 @@ function setup({ visible = false } = {}) {
   return { store, wm, win, body, mixer, strip, strips, q, fire, levels, reads, emits: () => emits };
 }
 
-test('no strips are built until the mixer is first opened, then the rest follow in idle time', () => {
+test('the mixer builds just the visible strips and a bounded margin, even when idle', () => {
   resetCounters();
   const t = setup();
   assert.equal(t.strips().length, 0, 'startup builds no strips');
@@ -145,16 +145,16 @@ test('no strips are built until the mixer is first opened, then the rest follow 
   t.store.emit('mixer');
   t.win.show();
   const first = t.strips().length;
-  assert.ok(first > 20 && first < MIXER_TRACKS, `the first strips at once (${first})`);
+  assert.ok(first >= 6 && first < 20, `the first strips at once (${first})`);
   runIdle();
-  assert.equal(t.strips().length, MIXER_TRACKS, 'the rest while idle');
+  assert.equal(t.strips().length, first, 'offscreen strips stay unbuilt');
   assert.ok(t.strip(3).classList.contains('grouped') && t.q(t.strip(3), 'mx-name').dataset.group === 'G2', 'state set while hidden shows');
   assert.equal(t.q(t.strip(4), 'mx-label').textContent, 'Bass');
   assert.ok(t.strip(0).classList.contains('selected'));
-  assert.equal(new Set(t.strips().map((s) => s.dataset.track)).size, MIXER_TRACKS, 'each track once');
+  assert.equal(new Set(t.strips().map((s) => s.dataset.track)).size, first, 'each track once');
 });
 
-test('selecting a track the lazy build has not reached builds it', () => {
+test('selecting a distant track mounts its neighbours without building intermediate strips', () => {
   const t = setup();
   t.win.show();
   t.store.project.selected.mixer = 110;
@@ -162,7 +162,48 @@ test('selecting a track the lazy build has not reached builds it', () => {
   assert.ok(t.strip(110)?.classList.contains('selected'));
   assert.equal(t.win.title, 'Mixer — Insert 110');
   runIdle();
-  assert.equal(t.strips().length, MIXER_TRACKS);
+  assert.equal(t.strip(1), null);
+  assert.ok(t.strip(109) && t.strip(111));
+  assert.ok(t.strips().length < 24);
+});
+
+test('scrolling across the whole mixer keeps controls bounded, in order and refreshed', () => {
+  const t = setup(), scroll = t.q(t.body, 'mx-scroll');
+  scroll.layoutWidth = 730;
+  t.win.show();
+  const jump = (col) => { scroll.scrollLeft = col * 73; t.fire(scroll, 'scroll'); };
+  t.store.project.selected.mixer = 2;
+  t.store.emit('mixerSelection');
+  for (let col = 0; col < MIXER_TRACKS - 10; col += 5) {
+    jump(col);
+    const ids = t.strips().map((s) => Number(s.dataset.track));
+    assert.ok(ids.length <= 24 && ids.includes(0) && ids.includes(2));
+    for (let i = col + 1; i <= col + 10; i++) assert.ok(ids.includes(i));
+    assert.deepEqual(ids, [...new Set(ids)].sort((a, b) => a - b));
+  }
+  assert.ok(!t.strip(1));
+  t.store.project.mixer[1].name = 'Keys';
+  t.store.emit('mixer');
+  jump(0);
+  assert.equal(t.q(t.strip(1), 'mx-label').textContent, 'Keys');
+});
+
+test('offscreen buses latch peaks before their first visit and Reset clears them everywhere', () => {
+  const t = setup(), last = MIXER_TRACKS - 1;
+  t.store.project.mixer[1].sends[last] = 0.8;
+  t.win.show();
+  const jump = (i) => { t.store.project.selected.mixer = i; t.store.emit('mixerSelection'); };
+  t.levels.set(last, [1.5, 0.3]);
+  t.mixer.update(); t.mixer.update();
+  assert.ok(!t.strip(last));
+  t.levels.clear();
+  jump(last);
+  assert.equal(t.q(t.strip(last), 'mx-peak').textContent, '+3.5');
+  assert.ok(t.q(t.strip(last), 'mx-peak').classList.contains('hot'));
+  jump(1);
+  t.fire(t.q(t.body, 'mx-reset-peaks'), 'click');
+  jump(last);
+  assert.equal(t.q(t.strip(last), 'mx-peak').textContent, '−∞');
 });
 
 test('a mixer event touches only the strips that changed', () => {
@@ -292,6 +333,8 @@ test('routing: inserts fed by channels, sends or audio clips are lit; the rest a
   t.win.show();
   runIdle();
   const { store } = t;
+  t.q(t.body, 'mx-scroll').layoutWidth = 2400;
+  t.win.emit('resize');
   const lit = () => t.strips().filter((s) => s.classList.contains('routed')).map((s) => Number(s.dataset.track)).sort((a, b) => a - b);
   assert.deepEqual(lit(), [0, 1, 2, 3, 4], 'the default kit');
   store.project.mixer[1].sends = { 20: 0.8 }; // a reverb bus

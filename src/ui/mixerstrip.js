@@ -11,7 +11,7 @@ const SCALE_MARKS = [6, 0, -6, -12, -24, -48].map((db) => [db > 0 ? `+${db}` : S
 /** CSS offset from the bottom of the fader for a position; the thumb's centre travels the same line. */
 const faderOffset = (v) => `calc(${v} * (100% - ${THUMB_H}px) + ${THUMB_H / 2}px)`;
 
-export function mixerStrip(i, store, meters, controls, onScreen) {
+export function mixerStrip(i, store, meters, controls) {
   const mixer = () => store.project.mixer;
   const m = () => mixer()[i];
   const label = h('span', { class: 'mx-label' });
@@ -113,7 +113,7 @@ export function mixerStrip(i, store, meters, controls, onScreen) {
     hint.clear();
   });
 
-  const s = meters.make(i, !onScreen || i === 0);
+  const s = meters.make(i);
   const { meter, readout } = s;
 
   // the whole scale | fader | meter column takes the wheel, so it never scrolls the mixer by accident
@@ -167,7 +167,7 @@ export function mixerStrip(i, store, meters, controls, onScreen) {
 
   // write only what changed: a fader drag emits 'mixer' every frame, and every strip hears it
   const shown = s.shown;
-  s.refresh = ({ fed, inputs, selection, active: current, used, from, monitor }) => {
+  s.refresh = ({ fed, inputs, selection, active: current, from, monitor }) => {
     const mm = m();
     if (shown.pan !== mm.pan) { shown.pan = mm.pan; pan.setValue(mm.pan); }
     if (shown.vol !== mm.vol) { shown.vol = mm.vol; showVol(mm.vol); }
@@ -187,8 +187,6 @@ export function mixerStrip(i, store, meters, controls, onScreen) {
       el.classList.toggle('current', lead);
       for (const control of [name, muteBtn, soloBtn, pan, fx, readout, fader, db, output]) control.tabIndex = lead ? 0 : -1;
     }
-    const hide = !!used && !used.has(i) && !selected;
-    if (shown.hide !== hide) { shown.hide = hide; el.hidden = hide; meters.scheduleSize(); }
     const src = inputs[i], single = src.channels.length === 1 && !src.receives.length && !src.lanes.length ? src.channels[0] : null;
     const lane = src.lanes.length === 1 ? store.project.playlist.tracks[src.lanes[0]] : null;
     const color = mm.color || (i ? single?.color || lane?.color || src.pads[0]?.channel.color : 'var(--accent)') || 'var(--line-soft)';

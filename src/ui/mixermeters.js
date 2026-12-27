@@ -9,46 +9,57 @@ const ZERO = [0, 0];
 export function createMixerMeters(app, win, strips) {
   const { store, engine } = app;
 
+  // Preserve readings by insert identity, independently of which controls
+  // are mounted. A never-visited bus can still light its clip indicator.
+  const signals = new Map();
+  function signal(i) {
+    const id = stripId(store.project, i);
+    if (!signals.has(id)) signals.set(id, meterState());
+    return signals.get(id);
+  }
+
   function showPeak(s) {
-    if (s.shownPeak === s.peak) return;
-    s.shownPeak = s.peak;
-    const value = s.peak > 0.00001 ? fmtDb(s.peak) : '−∞';
+    if (s.shownPeak === s.signal.peak) return;
+    s.shownPeak = s.signal.peak;
+    const value = s.signal.peak > 0.00001 ? fmtDb(s.signal.peak) : '−∞';
     s.readout.textContent = value;
     s.readout.setAttribute('aria-label', `${s.i ? 'Insert ' + s.i : 'Master'} peak ${value} dB, reset`);
-    s.readout.classList.toggle('hot', s.clip);
+    s.readout.classList.toggle('hot', s.signal.clip);
   }
 
-  function reset(s) {
-    s.clip = false;
-    s.hold = [0, 0];
-    s.peak = 0;
+  function clearPeak(value) {
+    value.clip = false;
+    value.hold = [0, 0];
+    value.peak = 0;
+  }
+
+  function refreshPeak(s) {
     showPeak(s);
-    if (s.mh && meterFrame(s, s.mh, s.meter.height, s.frame)) drawMeter(s);
+    if (s.mh && meterFrame(s.signal, s.mh, s.meter.height, s.frame)) drawMeter(s);
   }
 
-  function make(i, onScreen) {
+  function make(i) {
     const meter = h('canvas', { class: 'mx-meter', 'data-hint': 'Stereo level with peak hold · click to reset peaks' });
     const readout = h('button', { class: 'mx-peak', 'data-hint': 'Highest peak in dB · click to reset' });
-    const s = {
-      i, meter, readout, ctx: null, mh: 0, dpr: 0, onScreen, identity: stripId(store.project, i),
-      ...meterState(), frame: new Array(METER_FRAME).fill(NaN),
-    };
-    showPeak(s);
-    for (const el of [meter, readout]) el.addEventListener('click', () => reset(s));
+    const s = { i, meter, readout, ctx: null, mh: 0, dpr: 0, frame: new Array(METER_FRAME).fill(NaN) };
+    for (const el of [meter, readout]) el.addEventListener('click', () => { clearPeak(s.signal); refreshPeak(s); });
     return s;
   }
 
+  function attach(s) {
+    s.signal = signal(s.i);
+    s.frame.fill(NaN);
+    showPeak(s);
+  }
+
   function restore(history) {
-    const states = new Map();
-    if (history) for (const s of strips) states.set(s.identity, {
-      level: s.level, hold: s.hold, holdAt: s.holdAt, clip: s.clip, peak: s.peak,
-    });
-    for (const s of strips) {
-      s.identity = stripId(store.project, s.i);
-      Object.assign(s, states.get(s.identity) ?? meterState());
-      s.frame.fill(NaN);
-      showPeak(s);
-    }
+    if (!history) signals.clear();
+    strips.forEach(attach);
+  }
+
+  function resetAll() {
+    signals.forEach(clearPeak);
+    strips.forEach(refreshPeak);
   }
 
   // The canvases stretch with the window, so match their backing store to the laid-out size. Read every height first,
@@ -68,7 +79,7 @@ export function createMixerMeters(app, win, strips) {
       s.meter.height = Math.round(hh * dpr);
       s.ctx ||= s.meter.getContext('2d');
       s.frame.fill(NaN);
-      meterFrame(s, s.mh, s.meter.height, s.frame);
+      meterFrame(s.signal, s.mh, s.meter.height, s.frame);
       drawMeter(s);
     });
   }
@@ -78,7 +89,7 @@ export function createMixerMeters(app, win, strips) {
   const layers = new Map();
   appearance.on('change', () => {
     layers.clear();
-    for (const s of strips) { s.frame.fill(NaN); if (s.ctx && meterFrame(s, s.mh, s.meter.height, s.frame)) drawMeter(s); }
+    strips.forEach((s) => { s.frame.fill(NaN); if (s.ctx && meterFrame(s.signal, s.mh, s.meter.height, s.frame)) drawMeter(s); });
   });
   function meterLayers(cssH, dpr, devW, devH) {
     const key = `${cssH}@${dpr}`;
@@ -141,29 +152,32 @@ export function createMixerMeters(app, win, strips) {
   }
 
   let tick = 0;
-  function update() {
+  function update(fed) {
     if (!win.visible || !strips.length) return;
     tick++;
     const now = performance.now();
     const sel = store.project.selected.mixer;
     const monitor = app.recorder?.monitorTrack;
-    for (const s of strips) {
+    for (const i of fed) {
+      if (!strips[i] && ((tick + i) & 1)) stepMeter(signal(i), engine.readLevels(i), now);
+    }
+    strips.forEach((s) => {
       const live = s.active || s.i === sel || s.i === monitor;
       if (!s.onScreen || !s.mh) {
         // out of view: no drawing, and the levels are read every other frame, enough to latch peaks and clips
-        if (live && (tick + s.i) & 1) stepMeter(s, engine.readLevels(s.i), now);
-        continue;
+        if (live && ((tick + s.i) & 1)) stepMeter(s.signal, engine.readLevels(s.i), now);
+        return;
       }
-      if (live) { stepMeter(s, engine.readLevels(s.i), now); showPeak(s); }
+      if (live) { stepMeter(s.signal, engine.readLevels(s.i), now); showPeak(s); }
       else {
         // nothing feeds it: drop the bars, let the hold fall, and stop once the canvas shows nothing
-        if (meterQuiet(s) && s.frame[0] === 0 && s.frame[1] === 0 && s.frame[2] === -1 && s.frame[3] === -1) continue;
-        s.level[0] = s.level[1] = 0;
-        stepMeter(s, ZERO, now);
+        if (meterQuiet(s.signal) && s.frame[0] === 0 && s.frame[1] === 0 && s.frame[2] === -1 && s.frame[3] === -1) return;
+        s.signal.level[0] = s.signal.level[1] = 0;
+        stepMeter(s.signal, ZERO, now);
       }
-      if (meterFrame(s, s.mh, s.meter.height, s.frame)) drawMeter(s);
-    }
+      if (meterFrame(s.signal, s.mh, s.meter.height, s.frame)) drawMeter(s);
+    });
   }
 
-  return { make, restore, scheduleSize, sizeMeters, update, resetAll: () => strips.forEach((s) => reset(s)) };
+  return { make, attach, restore, scheduleSize, sizeMeters, update, resetAll };
 }

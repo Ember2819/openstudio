@@ -94,7 +94,7 @@
   key(strip(125, '.mx-name'), 'l', { ctrlKey: true });
   ok('Ctrl+L routes the selected channel to the focused strip', s.selectedChannel.mixer === 125);
   click(list('.mx-toggle')[0]);
-  ok('Used keeps named tracks, buses and selected channels', !strip(1).hidden && !strip(5).hidden && !strip(125).hidden && strip(7).hidden);
+  ok('Used keeps named tracks, buses and selected channels', !strip(1).hidden && !strip(5).hidden && !strip(125).hidden && !strip(7));
   key(strip(125, '.mx-name'), 'a', { ctrlKey: true });
   ok('Ctrl+A respects the used filter', selected() === '1,2,3,4,5,125');
   key(strip(125, '.mx-name'), 'Escape');
