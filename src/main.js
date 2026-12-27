@@ -2,6 +2,7 @@ import './native.js'; // first: defines window.studioAPI
 import { Emitter } from './util.js';
 import { Store } from './state.js';
 import { Engine, loadSoundfont } from './audio/engine.js';
+import { snapSize } from './ui/snap.js';
 import { Transport } from './audio/transport.js';
 import { WindowManager } from './ui/windows.js';
 import { installWorkspace } from './ui/workspace.js';
@@ -64,6 +65,7 @@ app.engine = new Engine(app.store);
 app.transport = new Transport(app.store, app.engine);
 app.wm = new WindowManager(document.getElementById('desktop'));
 app.ui = { snap: 'line' };
+app.transport.recordGrid = () => app.ui.snap === 'line' ? 0 : snapSize(app.ui.snap, 0, app.store.beatSteps, app.store.barSteps);
 app.browserVisible = () => !document.getElementById('browser').classList.contains('collapsed');
 app.actions = createActions(app);
 app.input = createInput(app);

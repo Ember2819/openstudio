@@ -4,6 +4,7 @@ import { STEPS_PER_BEAT, barSteps, beatSteps } from '../state.js';
 import { automationLanes, channelAt, scheduleControls } from './automation-playback.js';
 import { playlistSources, preparePlaylist, refreshPlaylist } from './playlist-live.js';
 import { TempoMap } from '../tempo.js';
+import { NoteRecorder, patternLocation, RECORD_TIMING } from './record-notes.js';
 import { secondsBetween, startAudioClip } from './cliptime.js';
 
 const LOOKAHEAD = 0.12; // seconds scheduled ahead
@@ -144,6 +145,8 @@ export function scheduleStep(store, engine, step, time, sd, opts = {}) {
         const into = (n.s >= local - 1e-6 ? n.s : n.s + len) - local;
         const at = when + into * sd + (Math.floor(n.s + 1e-6) % 2 === 1 ? swing * sd * 0.5 : 0);
         if (opts.refill && at < opts.now) continue;
+        const played = opts.monitor?.get(n);
+        if (played != null && Math.abs(played - (opts.elapsed + lo + into - (opts.from ?? step))) < 1e-6) continue;
         // slide notes bend what is sounding, so they go after the notes that start with them
         let duration = tempo ? secondsBetween(tempo, sd, lo + into, lo + into + n.l) : n.l * sd;
         if (opts.until != null) {
@@ -223,7 +226,10 @@ export class Transport extends Emitter {
     this.nextTime = 0;
     this.timer = null;
     this.queue = []; // {time, step} history for UI position
-    this.openRecordNotes = new Map();
+    const timing = globalThis.localStorage?.getItem('openstudio.recordTiming');
+    this.recordTiming = RECORD_TIMING.some(([id]) => id === timing) ? timing : 'both';
+    this.noteRecorder = new NoteRecorder(this);
+    this.openRecordNotes = this.noteRecorder.held;
     this.tempo = new TempoMap(store);
     this.songTempo = new TempoMap(store, 'song');
     store.on('playlist', () => refreshPlaylist(this));
@@ -232,7 +238,7 @@ export class Transport extends Emitter {
     let session = store.session;
     store.on('project', (e) => {
       // Snapshots contain new note objects. Never edit a detached note on key-up.
-      this.openRecordNotes.clear();
+      this.noteRecorder.reset();
       if (store.session !== session) {
         session = store.session;
         this.startStep = this.resumeStep = 0;
@@ -278,8 +284,25 @@ export class Transport extends Emitter {
 
   setMetronome(on) { this.metronome = on; this.emit('change'); }
   setLoop(on) { this.loopEnabled = on; this.emit('change'); }
-  setRecording(on) { if (!on) this.closeRecordNotes(); this.recording = on; this.emit('change'); }
-  setRecordNotes(on) { if (!on) this.closeRecordNotes(); this.recordNotes = on; globalThis.localStorage?.setItem('openstudio.recordNotes', on ? '1' : '0'); this.emit('change'); }
+  setRecording(on) {
+    if (!on) this.closeRecordNotes();
+    else if (!this.recording && this.playing) this.noteRecorder.anchor = this.position();
+    this.recording = on;
+    this.emit('change');
+  }
+  setRecordNotes(on) {
+    if (!on) this.closeRecordNotes();
+    else if (!this.recordNotes && this.playing) this.noteRecorder.anchor = this.position();
+    this.recordNotes = on;
+    globalThis.localStorage?.setItem('openstudio.recordNotes', on ? '1' : '0');
+    this.emit('change');
+  }
+  setRecordTiming(mode) {
+    if (!RECORD_TIMING.some(([id]) => id === mode)) throw new RangeError('Invalid input timing');
+    this.recordTiming = mode;
+    globalThis.localStorage?.setItem('openstudio.recordTiming', mode);
+    this.emit('change');
+  }
   setRecordAudio(on) { this.recordAudio = on; globalThis.localStorage?.setItem('openstudio.recordAudio', on ? '1' : '0'); this.emit('change'); }
 
   // -------------------------------------------------------------- control
@@ -300,6 +323,8 @@ export class Transport extends Emitter {
    * instead of re-playing it from the start (which made the playhead jump back on every Play / Seek).
    */
   _arm(step) {
+    this.noteRecorder.reset();
+    this.noteRecorder.anchor = step;
     this.playlist = this.mode === 'song' ? playlistSources(this.store) : null;
     if (this.playlist?.audio.size) {
       const loop = this._activeLoop();
@@ -404,9 +429,9 @@ export class Transport extends Emitter {
   /** Current play position in steps (fractional), based on the audio clock. */
   // The elapsed clock counts steps continuously across loop boundaries, so holding
   // a key across one or more passes records its actual duration.
-  position(elapsed = false) {
+  position(elapsed = false, now) {
     if (!this.playing) return elapsed ? 0 : this.resumeStep;
-    const now = this.ctx.currentTime;
+    now ??= this.ctx.currentTime;
     const q = this.queue;
     // steps are scheduled a little ahead of the audio clock: until the first one starts sounding,
     // hold at the resume point (this is what made the playhead jump back on every Play / Seek)
@@ -431,19 +456,8 @@ export class Transport extends Emitter {
    * When none is playing, anchor a dim guide to the first audible instance.
    */
   patternPlayhead(len = this.store.patternSteps(this.store.currentPattern)) {
-    const pat = this.store.currentPattern;
-    const pos = this.position();
-    if (this.effectiveMode === 'pattern') return { pat, len, pos: pos % len, ghost: false };
-    const project = this.store.project;
-    const solo = playlistSolo(project);
-    let first = null;
-    const wrap = (c) => ((pos - c.start + (c.offset ?? 0)) % len + len) % len;
-    for (const c of project.playlist.clips) {
-      if ((c.type || 'pattern') !== 'pattern' || c.pat !== pat.id || clipMuted(project, c, solo)) continue;
-      if (pos >= c.start && pos < c.start + c.len) return { pat, len, pos: wrap(c), ghost: false };
-      if (!first || c.start < first.start) first = c;
-    }
-    return { pat, len, pos: first ? wrap(first) : pos % len, ghost: true };
+    const { pat, pos, ghost } = patternLocation(this, len);
+    return { pat, len, pos, ghost };
   }
 
   /** Seek from an editor in pattern-local steps, preserving the chosen song instance during a scrub. */
@@ -514,45 +528,28 @@ export class Transport extends Emitter {
    * already scheduled. Keep the original beat, offset and swing timing. */
   refillNotes(q, ids, channels, now, lengths) {
     scheduleStep(this.store, this.engine, Math.floor(q.step + 1e-6), q.time, q.dur, {
-      refill: ids, channels, now, from: q.step, to: q.to, lengths, tempo: this.tempo,
+      refill: ids, channels, now, from: q.step, to: q.to, lengths, tempo: this.tempo, monitor: this.noteRecorder.monitor, elapsed: q.elapsed,
     });
   }
 
   _scheduleStep(step, time, dur, to = null) {
-    scheduleStep(this.store, this.engine, step, time, dur, { metronome: this.metronome, first: this.jumped, tempo: this.tempo, lengths: this._lengths, joins: this.playlist?.joins, from: this.from, to });
+    scheduleStep(this.store, this.engine, step, time, dur, {
+      metronome: this.metronome, monitor: this.noteRecorder.monitor, elapsed: this.elapsed,
+      first: this.jumped, tempo: this.tempo, lengths: this._lengths, joins: this.playlist?.joins, from: this.from, to,
+    });
   }
 
   // -------------------------------------------------------------- recording
   recordNoteOn(ch, pitch, vel, key = `${ch.id}:${pitch}`) {
     if (!this.recording || !this.recordNotes || !this.playing) return;
-    const at = this.patternPlayhead();
-    if (at.ghost) return;
-    const snapped = Math.round(at.pos * 4) / 4;
-    this.store.checkpoint();
-    const note = this.store.addNote(at.pat, ch.id, { p: pitch, s: snapped % at.len, l: 0.25, v: vel });
-    this.openRecordNotes.set(key, { note, start: this.position(true), pat: at.pat });
-    this.store.emit('notes');
+    this.noteRecorder.press(ch, pitch, vel, key);
   }
 
   recordNoteOff(ch, pitch, key = `${ch.id}:${pitch}`) {
-    this._finishNote(key);
+    this.noteRecorder.release(key);
   }
 
-  _finishNote(key) {
-    const open = this.openRecordNotes.get(key);
-    if (!open) return;
-    this.openRecordNotes.delete(key);
-    const len = Math.max(0.25, Math.round((this.position(true) - open.start) * 4) / 4);
-    if (len === open.note.l) return;
-    open.note.l = len;
-    this.store.normalizePattern(open.pat);
-    this.store.dirty = true;
-    this.store.emit('notes');
-  }
-
-  closeRecordNotes() {
-    for (const key of this.openRecordNotes.keys()) this._finishNote(key);
-  }
+  closeRecordNotes() { this.noteRecorder.end(); }
 
   // ---------------------------------------------------------------- format
   /** Seconds from the song start to `step` (follows tempo automation). */

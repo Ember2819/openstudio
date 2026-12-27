@@ -1,3 +1,4 @@
+import { RECORD_TIMING } from '../audio/record-notes.js';
 import { instructions } from './accessibility.js';
 import { keymap } from '../keymap.js';
 import { h, fmtDb, faderToGain } from '../util.js';
@@ -24,6 +25,12 @@ export function createToolbar(app) {
     { label: 'Record on / off', checked: app.transport.recording, action: () => app.transport.setRecording(!app.transport.recording) },
     { separator: true },
     { label: 'Notes into the piano roll', checked: app.transport.recordNotes, action: () => app.transport.setRecordNotes(!app.transport.recordNotes) },
+    { label: 'Note timing', submenu: [
+      { title: 'Snap uses the main grid. Line and None are free.' },
+      ...RECORD_TIMING.map(([mode, label]) => ({
+        label, checked: transport.recordTiming === mode, action: () => transport.setRecordTiming(mode),
+      })),
+    ] },
     { label: 'Audio into the playlist', checked: app.transport.recordAudio, action: () => app.transport.setRecordAudio(!app.transport.recordAudio) },
   ];
   const root = document.getElementById('toolbar');

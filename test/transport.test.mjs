@@ -475,6 +475,12 @@ test('piano roll, rack and recording follow the same active clip, offset and sol
   assert.deepEqual(t.patternPlayhead(), { pat, len: 16, pos: 7, ghost: true });
   t.recordNoteOn(store.selectedChannel, 60, 0.5);
   assert.equal(pat.notes[store.selectedChannel.id].length, 1);
+  assert.notEqual(store.currentPattern, pat, 'outside both clips the performance has its own pattern');
+  assert.equal(store.currentPattern.notes[store.selectedChannel.id][0].p, 60);
+  assert.equal(p.playlist.clips.at(-1).start, 112);
+  assert.ok(p.playlist.tracks[p.playlist.clips.at(-1).track].solo, 'the take can be heard with the other soloed track');
+  t.recordNoteOff(store.selectedChannel, 60);
+  store.selectPattern(pat.id);
   t.resumeStep = 2;
   assert.equal(t.patternPlayhead().pos, 9);
   b.mute = true;
