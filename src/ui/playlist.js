@@ -20,7 +20,7 @@ import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
 import { createClipHandles } from './cliphandles.js';
 import { automationName } from '../automation.js';
-import { curvePath } from './curvepath.js';
+import { playlistAutomation } from './playlistautomation.js';
 import { PLAYLIST_TRACKS, barSteps, beatSteps } from '../state.js';
 import { keymap } from '../keymap.js';
 import { clipMuted, playlistSolo, MAX_STEP } from '../timeline.js';
@@ -109,6 +109,7 @@ export function createPlaylist(app) {
   win.titleExtra.append(status, h('span', { class: 'tb-flex' }));
 
   const handles = createClipHandles(app, S, invalidate);
+  const automation = playlistAutomation(app, S, invalidate);
   const toolbar = h('div', { class: 'pr-toolbar' },
     pickerToggle,
     h('div', { class: 'pr-sep' }),
@@ -487,7 +488,7 @@ export function createPlaylist(app) {
     if (type === 'pattern') drawMiniNotes(ctx, c, look.pat, x, bodyY, w, bodyH, px, patInfo, gw, ink);
     else if (type === 'audio') {
       handles.draw(ctx, c, x, bodyY, w, bodyH, gw, colors, drag);
-    } else drawAutomationCurve(ctx, c, look.auto, x, bodyY, w, bodyH, px, gw, ink);
+    } else automation.draw(ctx, c, look.auto, x, bodyY, bodyH, px, gw, colors, drag);
     ctx.restore();
 
     if (w > 20) {
@@ -561,25 +562,6 @@ export function createPlaylist(app) {
         ctx.fillStyle = ink;
       }
     }
-  }
-
-  function drawAutomationCurve(ctx, c, auto, x, bodyY, w, bodyH, px, gw, ink) {
-    if (!auto) return;
-    const x0 = Math.max(0, -x);
-    const x1 = Math.min(w, gw - x);
-    ctx.beginPath();
-    const offset = c.offset || 0;
-    if (!curvePath(ctx, auto.points, offset + x0 / px, offset + x1 / px, x + x0, x + x1,
-      bodyY + 3, bodyY + bodyH - 3)) return;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.lineTo(x + x1, bodyY + bodyH);
-    ctx.lineTo(x + x0, bodyY + bodyH);
-    ctx.closePath();
-    ctx.fillStyle = rgba(auto.color, 0.18);
-    ctx.fill();
-    ctx.lineWidth = 1;
   }
 
   // ----------------------------------------------------------- interaction
@@ -691,7 +673,12 @@ export function createPlaylist(app) {
       hit.track * trackHeight + 1 + CLIP_HEAD, hit.len * pxStep(), trackHeight - 2 - CLIP_HEAD, sizes.gw,
       { x: w.vx, y: w.y });
   }
-  scroller.addEventListener('pointerleave', () => { if (!drag) handles.clear(); });
+  function automationAt(hit, w) {
+    if (hit?.type !== 'auto') return null;
+    return automation.pick(hit, hit.start * pxStep() - scroller.scrollLeft,
+      hit.track * trackHeight + 1 + CLIP_HEAD, trackHeight - 2 - CLIP_HEAD, pxStep(), sizes.gw, w.vx, w.y);
+  }
+  scroller.addEventListener('pointerleave', () => { if (!drag) { handles.clear(); automation.clear(); } });
   scroller.addEventListener('contextmenu', (e) => e.preventDefault());
   scroller.addEventListener('pointerdown', (e) => {
     if (drag || (e.button !== 0 && e.button !== 2) || onScrollbar(e)) return;
@@ -709,6 +696,19 @@ export function createPlaylist(app) {
       showClipMenu(hit, e.clientX, e.clientY);
       return;
     }
+    const curve = automationAt(hit, w);
+    if (curve && (e.button === 2 || (curve.kind !== 'body' || !e.ctrlKey && !e.metaKey))) {
+      const edit = automation.begin(curve, e, step, sz);
+      if (edit !== null) {
+        if (edit) {
+          drag = edit;
+          pointer = e.pointerId;
+          scroller.setPointerCapture(pointer);
+        }
+        return;
+      }
+    }
+    automation.clear();
     const handle = handleAt(hit, w);
     if (handle && (e.button === 2 || (!e.ctrlKey && !e.metaKey) || handle.kind === 'tension')) {
       drag = handles.begin(handle, e);
@@ -797,6 +797,15 @@ export function createPlaylist(app) {
       if (onScrollbar(e)) return;
       const hit = clipAt(step, trackAt(w.y));
       const handle = handleAt(hit, w);
+      const curve = automationAt(hit, w);
+      if (curve) {
+        handles.clear();
+        automation.point(curve);
+        if (S.tool === 'paint' || curve.kind !== 'body') {
+          scroller.style.cursor = S.tool === 'paint' ? 'crosshair' : curve.kind === 'handle' ? 'ns-resize' : 'move';
+          return;
+        }
+      } else automation.clear();
       handles.point(handle);
       if (handle) {
         scroller.style.cursor = handle.kind === 'length' ? 'ew-resize' : 'ns-resize';
@@ -813,7 +822,9 @@ export function createPlaylist(app) {
     }
     if (e.pointerId !== pointer) return;
     const sz = e.altKey ? 0 : snap();
-    if (drag.type === 'handle') {
+    if (drag.type === 'curve') {
+      automation.move(drag, e, step, sz);
+    } else if (drag.type === 'handle') {
       handles.move(drag, e, pxStep(), sz, beginDragEdit);
     } else if (drag.type === 'move') {
       const { start, end, top, bottom } = drag.bounds;
@@ -893,10 +904,19 @@ export function createPlaylist(app) {
       }
     }
     if (drag.type === 'handle') handles.clear();
+    const done = drag;
     drag = null;
+    if (done.type === 'curve') automation.end(done, e.type === 'pointerup');
     S.band = null;
     invalidate();
   };
+  function cancelCurve() {
+    if (drag?.type !== 'curve') return;
+    endDrag({ pointerId: pointer, type: 'pointercancel' });
+    if (scroller.hasPointerCapture(pointer)) scroller.releasePointerCapture(pointer);
+  }
+  win.on('hide', cancelCurve);
+  window.addEventListener('blur', cancelCurve);
   scroller.addEventListener('pointerup', endDrag);
   scroller.addEventListener('pointercancel', endDrag);
   scroller.addEventListener('lostpointercapture', endDrag);
@@ -1108,6 +1128,10 @@ export function createPlaylist(app) {
   root.addEventListener('keydown', (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
     const handled = () => { e.preventDefault(); e.stopPropagation(); };
+    if (drag?.type === 'curve') {
+      if (e.key === 'Escape') { handled(); cancelCurve(); }
+      return;
+    }
     if ((e.key === 'Escape' && ruler.cancel()) || time.key(e)) { handled(); return; }
     if (ctrl && !e.shiftKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
       handled();
@@ -1200,6 +1224,8 @@ export function createPlaylist(app) {
     swatches.clear();
     S.selection.clear();
     handles.clear();
+    automation.clear();
+    cancelCurve();
     S.band = drag = null;
     if (pointer != null && scroller.hasPointerCapture(pointer)) scroller.releasePointerCapture(pointer);
     if (session !== store.session) {
@@ -1217,6 +1243,7 @@ export function createPlaylist(app) {
     invalidate();
   });
   store.on('playlist', () => {
+    if (drag?.type === 'curve' && !automation.valid(drag)) cancelCurve();
     pruneGroups(store);
     // Header and agent edits can remove clips without touching this view.
     if (S.selection.size) {

@@ -50,7 +50,7 @@ function visible(points, g) {
   return indices;
 }
 
-function anchors(points, g, state) {
+export function curveAnchors(points, g, state) {
   const result = [];
   const indices = visible(points, g);
   if (indices[0] > 0 || !indices.length && points[0].x < g.start) indices.unshift(pointIndex(points, g.start, true));
@@ -178,7 +178,7 @@ export function drawCurve(ctx, g, auto, state) {
     ctx.beginPath(); ctx.moveTo(left, y + 0.5); ctx.lineTo(x + 0.5, y + 0.5); ctx.lineTo(x + 0.5, 20); ctx.stroke();
     ctx.setLineDash([]);
   }
-  const handles = anchors(auto.points, g, state);
+  const handles = curveAnchors(auto.points, g, state);
   let active;
   for (const a of handles) {
     if (a.kind === 'point' && a.index === state.cursor) active = a;

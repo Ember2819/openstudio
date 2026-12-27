@@ -73,15 +73,24 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Playlist** with pattern, audio and automation clips, time markers, loop regions, split by channel, fades,
   gain, reverse and tempo-following (stretch or resample). Mute, solo or route a track from its header.
   Group selected clips with **Ctrl+G**, ungroup with **Ctrl+Shift+G** and duplicate independently with **Ctrl+B**.
+  Tab to the clip list and use the arrows to visit clips by time or track. **Shift** and arrows move a selection.
+  **F2** edits placement and trim. **Enter** opens the source. Use **Ctrl+Shift+L** to set a precise ruler range,
+  then **Ctrl+Insert** to insert space, **Ctrl+Delete** to close the gap or **Ctrl+Shift+B** to repeat the section.
 - **Editing** in either timeline. Draw places one item, Paint repeats it, Shift-drag copies it, and a right-drag
-  erases along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
+  erases notes and regular clips along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
   to the selection. Use **Shift+4** to return to the previous view.
 - **Mixer** with 125 inserts, routing (to the master, to buses, or both — feedback-protected), sidechain, 10 effect
   slots per track, stereo meters with peak hold and **mixer groups** (group 1–8 tracks whose faders, mutes and solos
   move together when adjusted). Hold Alt to adjust one track. Drag effects from the Browser into empty slots.
   Drag between slots or use **Alt+↑/↓** on a populated slot to swap effects with their automation and MIDI links.
-- **Automation** of any knob, fader, effect parameter or the **tempo**; **time signatures**; **MIDI controller links**
-  (right-click → Link to controller).
+- **Automation** for knobs, faders, tempo and instrument or effect parameters. Right-click a control to create
+  a curve over the Playlist range or the whole arrangement, reopen one or link a MIDI controller.
+  In the Playlist, drag round points or diamond handles, right-click to add a point or **Shift** and right-click
+  to divide a curve without changing its sound. **Paint** draws a point per grid line. Use **Delete** to erase a clip.
+  Reuse curves from the Project browser or choose **Make unique** on a clip title to change just one copy.
+- **Curve editor** with exact bar and step times, control units or 0–1 values, eight segment shapes and adjustable
+  bend or repetition count. Use **Slide** to move following points together. In the length menu choose **Stretch**
+  to scale their timing. **Trim or extend** keeps the remaining points at their original positions.
 - **Recording** of notes from the typing keyboard, on-screen piano or MIDI, and of **audio** into the playlist,
   with loop takes and input monitoring.
 - **Browser** with All, Project and Starred views. Use **Ctrl+F** to search sounds, effects, project items and
@@ -166,7 +175,7 @@ Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and 
 | Key | Action |
 | --- | --- |
 | <kbd>Space</kbd> | Play / pause |
-| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Find commands, shortcuts, patterns, markers, channels and inserts |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Find commands, shortcuts, patterns, automation, markers, channels and inserts |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | Toggle the typing piano. External MIDI stays active. |
 | <kbd>P</kbd> <kbd>B</kbd> <kbd>D</kbd> <kbd>T</kbd> <kbd>C</kbd> <kbd>E</kbd> | Draw, Paint, Delete, Mute, Slice, Select with the typing piano off |
 | <kbd>S</kbd> / <kbd>N</kbd> | Slip in the playlist / Drum paint in the piano roll with the typing piano off |
@@ -177,7 +186,7 @@ Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and 
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>O</kbd> / <kbd>R</kbd> | Save, open, quick WAV export |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> | Export audio with range, tail, format and effect settings |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Quick WAV stems plus the master |
-| Right-click a knob | Create an automation clip |
+| Right-click a knob | Create or edit automation, or link a controller |
 
 ## Agents (MCP)
 

@@ -87,9 +87,20 @@ The bundled SoundFont is fetched from the app's own assets and shared between th
 the offline engine used for export.
 
 ## Automation (`src/automation.js`)
-Targets are JSON descriptors (`{ kind: 'mixer', track, param }`, `fx`, `channel`, `chparam`). Knobs opt in with a
-`target` option; right-click → *Create automation clip*. During song playback `scheduleStep` evaluates each
-automation clip and ramps the matching `AudioParam` (or sets the effect parameter).
+Controls describe their target with a JSON object. Channel, mixer and effect targets identify a parameter.
+A tempo target changes the song clock. Each source stores sorted points in local steps and normalized levels.
+A Playlist placement adds a start time, offset and duration. Copies share a source until made unique.
+
+The UI and MCP apply the same point operations from `automationedit.js`. A point carries the shape to its
+right. The UI exposes that shape on the destination point and the segment handle. Splitting a curved
+segment stores the original span and levels in a `window` so each half retains the original motion.
+`automationcurve.js` defines interpolation, one-sided values at jumps and extrema for the tempo index,
+MIDI export, the canvas path and audio scheduling.
+
+`audio/automation-playback.js` groups unmuted placements by target. The most recent start takes over,
+then holds the final value after its end. The scheduler reads instrument controls at note onset.
+`audio/control-ramp.js` fits fader ramps in signal gain and samples effect setters in audio time.
+Live Playlist edits replace affected pending notes and cancel stale controls in the scheduling window.
 
 ## Files and safety nets
 - `midifile.js` writes Standard MIDI Files; `midiimport.js` reads them (type 0/1, running status, RMID) and

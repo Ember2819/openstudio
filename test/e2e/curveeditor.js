@@ -180,5 +180,78 @@
   const saved = s.serialize();
   s.load(saved);
   ok('a replacement project closes the old source even if an id is reused', s.automation(id) && s.automation(id) !== connected && !win.visible);
+  {
+    s.resetToDefault();
+    const playlist = a.wm.get('playlist');
+    playlist.show();
+    const find = (sel) => playlist.body.querySelector(sel);
+    const scroller = find('.pr-scroller');
+    scroller.setPointerCapture = () => {};
+    const note = s.addAutomation({ name: 'Sweep', target: { kind: 'mixer', track: 1, param: 'pan' }, len: 32, value: 0.5 });
+    note.points = [{ x: 0, y: 0.25 }, { x: 12, y: 0.5 }, { x: 24, y: 0.75 }, { x: 32, y: 0.25 }];
+    const clip = { type: 'auto', autoId: note.id, start: 5, len: 20, track: 0, offset: 6 };
+    const first = s.addClip(clip), second = s.addClip({ ...clip, start: 29, track: 1 });
+    s.emit('playlist');
+    find('[data-tool=draw]').click();
+    await tick();
+    const list = () => s.project.playlist.clips;
+    const source = (i = 0) => s.automation(list()[i].autoId);
+    const px = () => find('.pr-spacer').getBoundingClientRect().width / (96 * 16);
+    const lane = () => find('.pl-head').offsetHeight;
+    const point = (type, step, y, options = {}, track = 0) => {
+      const r = scroller.getBoundingClientRect();
+      scroller.dispatchEvent(new PointerEvent('pointer' + type, { bubbles: true, cancelable: true,
+        pointerId: 55, button: 0, clientX: r.left + step * px() - scroller.scrollLeft,
+        clientY: r.top + lane() * track + (y == null ? 9 : 23 + (lane() - 28) * (1 - y)) - scroller.scrollTop, ...options }));
+    };
+    const prior = s.snapshot();
+    point('down', 11, 0.5);
+    point('move', 12, 0.6);
+    ok('playlist previews a point drag without writing the shared curve', s.snapshot() === prior);
+    point('up', 13, 0.75, shift);
+    ok('a trimmed placement edits the correct shared point in source time', source(0) === source(1) && source().points[1].x === 14 &&
+      source().points[1].y === 0.5 && first.start === 5 && second.offset === 6);
+    s.undo();
+    ok('the inline edit is one undo step', s.snapshot() === prior);
+    point('down', 17, 0.625);
+    point('up', 17, 0.625, { clientY: scroller.getBoundingClientRect().top + 3 });
+    ok('playlist midpoint bends the curve without moving the clip', source().points[1].tension > 0 && list()[0].start === 5);
+    const before = source().points;
+    point('down', 14, 0.1, split);
+    point('up', 14, 0.1, split);
+    ok('right-click split keeps both halves intact', source().points.length === 5 && source().points[2].x === 15 &&
+      [13, 14.1, 15, 19].every((t) => close(curveAt(source().points, t), curveAt(before, t))));
+    point('down', 14, source().points[2].y, right);
+    menu('Edit point…')?.click();
+    await tick();
+    ok('a point menu opens the full editor on that point', win.visible && active()?.getAttribute('aria-posinset') === '3');
+    win.hide();
+    closeMenus();
+    point('down', 12, null, right);
+    menu('Make unique')?.click();
+    await tick();
+    ok('make unique opens the copied curve with independent points', win.visible && source() !== source(1) &&
+      source().points[1] !== source(1).points[1] && source().name === 'Sweep #2');
+    win.hide();
+    find('[data-tool=paint]').click();
+    point('down', 21, 0.9);
+    point('up', 10, 0.25);
+    ok('reverse step stroke edits only the independent source', source().points.filter((p) => p.x >= 11 && p.x <= 22).length === 12 &&
+      source(1).points.length === 5 && list().length === 2);
+    const painted = s.snapshot();
+    point('down', 10, 0.7);
+    point('move', 21, 0.8);
+    point('cancel', 22, 0.7);
+    ok('pointer cancellation discards a playlist step stroke', s.snapshot() === painted);
+    point('down', 10, 0.7);
+    point('move', 21, 0.8);
+    const remote = await runTool(a, 'edit_automation', { id: source().id, action: 'flatten', value: 0.6 });
+    point('up', 22, 0.7);
+    ok('a newer MCP curve invalidates a playlist drag', remote.ok && source().points.length === 2 && source().points[0].y === 0.8);
+    find('[data-tool=delete]').click();
+    point('down', 17, 0.5);
+    point('up', 17, 0.5);
+    ok('the Delete tool removes the clip instead of editing its points', list().length === 1 && list()[0].id === second.id);
+  }
   return log.join('\n');
 })()

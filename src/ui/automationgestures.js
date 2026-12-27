@@ -4,6 +4,17 @@ import { insertPoint, movePoints, paintCurve, shapePoints } from '../automatione
 import { snapRound } from './snap.js';
 import { showToast } from './toast.js';
 
+/** The same vertical motion works on a Playlist handle or in the editor. */
+export function bendSegment(a, index, dy, fine) {
+  const pt = a.points[index];
+  const amount = dy * (fine ? 0.2 : 1);
+  const direction = a.points[index + 1].y >= pt.y ? 1 : -1;
+  const shape = isPeriodic(pt.curve)
+    ? { cycles: clamp(Math.round((pt.cycles ?? 4) - amount / 8), 2, 32) }
+    : { tension: clamp((pt.tension || 0) - direction * amount / 100, -1, 1) };
+  return shapePoints(a, [index], shape);
+}
+
 export function installAutomationGestures(canvas, state, ops) {
   const { read, focus, redraw, select, commit } = ops;
   const local = (e) => {
@@ -112,14 +123,8 @@ export function installAutomationGestures(canvas, state, ops) {
       if (selected.size) select(last ?? drag.cursor, selected);
       else select(drag.cursor, drag.selection);
     } else if (kind === 'bend') {
-      const pt = a.points[index];
-      const periodic = isPeriodic(pt.curve);
-      const amount = dy * (ctrl ? 0.2 : 1);
-      const direction = a.points[index + 1].y >= pt.y ? 1 : -1;
-      const shape = periodic
-        ? { cycles: clamp(Math.round((pt.cycles ?? 4) - amount / 8), 2, 32) }
-        : { tension: clamp((pt.tension || 0) - direction * amount / 100, -1, 1) };
-      state.draft = { ...a, ...shapePoints(a, [index], shape) };
+      const periodic = isPeriodic(a.points[index].curve);
+      state.draft = { ...a, ...bendSegment(a, index, dy, ctrl) };
       state.tip = periodic ? 'Drag to change divisions   ·   Ctrl for fine control' : 'Drag to bend   ·   Right-click to reset';
     } else {
       const pt = a.points[index];

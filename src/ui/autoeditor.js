@@ -250,13 +250,13 @@ export function createAutomationEditor(app) {
       redraw(true);
     }
   }
-  function open(source) {
+  function open(source, index = 0) {
     if (!store.automation(source)) return;
     ops.cancel();
     id = source;
     state.view = state.hover = null;
     state.mode = 'points';
-    select(0);
+    select(index);
     sync(true);
     win.show();
     resize();
