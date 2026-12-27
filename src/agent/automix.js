@@ -6,6 +6,7 @@ import { dedicatedInsert, mixerSources } from '../mixersources.js';
 import { TempoMap } from '../tempo.js';
 import { edit, fail, guardRecording, round } from './helpers.js';
 import { projectRevision } from './revision.js';
+import { mixChanges } from './mixchanges.js';
 import { applyMixPlan } from './music/mixing.js';
 import { flattenSong } from './music/critique.js';
 import { roleOf } from './music/roles.js';
@@ -65,7 +66,8 @@ export async function prepareMix(options, app, measureLevels = measure, progress
   const revision = projectRevision(store);
   if (options.expectedRevision && options.expectedRevision !== revision) fail('Project revision mismatch. Preview the mix again.');
   const unchanged = watchProject(store, { selection: !!options.expectedRevision });
-  const draft = { store: store.renderCopy(), engine: {}, signal };
+  const scope = options.scope ?? store.project.mode;
+  const draft = { store: store.renderCopy({ mode: scope }), engine: {}, signal };
   const check = () => {
     signal?.throwIfAborted();
     if (!unchanged()) fail('The project changed during measurement. No mix changes were applied. Preview the mix again.');
@@ -76,16 +78,16 @@ export async function prepareMix(options, app, measureLevels = measure, progress
     if (![levels.rmsDb, levels.peakDb].every(Number.isFinite)) fail('A mixer output returned an invalid level. Check your effects.');
     return levels;
   };
-  const before = draft.store.snapshot();
   const report = await calibrate(options, draft, render, progress);
   check();
-  const changed = before !== draft.store.snapshot();
+  const changes = mixChanges(store.project, draft.store.project);
+  const changed = changes.length > 0;
   const commit = () => {
     check();
     guardRecording(app);
     if (changed) commitMix(app, draft.store.project);
   };
-  return { report: { ...report, changed, revision }, proposed: draft.store.project, commit };
+  return { report: { ...report, scope, changes, changed, revision }, proposed: draft.store.project, verify: check, commit };
 }
 
 export async function autoMix(options, app, measureLevels = measure) {
@@ -105,7 +107,9 @@ async function calibrate(a, app, renderLevels, progress) {
   const report = {};
   const hasAudio = p.mode === 'song' && p.playlist.clips.some((c) => c.type === 'audio');
   if (!p.channels.length && !hasAudio) fail('There are no channels or recordings to mix');
-  if (a.plan !== false && p.channels.length) report.plan = applyMixPlan(app, { style, bpm: p.bpm });
+  const plan = a.plan !== false && p.channels.length > 0;
+  const original = plan && a.calibrate !== false ? store.renderCopy() : null;
+  if (plan) report.plan = applyMixPlan(app, { style, bpm: p.bpm });
   if (a.calibrate === false) return { ...report, calibrated: false };
 
   const song = flattenSong(store);
@@ -125,8 +129,13 @@ async function calibrate(a, app, renderLevels, progress) {
   // Bypass the final safety limiter on both individual and full-mix passes.
   const opts = { from, to, unlimited: true };
   progress(0, 'Measuring mix');
-  const before = await renderLevels(app, opts);
-  if (before.peakDb < -80) return { ...report, calibrated: false, note: 'The render is silent. Check mute, solo, routing and playback range.' };
+  // Balance against the planned sound. Report the actual original mix
+  // so changes to the master chain are included in a before/after check.
+  const reference = await renderLevels(app, opts);
+  if (reference.peakDb < -80) return { ...report, calibrated: false, note: 'The render is silent. Check mute, solo, routing and playback range.' };
+  const before = original && mixChanges(original.project, p).length
+    ? await renderLevels({ ...app, store: original }, opts)
+    : reference;
   const rows = new Map();
   let todo = stems.slice(0, a.maxSources ?? 24);
   if (todo.length < stems.length) report.skippedSources = stems.length - todo.length;
@@ -138,7 +147,7 @@ async function calibrate(a, app, renderLevels, progress) {
     });
     for (const [i, source] of todo.entries()) {
       const role = source.lane == null ? roleOf(source) : 'audio';
-      const target = before.rmsDb + (MIX_ROLES[role]?.rel ?? -10);
+      const target = reference.rmsDb + (MIX_ROLES[role]?.rel ?? -10);
       const stem = results[i];
       const row = rows.get(source) ?? { ...stemLabel(source), name: source.name, role, changeDb: 0 };
       rows.set(source, row);
@@ -177,6 +186,7 @@ async function calibrate(a, app, renderLevels, progress) {
     master: {
       peakDb: round(hot.peakDb + masterDb, 1), rmsDb: round(hot.rmsDb + masterDb, 1), faderChangeDb: round(masterDb, 1),
       before: { peakDb: round(before.peakDb, 1), rmsDb: round(before.rmsDb, 1) },
+      linked: linkedMaster,
       note: linkedMaster ? 'Linked master fader kept. Levels before the final safety limiter.' : 'Levels before the final safety limiter.',
     },
   };

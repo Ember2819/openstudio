@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { MIX_ROLES } from '../src/agent/music/styles.js';
 import { link } from '../src/controllers.js';
 import { busiestWindow, stemCopy, stemSources } from '../src/agent/stems.js';
 import { autoMix, prepareMix } from '../src/agent/automix.js';
@@ -23,13 +24,20 @@ test('the mix plan and all calibration passes commit once, only after measuremen
   const report = await autoMix({}, app, async (draft, opts) => {
     assert.notEqual(draft.store, app.store);
     assert.equal(app.store.snapshot(), before);
-    assert.ok(draft.store.project.mixer[0].fx.some(Boolean));
     assert.equal(app.store.undoStack.length, 0);
     observed.push([opts.from, opts.to]);
+    if (!draft.store.project.mixer[0].fx.some(Boolean)) {
+      assert.equal(draft.store.snapshot(), before);
+      assert.ok(!opts.only);
+      return { rmsDb: -25, peakDb: -13 };
+    }
     return opts.only ? { rmsDb: -38, peakDb: -21 } : levels;
   });
   assert.equal(report.calibrated, true);
   assert.equal(report.measuredBars, '3-6');
+  assert.deepEqual(report.master.before, { rmsDb: -25, peakDb: -13 });
+  assert.equal(report.stems[0].targetDb, levels.rmsDb + MIX_ROLES.kick.rel);
+  assert.equal(report.changes.find((row) => row.track === 0).effects[1].type, 'limiter');
   assert.ok(observed.every(([start, end]) => start === 24 && end === 72));
   assert.equal(app.store.undoStack.length, 1);
   assert.ok(app.store.project.mixer[0].vol < 0.8);
@@ -345,4 +353,31 @@ test('calibration only uses active sources inside the chosen fractional range', 
   assert.equal(s.undoStack.length, 0);
   await assert.rejects(autoMix({ range: { start: 32, end: 32 } }, app), /range/);
   await assert.rejects(autoMix({ range: { start: 0, end: 73 } }, app), /range/);
+});
+
+test('a plan lists changed controls, including routes from master, without moving the playback view', async () => {
+  const app = project();
+  const s = app.store;
+  const ch = s.project.channels[0];
+  s.project.mode = 'song';
+  ch.mixer = 0;
+  s.project.mixer[2].pan = 0.52;
+  const before = s.snapshot();
+  const draft = await prepareMix({ scope: 'pattern' }, app, async (context) => {
+    assert.equal(context.store.project.mode, 'pattern');
+    return levels;
+  });
+  assert.equal(draft.report.scope, 'pattern');
+  assert.equal(draft.report.calibrated, true);
+  const rows = draft.report.changes;
+  assert.equal(rows.find((r) => r.channel === ch.id).route.from, 0);
+  assert.equal(rows.find((r) => r.track === 2).pan.from, 0.52);
+  assert.ok(rows.some((r) => r.sends?.some((send) => send.action === 'add' && send.afterDb < 0)));
+  assert.equal(rows.find((r) => r.track === 0).beforeDb, 0);
+  assert.equal(s.snapshot(), before);
+  draft.commit();
+  assert.equal(s.project.mode, 'song');
+  assert.throws(draft.verify, /changed/);
+  s.undo();
+  assert.equal(s.snapshot(), before);
 });

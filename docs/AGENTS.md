@@ -435,8 +435,11 @@ use `plan: false` to keep the current routing, pan and effects. This example che
 { "dryRun": true, "plan": false, "range": { "start": 64, "end": 128 }, "strength": 0.6 }
 ```
 
-Review `stems` and `master`. Each row identifies a `channel` or a zero-based `playlistTrack`.
-`changeDb` accounts for fader limits. The master levels are measured before the final safety limiter.
+Set `scope` to `song` or `pattern` to listen to a different view without switching playback modes.
+Review `changes` for the proposed faders in dB, new routes, pans, sends and effect slots. A null level
+means silence. Each `stems` row identifies a `channel` or a zero-based `playlistTrack`. Its `changeDb`
+shows calibration after any starting plan, including the effect of fader limits. Compare `master.before`
+with `master` to see the entire change, including new effects. Both exclude the final safety limiter.
 Repeat the call without `dryRun` and supply the preview's `revision` as `expectedRevision`.
 One undo restores the previous mix. A concurrent edit cancels the operation.
 

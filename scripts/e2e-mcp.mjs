@@ -284,6 +284,9 @@ try {
   const beforeMix = await must('get_project', { detail: 'summary' });
   const proposal = await must('auto_mix', { dryRun: true, plan: false, range: section, expectedRevision: beforeMix.revision });
   const recording = proposal.stems.find((s) => s.playlistTrack === 124);
+  ok('a mix preview lists the level changes separately from measured sources',
+    proposal.scope === 'song' && proposal.changes.some((row) => row.beforeDb !== row.afterDb) &&
+    proposal.changes.every((row) => !row.route && !row.effects && !row.sends && !row.pan));
   ok('Auto Mix previews a master-routed recording without disturbing the project',
     proposal.revision === beforeMix.revision && recording.rmsDb > -70 && recording.changeDb === 0 &&
     proposal.stems.find((s) => s.channel === piano.id).fader === 'channel' &&

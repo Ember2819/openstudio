@@ -165,6 +165,7 @@ export const tools = [
     title: 'Automatic mix',
     description: 'Set a starting mix for dedicated instruments and balance levels from offline measurements. Protect shared inserts, manually adjusted effects, sends and linked controls. Include Playlist recordings and adjust their dedicated faders. Check headroom before the final safety limiter. Use dryRun to review the proposal first.',
     inputSchema: obj({
+      scope: choice(['song', 'pattern'], 'Measure the playlist or selected pattern without changing transport mode'),
       calibrate: bool('Measure stems and balance the faders (default true)'),
       plan: bool('Start with role-based routing, levels, pan and effects (default true). false only adjusts measured levels.'),
       range: obj({ start: step('First absolute step'), end: step('Exclusive end step') }, ['start', 'end'], 'Measure up to 64 bars or 15 minutes. Default is the busiest four bars of the current song or pattern.'),
