@@ -2,7 +2,7 @@ import { COLOR, PITCH, bool, choice, int, num, obj, ref, str, arr } from '../sch
 import { channelOf, checkParam, edit, fail, noteName, parsePitch, pickByName, round } from '../helpers.js';
 import { watchProject } from '../../projectio.js';
 import { assignSlices, sampleOnsets, equalSlices } from '../../audio/slicing.js';
-import { guessRoot, spreadZones, validZones } from '../../audio/zones.js';
+import { spreadZones, validZones, zoneRootReader } from '../../audio/zones.js';
 import { channelInfo } from '../describe.js';
 import { DRUM_KIT, PARAM_META, ENGINE_PRESETS, ENGINES, DRUM_VOICES, defaultParams } from '../../audio/instruments.js';
 import { ROLES } from '../music/styles.js';
@@ -352,6 +352,7 @@ export const tools = [
       if (!a.clear) {
         if (!a.zones?.length) fail('Give zones, or clear');
         zones = [];
+        const readRoot = zoneRootReader();
         for (const [i, z] of a.zones.entries()) {
           if (z.path && !imports.has(z.path)) imports.set(z.path, await readSample(app, z.path, project));
           const sample = z.path ? imports.get(z.path) : store.samples.get(z.sample);
@@ -360,7 +361,8 @@ export const tools = [
           if (root == null) {
             const buf = sample.buffer ?? await app.engine.ensureSample(z.sample);
             checkProject(app, project);
-            root = guessRoot(sample.name, buf?.getChannelData ? buf.getChannelData(0) : null, buf?.sampleRate ?? 44100, 60);
+            root = await readRoot(sample, buf);
+            checkProject(app, project);
           }
           const zone = { sampleId: z.path ? 0 : z.sample, root };
           if (z.lo !== undefined) zone.lo = parsePitch(z.lo);

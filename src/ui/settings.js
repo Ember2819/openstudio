@@ -2,7 +2,7 @@ import { h, noteName, rgba } from '../util.js';
 import { acceptsAudio, droppedAudio } from '../samples.js';
 import { showToast } from './toast.js';
 import { assignSlices, sampleOnsets, equalSlices } from '../audio/slicing.js';
-import { guessRoot, spreadZones } from '../audio/zones.js';
+import { spreadZones, zoneRootReader } from '../audio/zones.js';
 import { icon } from './icons.js';
 import { createDrumPads } from './drumpads.js';
 import { instrumentControls } from './instrumentcontrols.js';
@@ -243,31 +243,32 @@ export function createSettings(app) {
     if (zones?.length && !zones.some((z) => z.sampleId === ch.sampleId)) ch.sampleId = zones[0].sampleId; // the waveform shows a zone in use
     touch();
     store.emit('channels');
-    render();
   }
-
-  const monoOf = (b) => {
-    const mono = new Float32Array(b.length);
-    for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / b.numberOfChannels; }
-    return mono;
-  };
 
   /** Load samples as zones: roots come from the file names (checked by ear) and the key ranges meet halfway. */
   async function addZones(ch, input) {
     const previous = JSON.stringify(ch);
     const files = await actions.prepareSamples(input);
     if (!files.length || store.channel(ch.id) !== ch) return;
+    const readRoot = zoneRootReader();
     const zones = ch.zones?.map((z) => ({ ...z })) ?? [];
     if (!zones.length && ch.sampleId != null) {
       // the sample already loaded becomes the first zone
       const s = store.samples.get(ch.sampleId);
       const b = await engine.ensureSample(ch.sampleId).catch(() => null);
-      const root = (ch.rootPitch ?? 60) !== 60 || !s ? (ch.rootPitch ?? 60) : guessRoot(s.name, b && monoOf(b), b?.sampleRate ?? 44100, 60);
+      const original = ch.unslicedRoot ?? ch.rootPitch ?? 60;
+      const root = original !== 60 || !s ? original : await readRoot(s, b);
       zones.push({ sampleId: ch.sampleId, root });
     }
-    if (store.channel(ch.id) !== ch) return;
-    if (JSON.stringify(ch) !== previous) { showToast('Sampler changed during import. Check the zones and try again.'); return; }
-    const roots = files.map((f) => guessRoot(f.name, monoOf(f.buffer), f.buffer.sampleRate, 60));
+    const roots = [];
+    for (const file of files) {
+      roots.push(await readRoot(file, file.buffer));
+      if (store.channel(ch.id) !== ch) return;
+    }
+    if (JSON.stringify(ch) !== previous || files.some((f) => f.id != null && store.samples.get(f.id)?.buffer !== f.buffer)) {
+      showToast('Sampler changed during import. Check the zones and try again.');
+      return;
+    }
     store.transaction(() => {
       files.forEach((f, i) => {
         const sampleId = f.id ?? store.addSample(f.name, f.data, f.buffer);
