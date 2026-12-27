@@ -23,6 +23,10 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   FM synth, a tonewheel organ, Karplus-Strong plucked strings and a Sound FX generator (risers, impacts, sweeps,
   textures); 26 synthesized drum voices (808, punchy, acoustic-style); and a sampler for your own audio (root note,
   start / end, loop region, Slicex-style slicing at the hits, and multi-sample key / velocity zones).
+- **Drum pads** with two banks of 16 pads, up to 32 layers per pad, MIDI learn, choke groups and individual
+  mixer outputs. Choose **Add → Drum pads** for a playable starter kit or build one from samples. Drop files onto
+  a pad to replace consecutive sounds. Shift-drop to layer them on one pad. Drop onto the rack channel to fill
+  only empty pads.
 - Mixer effects, each in its own window: parametric EQ (graphical, with a live spectrum), spectrum analyser, reverb,
   delay (stereo / ping-pong), chorus, phaser, flanger, tremolo, distortion, bitcrusher, filter, 3-band EQ, compressor,
   multiband compressor, sidechain compressor, volume shaper (tempo-synced pumps and gates), gate, limiter, stereo width,
@@ -35,6 +39,11 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   the piano roll, or change the display under **View**. Turn on **Mute removed steps** to restore hits with
   their original timing and velocity. Tab to the grid, move with the arrows and press **Space** to toggle
   a step. **Escape** returns Space to playback.
+- **Drum editor**. Hit higher on a pad for more velocity or turn on **Full velocity**. In **Layers**, use
+  **Spread** to split the velocity range, or overlap ranges and play them together, round robin or at random.
+  **Learn** assigns one MIDI note. **Kit → Learn bank** takes 16 distinct notes as one undoable change.
+  To stop an open hat with a closed hat, set **Cut** on the closed hat and **Cut by** on the open hat to the
+  same nonzero group. **Page Up/Down** switches banks and the arrows move between pads.
 - **Graph** edits velocity, pan, pitch, fine pitch, modulation or step timing. Drag to draw, right-drag to
   ramp, Ctrl-drag to adjust the whole row, or Alt-drag to reset. A right-click resets a single step.
   Use Left/Right to visit hits, Up/Down to adjust the value and Delete to reset it.

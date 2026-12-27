@@ -44,6 +44,8 @@ function entries(app, run) {
   add('tempo', 'Set tempo', 'Transport', 'metronome', () => app.toolbar.typeTempo(), 'bpm speed');
   add('demo', 'Open demo project', 'File', 'open', actions.openDemo, 'example song');
   add('open-sample', 'Import sample', 'File', 'wave', () => actions.addSamplerFromFile(), 'audio sampler wav');
+  add('drum-pads', 'Add drum pads', 'Add', 'drum', () => actions.addPads(), 'sample kit layers velocity percussion');
+  add('drum-pads-load', 'Build a drum kit from samples', 'Add', 'drum', () => actions.addPads('files'), 'pads import audio layer');
   add('open-midi', 'Import MIDI file', 'File', 'piano', () => actions.importMidiFile(), 'load notes');
   add('export-midi', 'Export MIDI', 'File', 'piano', actions.exportMidi, 'save notes');
   add('export-flac', 'Export audio (FLAC)', 'File', 'export', actions.exportFlac, 'render lossless');

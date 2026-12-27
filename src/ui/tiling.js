@@ -32,6 +32,7 @@ export const PROFILES = {
   settings: {
     name: 'Channel settings', orient: 'square', min: [420, 220],
     ideal: (win) => {
+      if (win.body.querySelector('.dp-root')) return { w: 748, h: 490 };
       const b = win.body.querySelector('.cs-body') || win.body;
       const h = [...b.children].reduce((a, c) => a + c.offsetHeight, 0) + TITLE_H + 8;
       return { w: 640, h: Math.max(260, h) };

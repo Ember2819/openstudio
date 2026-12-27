@@ -15,6 +15,7 @@ import { sizeCanvas, roundRect } from './draw.js';
 import { overlayScrollbars, scrollingToolbar } from './scrollbars.js';
 import { T, appearance } from '../theme.js';
 import { barSteps, beatSteps } from '../state.js';
+import { padName, padNumber } from '../audio/pads.js';
 import { kitKeyNames, isKitChannel } from '../audio/catalog.js';
 import { messageDialog } from './dialog.js';
 import { STEP_LANES, stepValue } from '../stepproperties.js';
@@ -213,6 +214,7 @@ export function createPianoRoll(app) {
   /** Map(key -> name) when the channel is a full drum kit, else null (keys are labelled with drum names). */
   const kitNames = () => {
     const ch = chan();
+    if (ch?.pads) return new Map(ch.pads.map((pad, i) => [pad.key, padName(store, pad) || padNumber(i)]));
     const cat = app.actions.catalog();
     return ch && cat && isKitChannel(ch) ? kitKeyNames(cat, ch.program) : null;
   };
@@ -913,6 +915,7 @@ export function createPianoRoll(app) {
     onSelection(!event?.history);
   });
   store.on('channels', () => { refreshTitle(); invalidate(); });
+  store.on('pads', (id) => { if (chan()?.id === id) invalidate(); });
   store.on('notes', () => {
     // drop selected notes that no longer exist
     const live = new Set(notes());

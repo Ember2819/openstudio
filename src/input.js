@@ -4,12 +4,14 @@ import { inputPitch } from './notescale.js';
 export function createInput(app) {
   const { store, engine, transport } = app;
   const held = new Map(); // source key -> { ch, pitch, voice, source }
+  let midiCapture;
   const pedals = new Map(); // MIDI port/channel -> released voices waiting for pedal-up
 
   function noteOn(key, pitch, vel = 0.8, source = 'keyboard') {
     const ch = store.selectedChannel;
     if (!ch) return;
     if (held.has(key)) noteOff(key);
+    if (typeof source === 'string' && source.startsWith('midi:') && midiCapture?.(pitch)) return;
     // Keep the original device key as identity even when two keys resolve
     // to one pitch, or the scale changes before the keys are released.
     pitch = inputPitch(app.ui?.noteScale, ch, source, pitch);
@@ -47,6 +49,11 @@ export function createInput(app) {
     for (const [key, h] of held) if (source == null || h.source === source) noteOff(key);
   }
 
-  store.on('project', () => allOff());
-  return { noteOn, noteOff, allOff, setSustain };
+  function captureMidi(fn) {
+    midiCapture = fn;
+    return () => { if (midiCapture === fn) midiCapture = null; };
+  }
+
+  store.on('project', () => { midiCapture = null; allOff(); });
+  return { noteOn, noteOff, allOff, setSustain, captureMidi };
 }

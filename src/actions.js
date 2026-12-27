@@ -1,6 +1,7 @@
 import { promptDialog, customDialog, messageDialog, progressDialog, shortcutsDialog } from './ui/dialog.js';
 import { createLeaveGuard, saveSnapshot, watchProject } from './projectio.js';
 import { decodeImport, isAudioFile, sampleTitle } from './samples.js';
+import { importPadFiles } from './padedit.js';
 import { clipBounds } from './clipedit.js';
 import { renderableClips } from './playlistops.js';
 import { playlistSolo } from './timeline.js';
@@ -76,6 +77,15 @@ const SHORTCUTS = [
   ['Channel rack', [
     ['Alt+↑ / Alt+↓', 'Move the selected channel'],
     ['Ctrl+L', 'Route to a free mixer track'],
+  ]],
+  ['Drum pads', [
+    ['↑ / ↓ / ← / →', 'Move between pads'],
+    ['PageUp / PageDown', 'Switch pad bank'],
+    ['Space / Enter', 'Play the focused pad'],
+    ['F2 / Del', 'Rename or clear the pad'],
+    ['Ctrl+C / Ctrl+V', 'Copy or paste a sound, keeping the destination key'],
+    ['Shift+Drop', 'Add sounds as layers on one pad'],
+    ['Escape', 'Cancel MIDI learn or return Space to playback'],
   ]],
   ['Browser', [
     ['↑ / ↓', 'Move through results'],
@@ -298,6 +308,28 @@ export function createActions(app) {
       return a._catalog;
     },
 
+    async addPads(kind = 'starter', files) {
+      const ready = kind === 'files' ? await a.prepareSamples(files) : [];
+      if (kind === 'files' && !ready.length) return null;
+      const ch = await tryFile('Load drum kit', () => store.transaction(() => {
+        const ch = store.addChannel({ name: 'Drum pads', type: 'pads', emptyPads: kind !== 'starter', mixer: store.freeMixerTrack() ?? 0 });
+        if (ready.length) importPadFiles(store, ch, 0, ready, 'map');
+        return ch;
+      }));
+      if (ch && store.channel(ch.id) === ch) a.openChannelSettings?.(ch.id);
+      return ch;
+    },
+
+    async loadPads(ch, index, mode = 'map', files) {
+      const before = ch.pads;
+      const ready = await a.prepareSamples(files);
+      if (!ready.length) return [];
+      return await tryFile('Load drum pads', () => {
+        if (ch !== store.channel(ch.id) || ch.pads !== before) throw new Error('The kit changed during loading. Check the pads and try again.');
+        return importPadFiles(store, ch, index, ready, mode);
+      }) ?? [];
+    },
+
     /** Menu used by the toolbar (ADD) and the channel rack "+" button. */
     channelMenuItems() {
       const cat = a.catalog();
@@ -311,6 +343,11 @@ export function createActions(app) {
           ],
         })),
         { label: 'Sampler…', action: () => a.addSamplerFromFile() },
+        { label: 'Drum pads', submenu: [
+          { label: 'Starter kit', action: () => a.addPads() },
+          { label: 'Build kit from samples…', action: () => a.addPads('files') },
+          { label: 'Empty pads', action: () => a.addPads('empty') },
+        ] },
         { separator: true },
       ];
       if (!cat) return [...items, { label: 'Loading instruments…', disabled: true }];

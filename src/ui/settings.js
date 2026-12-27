@@ -2,14 +2,15 @@ import { h, noteName, rgba } from '../util.js';
 import { detectOnsets, equalSlices } from '../audio/slicing.js';
 import { guessRoot, spreadZones } from '../audio/zones.js';
 import { icon } from './icons.js';
+import { createDrumPads } from './drumpads.js';
 import { createKnob } from './knob.js';
 import { showMenu } from './menu.js';
 import { PARAM_META, ENGINES, ENGINE_PRESETS, defaultParams } from '../audio/instruments.js';
 import { sizeCanvas } from './draw.js';
 import { T, appearance } from '../theme.js';
 
-const TYPE_LABEL = { drum: 'Drum voice', sampler: 'Sampler', sf: 'Instrument', ...Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.label])) };
-const iconFor = (ch) => ({ drum: 'drum', sampler: 'sampler', organ: 'keys', pluck: 'wave', sfx: 'wave', sf: ch.bank === 128 ? 'drum' : 'piano' }[ch.type] || 'synth');
+const TYPE_LABEL = { pads: 'Drum sampler', drum: 'Drum voice', sampler: 'Sampler', sf: 'Instrument', ...Object.fromEntries(Object.entries(ENGINES).map(([k, v]) => [k, v.label])) };
+const iconFor = (ch) => ({ pads: 'drum', drum: 'drum', sampler: 'sampler', organ: 'keys', pluck: 'wave', sfx: 'wave', sf: ch.bank === 128 ? 'drum' : 'piano' }[ch.type] || 'synth');
 
 export function createSettings(app) {
   const { store, wm, engine, actions } = app;
@@ -20,13 +21,16 @@ export function createSettings(app) {
   });
   win.body.classList.add('cs-body');
 
-  let chId = null;
+  let chId = null, editor = null;
+  const padMemory = new Map();
+  let session = store.session;
   let knobs = new Map(); // param key (or 'vol' / 'pan') -> knob, to follow changes made elsewhere
   const channel = () => store.channel(chId);
 
   function open(id) {
     chId = id ?? store.selectedChannel?.id ?? null;
     if (chId == null) return;
+    if (channel()?.type === 'pads') store.selectChannel(chId);
     render();
     win.show();
   }
@@ -39,7 +43,11 @@ export function createSettings(app) {
   function render() {
     const ch = channel();
     knobs = new Map();
+    const wasKit = !!editor;
+    editor?.dispose();
+    editor = null;
     win.body.replaceChildren();
+    win.body.classList.toggle('cs-pads', ch?.type === 'pads');
     if (!ch) { win.setTitle('Channel settings'); return; }
     win.setTitle(`Channel settings — ${ch.name}`);
 
@@ -58,6 +66,18 @@ export function createSettings(app) {
       h('div', { class: 'cs-knob' }, pan, h('span', {}, 'Pan')));
     win.body.append(head);
 
+    if (ch.type === 'pads') {
+      editor = createDrumPads(app, win, ch, padMemory);
+      head.querySelector('.cs-type').replaceWith(editor.summary);
+      head.querySelector('.tb-flex').after(editor.files);
+      win.body.append(editor.el);
+      if (!wasKit && !wm.tiling && !win.maximized && (win.w < 748 || win.h < 490)) {
+        const w = Math.max(win.w, 748), height = Math.max(win.h, 490);
+        win.setRect(win.x - (w - win.w) / 2, win.y - (height - win.h) / 2, w, height);
+        win.clampToDesktop();
+      }
+      return;
+    }
     if (ch.type === 'sampler') win.body.append(samplerPanel(ch));
 
     const grid = h('div', { class: 'cs-grid' });
@@ -434,6 +454,7 @@ export function createSettings(app) {
   store.on('channelParams', (id) => {
     const ch = channel();
     if (!win.visible || id !== chId || !ch) return;
+    editor?.syncParams();
     for (const [key, k] of knobs) if (ch.params[key] !== undefined && typeof ch.params[key] === 'number') k.setValue(ch.params[key]);
   });
   store.on('channelMix', () => {
@@ -442,12 +463,17 @@ export function createSettings(app) {
     knobs.get('vol')?.setValue(ch.vol);
     knobs.get('pan')?.setValue(ch.pan);
   });
-  store.on('selection', () => { if (win.visible && store.selectedChannel) { chId = store.selectedChannel.id; render(); } });
+  store.on('selection', () => { if (win.visible && store.selectedChannel && store.selectedChannel.id !== chId) { chId = store.selectedChannel.id; render(); } });
   store.on('channels', () => { if (win.visible) render(); });
   appearance.on('change', () => { if (win.visible) render(); });
-  store.on('soundfontReady', () => { if (win.visible) render(); });
-  store.on('sampleReady', () => { if (win.visible) render(); });
-  store.on('project', () => { if (win.visible) { chId = store.selectedChannel?.id ?? null; render(); } });
+  store.on('soundfontReady', () => { if (win.visible && !editor) render(); });
+  store.on('sampleReady', () => { if (win.visible && !editor) render(); });
+  store.on('project', () => {
+    if (session !== store.session) { padMemory.clear(); session = store.session; }
+    if (win.visible) { chId = store.selectedChannel?.id ?? null; render(); }
+  });
+  win.on('hide', () => { editor?.dispose(); editor = null; });
+  win.on('show', () => { if (!editor && channel()?.type === 'pads') render(); });
 
-  return { open, win };
+  return { open, win, update: () => { if (win.visible && !win.collapsed) editor?.update(); } };
 }

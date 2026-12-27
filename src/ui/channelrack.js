@@ -15,7 +15,7 @@ import { installRackCursor } from './rackcursor.js';
 import { installStepGraph } from './stepgraph.js';
 import { mixerRouteItems as routeMenuItems } from './routemenu.js';
 
-const TYPE_ICON = { drum: 'drum', synth: 'synth', fm: 'synth', organ: 'keys', pluck: 'wave', sfx: 'wave', sampler: 'sampler', sf: 'piano' };
+const TYPE_ICON = { pads: 'drum', drum: 'drum', synth: 'synth', fm: 'synth', organ: 'keys', pluck: 'wave', sfx: 'wave', sampler: 'sampler', sf: 'piano' };
 
 const channelIcon = (ch) => ch.type === 'sf' && ch.bank === 128 ? 'drum' : TYPE_ICON[ch.type] || 'synth';
 
@@ -233,7 +233,14 @@ export function createChannelRack(app) {
     const libFile = e.dataTransfer.getData('text/openstudio-file');
     const id = Number(e.dataTransfer.getData('text/openstudio-sample'));
     const samples = libFile ? [app.browser.audioFile(libFile)] : store.samples.has(id) ? [{ id }] : files.filter(isAudioFile);
-    await actions.addSamplerFromFile(samples, target);
+    if (target?.type === 'pads') {
+      const loaded = await actions.loadPads(target, 0, 'empty', samples);
+      if (loaded.length) {
+        store.selectChannel(target.id);
+        actions.openChannelSettings(target.id);
+        app.emit('selectPad', { id: target.id, index: loaded[0] });
+      }
+    } else await actions.addSamplerFromFile(samples, target);
   });
 
   function buildRow(ch) {

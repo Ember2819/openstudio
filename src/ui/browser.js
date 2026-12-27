@@ -6,7 +6,7 @@ import { showMenu } from './menu.js';
 import { messageDialog } from './dialog.js';
 import { filterBrowser } from './browserfilter.js';
 
-const channelIcon = (c) => ({ drum: 'drum', sampler: 'sampler', organ: 'keys', pluck: 'wave', sfx: 'wave', sf: c.bank === 128 ? 'drum' : 'piano' }[c.type] || 'synth');
+const channelIcon = (c) => ({ pads: 'drum', drum: 'drum', sampler: 'sampler', organ: 'keys', pluck: 'wave', sfx: 'wave', sf: c.bank === 128 ? 'drum' : 'piano' }[c.type] || 'synth');
 
 export function createBrowser(app) {
   const { store, engine, wm, actions } = app;
@@ -167,7 +167,7 @@ export function createBrowser(app) {
             label: 'Channels', icon: 'channelrack',
             children: proj.channels.map((c) => ({
               label: c.name, icon: channelIcon(c), color: c.color,
-              onClick: () => { store.selectChannel(c.id); engine.preview(c); },
+              onClick: () => { store.selectChannel(c.id); engine.preview(c, c.rootPitch ?? 60); },
               onDbl: () => wm.get('piano').show(),
             })),
           },
@@ -234,6 +234,8 @@ export function createBrowser(app) {
             label: info.label, icon: info.icon, hint: info.blurb,
             onClick: () => engine.previewSpec(spec(type)), onDbl: () => actions.addChannel(type),
           })),
+          { label: 'Drum pads', icon: 'drum', hint: 'Open the two-bank drum sampler', onDbl: () => actions.addPads(),
+            onClick: () => engine.previewSpec({ type: 'drum', voice: 'kick', params: defaultParams('drum') }) },
           { label: 'Sampler…', icon: 'sampler', onDbl: () => actions.addSamplerFromFile(), onClick: () => {} },
         ],
       },
