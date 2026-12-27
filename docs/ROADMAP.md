@@ -8,13 +8,17 @@ Rough priorities, not promises. Pick something and open an issue before starting
 
 ## Long term
 - Plugin hosting (VST3/CLAP) via a native companion process.
-- Importers for other DAWs' projects where legally and technically feasible (FL Studio .flp is done).
+- Broader project interchange, including automation and meter changes in FL Studio imports.
+  The current importer opens loose and zipped FLP projects with a choice of arrangement.
 - Collaboration / cloud project sharing.
 
 ## Done recently
-Keyboard navigation and screen-reader descriptions for notes, clips, step controls and automation points.
-
-Two-bank drum sampler with MIDI learn, velocity layers, choke groups and individual outputs.
+- Live resources, review prompts, selection edits, batch previews and local MCP access controls.
+- Session recovery, optional project history and relinking missing samples during FLP import.
+- Searchable routing across 500 inserts, delay compensation, A/B effect settings and mix previews.
+- Record count-ins, punch and loop takes, phrase comping and recovery of played notes.
+- Playlist and Piano roll navigation, direct automation editing, note tools and keyboard access.
+- Two-bank drum pads, a sampler zone map and non-destructive waveform editing.
 
 Packaged installers (Tauri, `release.yml`), loop takes, per-note Mod X / Y and slide notes, sampler zones,
 pitch shifter / correction and vocoder, mixer groups, MP3 export, theming, a keyboard-shortcut editor and an

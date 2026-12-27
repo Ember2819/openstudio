@@ -39,7 +39,7 @@ One plain JSON object, `store.project`:
 
 | Field | Meaning |
 | --- | --- |
-| `channels[]` | Instruments: `type` is `sf` (SoundFont), `synth`, `sampler` or `drum`; volume, pan, mixer track, params |
+| `channels[]` | Instrument type (`sf`, `synth`, `fm`, `organ`, `pluck`, `wavetable`, `sfx`, `sampler`, `drum` or `pads`), levels, mixer destination and settings |
 | `patterns[]` | `notes[channelId] = [{ p, s, l, v, m? }]` — pitch, start and length in **steps** (16th notes), velocity, mute |
 | `playlist` | 500 `tracks[]` and `clips[]` of type `pattern`, `audio` or `auto` (start/len in steps) |
 | `automations[]` | A target descriptor plus curve points (`x` in steps, `y` normalised 0–1) |
@@ -48,16 +48,20 @@ One plain JSON object, `store.project`:
 
 Conventions worth knowing:
 - Time is measured in **steps** (16th notes). A bar is `barSteps(project)` steps: 16 in 4/4, 12 in 3/4 and 6/8
-  (`project.timeSig`). The agent's composing code (`src/agent/music/`) writes 4/4.
+  (`project.timeSig`). Composition templates use 16 divisions per bar. `src/agent/music/session.js`
+  scales note starts and ends into the project's meter after humanization.
 - Tempo can be automated (target `{ kind: 'tempo' }`); `src/tempo.js` maps steps to seconds for the scheduler,
   offline renders and clocks.
 - Pitch uses FL-style octave naming: MIDI 60 is **C5**.
 - The channel rack's step pads *are* notes: a pad is lit when a note starts within that step.
-- Samples (`store.samples`) live outside `project` so undo snapshots stay small; they are embedded in saved files.
+- `store.samples` holds sample bytes and decoded audio outside `project`. The saved `.osp` embeds the bytes.
 
-**Undo/redo** is snapshot based: call `store.checkpoint()` once *before* a mutation (typically on pointer-down),
-mutate freely, then `store.emit(...)`. Undo restores a JSON snapshot and emits `project`, which every window
-handles by rebuilding.
+**Undo/redo** keeps a JSON project snapshot and a copy of sample bank membership per frame.
+Frames share immutable sample data. Use `store.transaction(fn)` for a synchronous compound edit.
+Nested edits share the outer transaction. It validates the timeline, records a single changed frame
+or rolls back on failure. Prepare asynchronous work first and confirm the target session is still
+current. For a continuous gesture, take one `store.checkpoint()` before its first change and emit the
+usual events. Undo and redo restore both the project and the sample map, then emit `project`.
 
 **Events** (`store.on(name, fn)`): `project` (full replace), `channels` (structural; rebuilds the rack),
 `channelMix` (volume/pan drag — does *not* rebuild), `patterns`, `notes`, `selection`, `playlist`, `mixer`,
@@ -132,7 +136,8 @@ Live Playlist edits replace affected pending notes and cancel stale controls in 
 
 ## Files and safety nets
 - `midifile.js` writes Standard MIDI Files; `midiimport.js` reads them (type 0/1, running status, RMID) and
-  imports one channel per track/MIDI channel into a new pattern (channel 10 becomes a drum kit).
+  splits parts by source track, MIDI channel and instrument program. Channel 10 uses a drum kit.
+  Import keeps markers, note-off timing under sustain, tempo changes and trailing silence.
 - `autosave.js` checks for unsaved changes every 30 seconds. `backupstore.js` updates a small
   directory and raw sample records atomically in IndexedDB. Recovery keys are per window.
   Only optional automatic history rotates old versions. Opening a backup detaches the original path.
@@ -145,14 +150,23 @@ Live Playlist edits replace affected pending notes and cancel stale controls in 
 - `windows.js` — floating window manager (drag, resize, maximize, persisted layout).
 - Each window is a module exporting `createX(app)`; canvas-based editors (piano roll, playlist, automation)
   use an invisible native scroller for scrolling and draw only the visible region.
+- `follow.js` shares the playback scrolling preference across both timelines and the rack.
+  `arrangementoverview.js` caches a compact drawing of the used Playlist lanes. Its viewport and
+  playhead move independently of the clip drawing. Manual gestures suspend following during playback.
 - `knob.js`, `menu.js`, `dialog.js`, `snapselect.js` — shared controls. Colours come from `styles/theme.css`.
 
 ## Agents (`src/agent/`, `src-tauri/src/mcp/`)
-The project lives in the page, so the MCP server (native side) only relays: the page registers its tool
-definitions and executes calls (`src/agent/index.js`, one at a time) against the same `Store`/`Transport`/`Engine`
-the UI uses. Tools wrap mutations in `edit()` — one undo step, rolled back if the call fails — and emit the usual
-store events, so windows update as an agent works. `render_audio` reuses the offline renderer and analyses the
-result (`analysis.js`, per-channel `stems.js`). Details in [AGENTS.md](AGENTS.md).
+The native server handles protocol negotiation, discovery and HTTP request lifetimes. `context.rs`
+maps resource URIs to fixed project queries and builds static review prompts. `bridge.rs` applies
+the profile's `access.rs` policy to calls, including screenshots and resource reads. Changing modes
+cancels outstanding calls. Recent activity holds timing, tool names and outcomes in memory.
+
+The page registers tool definitions and runs calls against the same `Store`, `Transport` and `Engine`
+as the desktop. `src/agent/index.js` validates arguments and propagates cancellation. `revision.js`
+checks the actual project and sample bank so an edit made during a drag counts even before an
+event fires. `edits.js` runs batches on a draft and checks the revision again before publishing
+one undo step. `render_audio` reuses the offline renderer, measures the result and can send a short
+stereo WAV in a separate content block. See the [agent guide](AGENTS.md).
 
 `src/agent/music/` is the music knowledge the producer tools stand on, as pure functions (no audio, no DOM):
 `theory.js` (keys, scales, chord symbols and roman numerals, voice-led voicings, a seeded PRNG), `styles.js` (12
@@ -166,6 +180,7 @@ and writes a channel's part). Every generated note is fitted inside its pattern,
 - `test/music-*.test.mjs` — theory, generators (every style: in key, in range, on the chord roots, deterministic) and the critic.
 - `test/agent-*.test.mjs`, `test/mcp-server.test.mjs` — the agent tools (real Store, stub engine) and the MCP server
   (checked with the official MCP client). `scripts/e2e-mcp.mjs` drives the real app through MCP.
-- `test/e2e/*.js` — run inside the real app via `scripts/e2e.mjs`: `smoke.js` (playback levels, effects, sends,
-  automation, audio clips, save/load, offline render) and `voices.js` (every drum voice and preset rendered offline:
-  audible, finite, in tune).
+- `test/e2e/*.js` runs in the desktop WebView. Use `npm run test:e2e -- playlist follow` to filter by
+  filename. Every script gets a private app profile. A `// @relaunch` line starts a new process on
+  that profile for persistence checks. The harness supplies a virtual audio input. Tests cover UI
+  gestures, accessibility, project recovery, scheduling, DSP, recording, export and MCP controls.

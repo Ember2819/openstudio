@@ -1,20 +1,32 @@
 # OpenStudio
 
-An open-source, pattern-based digital audio workstation for the desktop — a familiar step-sequencer /
-piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio API**. The interface is plain ES modules, with no bundler.
+Make music on the desktop with a step sequencer, Piano roll, Playlist and Mixer.
+OpenStudio is an open-source DAW built with Tauri, plain JavaScript modules and the Web Audio API.
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![OpenStudio](docs/screenshot.png)
 
-> **Stable and current: [v2.1.0](https://github.com/Ember2819/openstudio/releases/tag/v2.1.0)** — ready-made
-> packages for Windows, macOS and Linux (`.exe`, `.dmg`, `.AppImage`, `.deb` and `.rpm`) on the
-> [releases page](https://github.com/Ember2819/openstudio/releases). See [what's new](CHANGELOG.md).
+> [Download v2.1.0](https://github.com/Ember2819/openstudio/releases/tag/v2.1.0) for Windows, macOS or Linux.
+> The screenshots and instructions below cover the development version. See the
+> [unreleased changes](CHANGELOG.md#unreleased) or [run it from source](#getting-started).
+
+## Try the demo
+
+1. Choose **File → Open demo project**, then press **Space**. **Song** plays the arrangement.
+   Switch to **Pattern** to loop the selected part.
+2. Pick **Chords** in the Playlist. Click the note preview beside **Electric Piano** in the rack
+   to open its Piano roll. Drag a note, listen, then undo with **Ctrl+Z**.
+3. Press **F9** and select **Keys** to see the effects on that insert. Click the name of an effect to edit it.
+4. Use **Ctrl+K** to find a command or part by name. **F1** opens the shortcut list.
+
+[Handy keys](#handy-keys) · [Screenshots](#screenshots) · [Agents](#agents-mcp) · [Development](#development) · [Limitations](#limitations)
 
 ## Features
 
-**Sound**
+### Sound
+
 - 261 General MIDI instruments and 13 drum kits (TR-808/909, Electronic, Jazz, Orchestral, …) from the
   [GeneralUser GS](assets/CREDITS.md) SoundFont, played by a built-in sampler engine (velocity, loops, envelopes,
   filters, vibrato, hi-hat choke).
@@ -61,7 +73,8 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   settings initially. Click **Linked controls** to give the selected band its own threshold, ratio,
   knee, attack and release, starting from the current settings. Its meter shows the gain reduction.
 
-**Workflow**
+### Workflow
+
 - **Open FL Studio projects** with File → Open or drop an `.flp` or zipped project onto the workspace.
   Choose the project and arrangement when there are several. Patterns, clips, groups, markers, channels
   and mixer routing transfer. Zipped projects use their included samples. For loose `.flp` files use
@@ -154,7 +167,8 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Recover played notes** from Tools or the Record menu, even if you forgot to arm recording.
   Choose a phrase or the last 2, 5, 10, 20 or 30 minutes. Filter to one instrument or keep all parts,
   listen and recover a new pattern, or layer on or append to the current pattern. The score log holds
-  up to 50,000 played notes in memory and clears on project changes or exit. Turn it off under Tools.
+  up to 50,000 played notes in memory and clears on project changes or exit. It is on by default.
+  Turn it off under **Tools**. It only captures musical input, with no microphone audio or device names.
   Recovery uses the current project tempo and includes MIDI sustain.
 - **Compare takes** with **Shift+T** on a loop recording. Use ↑ and ↓ to change passes, Space to listen, or
   **Hear current edit** to compare at the same position. Drag across a waveform, type bar and step positions
@@ -169,7 +183,9 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   full samples by default or audition as you navigate. Click the pencil to edit a copy before importing.
 - **Accessibility & remappable shortcuts** — knobs, faders and menus are focusable sliders that screen readers announce
   with their value, every dialog is reachable from the keyboard, the system's "reduce motion" setting turns animations
-  off, and **Settings → Keys** lets you add, remove or reset the keys of any command (with clash detection).
+  off, and **Settings → Keys** lets you customize app shortcuts. Press **Ctrl+F** there to search
+  by name or key, then **↓** to reach the first result. Click **+** and press a key combination to
+  assign it. Press **Esc** or leave the button to cancel. Conflicts appear alongside affected commands.
 - **Export** a song, pattern or range to WAV (16/24-bit PCM or 32-bit float), FLAC (16/24-bit), MP3 (128–320 kbps) or separate mixer stems. Drag across the overview to trim a selection, then leave, cut or wrap its release. MIDI export is available from Quick export.
 - **Projects** use `.osp` files with recent files and undo/redo. OpenStudio checks unsaved work every
   30 seconds for crash recovery. If you close the recovery prompt, reopen it from **File → Project backups**.
@@ -183,13 +199,14 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
   In **Settings → Agents**, copy the connection details, review recent activity, allow edits, restrict
   access to inspection and mix measurements, or pause tool calls and live resources.
 
-**Desktop**
+### Desktop
+
 - **Theming** — 13 preset themes (including the new Studio default and three light themes), 10 accent palettes and custom colours in a Settings drawer
   (gear button, <kbd>Ctrl</kbd>+<kbd>,</kbd>); 8 preset wallpapers, gradients, solid colours or your own image (with fit,
   dim and blur), plus **Theme from wallpaper**, which builds a matching theme from an image's colours.
 - **Tiling or floating layout** — niri-style tiling (**Alt+T**): windows tile in columns on a sideways-scrolling strip,
   the window you're working in grows to fit and the others make room; every binding, the gaps, centre-focus and each
-  window's preferred shape are configurable in **Settings → Windows & keys**. The default workspace fits the rack
+  window's preferred shape are configurable in **Settings → Windows**. The default workspace fits the rack
   above the Playlist until you move or resize either window. Existing layouts are preserved. Use **View → Reset window
   layout** to try the new arrangement.
 - **In-app updates** — **Help → Check for updates…** finds the newest GitHub release and installs it in one click, with
@@ -208,7 +225,15 @@ sends and stereo meters.
 
 **Piano roll** — paint notes, edit a chord voice in the event lane and fit a selection to the window.
 
-![Piano roll](docs/piano-roll.png)
+![Piano roll with C major highlighted and the velocity lane open](docs/piano-roll.png)
+
+**Parametric EQ** — drag a band in the response graph, audition it in isolation or switch between A and B.
+
+![Live spectrum with the fourth band selected in the seven-band EQ](docs/equalizer.png)
+
+<details>
+<summary>More screenshots of themes, tiling and the Browser</summary>
+
 
 **Theming** — pick a preset theme, accent and colours, and match the whole UI to your wallpaper in one click.
 
@@ -221,6 +246,8 @@ sends and stereo meters.
 **Browser & wallpapers** — browse instruments, drum kits and project content beside the wallpaper picker.
 
 ![Browser and wallpaper picker](docs/browser-and-wallpaper-picker.png)
+
+</details>
 
 ## Getting started
 
@@ -241,14 +268,15 @@ macOS needs the Xcode command line tools (`xcode-select --install`); Windows nee
 Windows 11 and of up-to-date Windows 10).
 
 ```bash
-git clone <this repository>
+git clone https://github.com/Ember2819/openstudio.git
 cd openstudio
 npm start
 ```
 
-That's it. Before launching, `npm start` installs the npm dependencies and the ~31 MB checksum-verified GeneralUser GS instrument bank if they are missing, and names any system library you still need (the `prestart` hook in `scripts/ensure.mjs`). The first start compiles the native side, which takes some minutes; after that only what changed is compiled. On a machine without Node.js or Rust, run `./start.sh` instead: it installs those and the libraries first (apt, dnf, pacman or Homebrew), then starts the app.
-
-Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and <kbd>F1</kbd> for shortcuts.
+The first launch fetches the npm dependencies and the checksum-verified GeneralUser GS instrument
+bank (about 31 MB), then compiles the native app. Later launches reuse the build. The
+`scripts/ensure.mjs` prestart hook reports missing libraries. On systems with apt, dnf, pacman or
+Homebrew, `./start.sh` can install the prerequisites. Once the app opens, [try the demo](#try-the-demo).
 
 ### Handy keys
 
@@ -271,39 +299,22 @@ Then choose **File → Open demo project**, press <kbd>Space</kbd> to play, and 
 
 ## Agents (MCP)
 
-OpenStudio serves the Model Context Protocol on `http://127.0.0.1:6736/mcp` while it runs (this computer only;
-`--no-mcp` turns it off), so an AI agent can compose, arrange, mix and export in the open app while you watch.
+OpenStudio has a local [Model Context Protocol](https://modelcontextprotocol.io) server. It follows
+the project you have open. **Edit** is the default. Local clients can change your song, capture the
+window and read or write files. The server has no login. Use trusted clients only.
 
-**Quick setup:** download the OpenStudio app from the [releases page](https://github.com/Ember2819/openstudio/releases),
-then copy this prompt into your coding agent (Claude Code, Codex, OpenCode, Antigravity, Pi, Cursor, …) and it will connect itself:
+1. Open **Settings → Agents**. Choose **Inspect** for project reads and mix measurements, or **Edit**
+   for changes, playback and file operations.
+2. Select your client and click **Copy quickstart**. For manual setup, use **Copy URL** to add
+   `openstudio` as a Streamable HTTP server. The default is `http://127.0.0.1:6736/mcp`.
+3. Ask the client to read `get_project` and summarize your current selection. The MCP button in the
+   toolbar opens recent activity and access controls.
+4. For edits, ask for an `apply_edits` preview before committing the batch in one undo step.
+   File writes stay on disk after undo.
 
-````text
-Set up OpenStudio (an open-source DAW) so you can work on music projects in it through its built-in MCP server.
-
-1. Find the OpenStudio app I downloaded (look in Downloads and the usual app locations: OpenStudio-*.exe,
-   OpenStudio-*.AppImage, OpenStudio.app) and launch it. If you can't find it, ask me where it is. Linux AppImages
-   may need `chmod +x` first. Leave it running.
-2. Check that http://127.0.0.1:6736/mcp is up: POST a JSON-RPC `ping` to it. If the port is busy, the app prints
-   `[mcp] listening on <url>` on start-up; use that URL instead.
-3. Register it as an MCP server named "openstudio" (Streamable HTTP, no auth) in whichever way YOUR client supports.
-   For Claude Code: `claude mcp add --transport http openstudio http://127.0.0.1:6736/mcp`. For OpenCode: add
-   `"mcp": { "openstudio": { "type": "remote", "url": "http://127.0.0.1:6736/mcp", "enabled": true } }` to
-   `~/.config/opencode/opencode.json` and restart it. For Codex: `codex mcp add openstudio --url http://127.0.0.1:6736/mcp`.
-   For Pi: `pi mcp add openstudio --url http://127.0.0.1:6736/mcp`. For Antigravity: add
-   `"mcpServers": { "openstudio": { "serverUrl": "http://127.0.0.1:6736/mcp" } }` to `~/.gemini/config/mcp_config.json`
-   (it needs `serverUrl`, not `url`) and refresh its MCP servers. For other clients with a JSON
-   config: `{ "mcpServers": { "openstudio": { "url": "http://127.0.0.1:6736/mcp" } } }`. If your client only
-   supports stdio MCP servers, use the bridge in the OpenStudio repo instead:
-   `node scripts/mcp-stdio.mjs --launch` (clone https://github.com/Ember2819/openstudio if needed).
-4. Reload or restart yourself if your client needs that to pick up new MCP servers, then confirm the `openstudio`
-   tools are available (e.g. call `get_project`).
-5. Read https://github.com/Ember2819/openstudio/blob/main/docs/AGENTS.md for the tool list and conventions
-   (there are 16 steps per bar in 4/4 and MIDI 60 is C5). Use `render_audio` for mix measurements.
-   Its optional `audioPreview` sends a short stereo WAV to clients with audio support.
-6. Tell me when it works, then ask what I'd like to make. Don't overwrite my unsaved work.
-````
-
-More setup options, the tool list and the security model are in [docs/AGENTS.md](docs/AGENTS.md).
+**Paused** blocks tool calls and live project reads. Launch with `--no-mcp` to disable the listener.
+See the [agent guide](docs/AGENTS.md) for client commands, the stdio bridge, project resources,
+review prompts, tool examples and access details.
 
 ## Development
 
@@ -321,10 +332,13 @@ For a tour of the code read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Limitations
 
-Plugin (VST/CLAP) hosting, plugin settings and automation clips in imported FL Studio projects, and many of the
-commercial DAWs' bundled instruments and effects are not implemented. OpenStudio is an independent project and is not
-affiliated with, endorsed by, or derived from any commercial DAW; product names mentioned in this repository belong to
-their respective owners.
+- There is no VST or CLAP host. FL Studio import uses built-in instruments for unavailable sounds.
+  Plugin settings and automation clips remain in the source project. Later meter changes appear as
+  markers. Keep the original project and save the import separately as `.osp`.
+- Zipped imports support up to 10,000 entries, a 1 GiB archive, a 128 MiB project inside it and
+  512 MiB of referenced audio before decoding. For larger packages, extract the files first and use
+  **File → Open** on the loose `.flp`.
+- OpenStudio is an independent project. Product names belong to their respective owners.
 
 ## Contributing
 

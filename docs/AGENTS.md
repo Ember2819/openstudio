@@ -10,7 +10,10 @@ or replacing a project starts a new history.
 
 ## Connect
 
-Start OpenStudio (`npm start`). It listens on `http://127.0.0.1:6736/mcp` (Streamable HTTP, this computer only).
+Start OpenStudio (`npm start`). **Settings → Agents** shows the active URL and offers **Copy quickstart**
+for each supported client. The examples here use the default `http://127.0.0.1:6736/mcp` (Streamable HTTP).
+Local clients have **Edit** access by default, including file tools. For measurements and queries only,
+select **Inspect** before connecting.
 
 **Claude Code**
 ```bash
@@ -769,11 +772,12 @@ project files and export audio anywhere you can write. Use `--no-mcp` if that is
         (JSON-RPC)      (protocol)        (native side)           (tool definitions)        (the app itself)
 ```
 
-- `src-tauri/src/mcp/server.rs` — stateless Streamable HTTP implementation of MCP (initialize, ping, tools).
-- `src-tauri/src/mcp/bridge.rs` — wires the server to the window: the page registers its tools, the native side forwards
-  calls, adds `screenshot`, and provides path-based file access in place of the human file dialogs.
-- `src/agent/` — the tools. One file per area in `src/agent/tools/`; `schema.js` validates arguments;
-  `analysis.js` powers `render_audio`.
+- `src-tauri/src/mcp/server.rs` handles stateless Streamable HTTP and JSON-RPC.
+- `src-tauri/src/mcp/context.rs` resolves resource URIs and builds the review prompts.
+- `src-tauri/src/mcp/bridge.rs` forwards requests to the page, records recent activity and adds the
+  native screenshot tool. `access.rs` defines which operations each mode allows.
+- `src/agent/tools/` groups the page's tools by area. `schema.js` validates arguments, `edits.js`
+  previews and applies batches, and `analysis.js` measures rendered audio.
 
 ### Roles
 
@@ -796,4 +800,8 @@ Add an entry to the `tools` array of the matching file in `src/agent/tools/`:
 
 Wrap mutations in `edit()` (one undo step, rolled back on error), resolve and validate every reference *before*
 changing anything, emit the same store events the UI would, and return compact JSON. Cover it in
-`test/agent-tools.test.mjs` (headless, with the real Store) and run `npm run test:e2e:mcp` for the real thing.
+`test/agent-tools.test.mjs` with the real Store. New tools require Edit mode by default. To make a
+project query available in Inspect, review its data and side effects, add it to `Access::check` in
+`access.rs` and cover accepted and rejected requests in native tests. The MCP annotations describe
+tool behavior to clients. The native allowlist enforces the access mode. Run `npm run test:e2e:mcp`
+to check the complete path with the official client.
