@@ -23,6 +23,18 @@
   ok('all demo tracks and bars fit at minimum window size',
     startHeight * 4 <= grid.clientHeight && startScale * 128 < width && startScale * 128 > width - 20);
   ok('track labels and canvas share the same origin', near(q('.pl-head').getBoundingClientRect().top, grid.getBoundingClientRect().top));
+  q('.pl-pat.selected').focus();
+  const next = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  next();
+  ok('picker selection follows the arrow keys', document.activeElement === q('.pl-pat.selected') && s.currentPattern.name === 'Bassline');
+  q('.pl-picker-toggle').click();
+  await settle();
+  ok('hiding the pattern picker returns its space to the ruler', grid.clientWidth > width + 100 &&
+    q('.pl-selpat').textContent === 'Bassline' && q('.pl-selpat').offsetWidth && q('.pr-toolbar').scrollWidth <= q('.pr-toolbar').clientWidth + 1);
+  q('.pl-picker-toggle').click();
+  await settle();
+  ok('showing the picker keeps the selected pattern in view', q('.pl-pat.selected').textContent === 'Bassline' &&
+    q('.pl-pat.selected').getBoundingClientRect().bottom <= q('.pl-picker').getBoundingClientRect().bottom);
   a.transport.seek(64);
   await settle();
   const playX = () => q('.pr-playhead').getBoundingClientRect().left + 1 - grid.getBoundingClientRect().left;

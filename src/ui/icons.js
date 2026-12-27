@@ -50,6 +50,7 @@ const ICONS = {
   keys: L('<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M5.3 13V9M8 13V9M10.7 13V9M5.3 3v4M10.7 3v4"/>'),
   channelrack: L('<rect x="2" y="2.5" width="3" height="3" rx=".7"/><rect x="6.5" y="2.5" width="3" height="3" rx=".7"/><rect x="11" y="2.5" width="3" height="3" rx=".7"/><rect x="2" y="6.5" width="3" height="3" rx=".7"/><rect x="6.5" y="6.5" width="3" height="3" rx=".7"/><rect x="11" y="6.5" width="3" height="3" rx=".7"/><rect x="2" y="10.5" width="3" height="3" rx=".7"/><rect x="6.5" y="10.5" width="3" height="3" rx=".7"/><rect x="11" y="10.5" width="3" height="3" rx=".7"/>'),
   pianoroll: L('<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M6 2v12"/><path d="M8.5 5.5h3M7.5 8.5h4.5M8.5 11.5h2.5"/>'),
+  sidebar: L('<rect x="1.7" y="2.5" width="12.6" height="11" rx="1.4"/><path d="M6 3v10"/>'),
   playlist: L('<rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M2 6h12M2 10h12M6 6v8"/>'),
   mixer: L('<path d="M4 2.5v11M8 2.5v11M12 2.5v11"/><rect x="2.5" y="9" width="3" height="2.2" rx=".6" fill="currentColor"/><rect x="6.5" y="4.3" width="3" height="2.2" rx=".6" fill="currentColor"/><rect x="10.5" y="7" width="3" height="2.2" rx=".6" fill="currentColor"/>'),
   browser: L('<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/>'),

@@ -83,19 +83,33 @@ export function createPlaylist(app) {
   const heightButton = h('button', { class: 'pl-corner', 'data-hint': 'Track height · Alt+wheel over a track',
     onClick: () => showMenuBelow(heightButton, [['Automatic', null], ['Compact', 36], ['Standard', 56], ['Large', 80], ['Extra large', 120]]
       .map(([label, height]) => ({ label, checked: manualHeight === height, action: () => resizeTracks(height) }))) }, 'Tracks', icon('height'));
-  const selPatLabel = h('span', {}, '');
-  const selPat = h('div', { class: 'pl-selpat', 'data-hint': 'The selected pattern is placed when you click with the draw tool' }, icon('pattern'), selPatLabel);
+  const pickerToggle = h('button', {
+    class: 'tbtn pl-picker-toggle', 'aria-controls': 'playlist-patterns', 'aria-label': 'Pattern picker',
+    onClick: () => {
+      setPicker(picker.hidden);
+      try { localStorage.setItem('openstudio.playlistPicker', picker.hidden ? 'hide' : 'show'); } catch { /* temporary session */ }
+    },
+  }, icon('sidebar'));
+  const selPatLabel = h('span');
+  const selPat = h('button', {
+    class: 'pl-selpat', 'data-hint': 'Pattern for drawing and painting', 'aria-haspopup': 'menu',
+    onClick: () => showMenuBelow(selPat, store.project.patterns.map((p) => ({
+      label: p.name, swatch: p.color, checked: p === store.currentPattern, action: () => store.selectPattern(p.id),
+    }))),
+  }, icon('pattern'), selPatLabel, icon('chevronDown'));
+  const selectionStatus = h('span', { class: 'pl-selection', role: 'status' });
 
   const toolbar = h('div', { class: 'pr-toolbar' },
+    pickerToggle,
+    h('div', { class: 'pr-sep' }),
     h('div', { class: 'tb-group pl-tools', role: 'group', 'aria-label': 'Playlist tools' }, toolBtns),
     h('div', { class: 'pr-sep' }),
     createSnapSelect(app),
-    h('div', { class: 'pr-sep' }),
-    selPat,
+    selPat, selectionStatus,
     h('div', { class: 'tb-flex' }),
     h('div', { class: 'tb-group pl-zoom' }, zoomOut, fit, zoomIn));
 
-  const picker = h('div', { class: 'pl-picker' });
+  const picker = h('div', { class: 'pl-picker', id: 'playlist-patterns', role: 'group', 'aria-label': 'Pattern picker' });
   const headsInner = h('div', { class: 'pl-heads-inner' });
   const heads = h('div', { class: 'pl-heads' }, headsInner);
   const cRuler = h('canvas', { class: 'pl-ruler' });
@@ -207,13 +221,45 @@ export function createPlaylist(app) {
   // ---------------------------------------------------------------- picker
   const pickerItems = new Map();
   let picked;
+  function setPicker(show) {
+    picker.hidden = !show;
+    main.classList.toggle('hide-picker', !show);
+    selPat.hidden = show;
+    pickerToggle.setAttribute('aria-expanded', String(show));
+    pickerToggle.dataset.hint = show ? 'Hide pattern picker' : 'Show pattern picker';
+    if (show) revealPattern();
+  }
+  function revealPattern() {
+    const item = pickerItems.get(picked);
+    if (!item || !picker.clientHeight) return;
+    const top = item.offsetTop, bottom = top + item.offsetHeight;
+    if (top - RULER_H < picker.scrollTop) picker.scrollTop = top - RULER_H;
+    else if (bottom > picker.scrollTop + picker.clientHeight) picker.scrollTop = bottom - picker.clientHeight;
+  }
+  let showPicker = true;
+  try { showPicker = localStorage.getItem('openstudio.playlistPicker') !== 'hide'; } catch { /* temporary session */ }
+  setPicker(showPicker);
+  picker.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey || !e.target.closest('.pl-pat')) return;
+    const list = store.project.patterns;
+    const i = list.indexOf(store.currentPattern);
+    const next = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: list.length - 1 }[e.key];
+    if (next == null && e.key !== 'F2') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'F2') { app.actions.renamePattern(picked); return; }
+    store.selectPattern(list[clamp(next, 0, list.length - 1)].id);
+    pickerItems.get(picked)?.focus({ preventScroll: true });
+  });
   function buildPicker() {
     pickerItems.clear();
     picked = null;
-    picker.replaceChildren(h('div', { class: 'pl-picker-title' }, 'Patterns'));
+    const add = h('button', { class: 'pl-pat-add', 'data-hint': 'New pattern', onClick: () => store.addPattern() }, icon('plus'));
+    picker.replaceChildren(h('div', { class: 'pl-picker-title' }, 'Patterns', add));
     for (const p of store.project.patterns) {
-      const item = h('div', { class: 'pl-pat', draggable: true, style: { '--pc': p.color }, 'data-hint': 'Click to select · drag onto the playlist · right-click for options' },
-        h('span', { class: 'pl-pat-chip' }), h('span', { class: 'pl-pat-name' }, p.name));
+      const item = h('button', { class: 'pl-pat', draggable: true, tabIndex: -1, 'aria-pressed': 'false', style: { '--pc': p.color },
+        'data-hint': `${p.name} · Drag to arrange · Double-click to rename · Right-click for options` },
+      icon('pattern'), h('span', { class: 'pl-pat-name' }, p.name));
       item.addEventListener('click', () => store.selectPattern(p.id));
       item.addEventListener('dblclick', () => app.actions.renamePattern(p.id));
       item.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/openstudio-pattern', String(p.id)); e.dataTransfer.effectAllowed = 'copy'; });
@@ -229,16 +275,26 @@ export function createPlaylist(app) {
       pickerItems.set(p.id, item);
       picker.append(item);
     }
-    picker.append(h('button', { class: 'pl-pat-add', 'data-hint': 'New pattern', onClick: () => store.addPattern() }, icon('plus')));
     refreshPicker();
   }
 
   function refreshPicker() {
     if (picked === store.project.selected.pattern) return;
-    pickerItems.get(picked)?.classList.remove('selected');
+    const old = pickerItems.get(picked);
+    if (old) {
+      old.classList.remove('selected');
+      old.tabIndex = -1;
+      old.setAttribute('aria-pressed', 'false');
+    }
     const cur = store.currentPattern;
     picked = cur.id;
-    pickerItems.get(picked)?.classList.add('selected');
+    const item = pickerItems.get(picked);
+    if (item) {
+      item.classList.add('selected');
+      item.tabIndex = 0;
+      item.setAttribute('aria-pressed', 'true');
+      revealPattern();
+    }
     selPatLabel.textContent = cur.name;
     selPat.style.setProperty('--pc', cur.color);
   }
@@ -252,6 +308,9 @@ export function createPlaylist(app) {
 
   function draw() {
     if (!sizes.gw) return;
+    const count = S.selection.size;
+    const selected = count ? `${count} clip${count === 1 ? '' : 's'} selected` : '';
+    if (selected !== selectionStatus.textContent) selectionStatus.textContent = selected;
     drawGrid();
     drawRuler();
     positionHeaders();
@@ -1215,7 +1274,7 @@ export function createPlaylist(app) {
   store.on('selection', refreshPicker);
   transport.on('change', invalidate);
   app.on('snap', invalidate);
-  win.on('show', () => { layout(); invalidate(); });
+  win.on('show', () => { layout(); revealPattern(); invalidate(); });
   trackHeaders.refresh();
   buildPicker();
 
