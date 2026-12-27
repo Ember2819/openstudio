@@ -1,4 +1,5 @@
 import { h, COLORS, clamp } from '../util.js';
+import { noteStep } from '../stepedit.js';
 import { MAX_EDIT_NOTES } from '../notetools.js';
 import { messageDialog } from './dialog.js';
 import { isAudioFile } from '../samples.js';
@@ -65,6 +66,16 @@ export function createChannelRack(app) {
   scroll.style.setProperty('--pad-gap', `${PAD_GAP}px`);
   scroll.style.setProperty('--beat-gap', `${BEAT_GAP}px`);
   let viewport = { first: 0, end: 0, group: 4, count: 0 };
+  let remember = false;
+  try { remember = localStorage.getItem('openstudio.rememberSteps') === 'true'; } catch { /* temporary session */ }
+  const options = h('button', { class: 'cr-options', 'data-hint': 'Step sequencer options' }, 'View', h('span', { class: 'caret' }, '▼'));
+  options.addEventListener('click', () => showMenuBelow(options, [
+    { label: 'Mute removed steps', checked: remember, action: () => {
+      remember = !remember;
+      try { localStorage.setItem('openstudio.rememberSteps', String(remember)); } catch { /* temporary session */ }
+    } },
+  ]));
+  win.titleExtra.prepend(options);
   const graph = installStepGraph(store, win, scroll, footer, () => viewport);
   win.titleExtra.prepend(addBtn);
 
@@ -311,11 +322,14 @@ export function createChannelRack(app) {
         row.padStates = new Uint8Array(end - first);
       }
       for (let i = first; i < end; i++) {
-        const on = row.hits.has(i) ? 1 : 0;
+        const velocity = row.hits.get(i) ?? 0;
         const local = i - first;
-        if (row.padStates[local] === on) continue;
-        row.padStates[local] = on;
-        row.pads.children[local].classList.toggle('on', on === 1);
+        if (row.padStates[local] === velocity) continue;
+        row.padStates[local] = velocity;
+        const pad = row.pads.children[local];
+        pad.classList.toggle('on', velocity > 1);
+        pad.classList.toggle('muted', velocity === 1);
+        if (velocity > 1) pad.style.setProperty('--velocity', `${velocity - 1}%`);
       }
     }
   }
@@ -343,9 +357,13 @@ export function createChannelRack(app) {
       stepsLabel.textContent = String(count);
     }
     for (const [id, row] of rowMap) {
-      row.hits ??= new Set();
+      row.hits ??= new Map();
       row.hits.clear();
-      for (const note of pat.notes[id] || []) row.hits.add(Math.floor(note.s + 1e-6));
+      for (const note of pat.notes[id] || []) {
+        const step = noteStep(note);
+        const velocity = note.m ? 1 : 1 + Math.max(1, Math.round(note.v * 100));
+        if (velocity > (row.hits.get(step) || 0)) row.hits.set(step, velocity);
+      }
     }
     renderPads();
     graph.refresh();
@@ -362,42 +380,52 @@ export function createChannelRack(app) {
   // paint behaviour
   let paint = null;
   const stopPaint = () => { paint = null; };
+  function paintRange(gesture, to) {
+    try {
+      return store.paintSteps(store.currentPattern, gesture.chId, gesture.step, to, gesture.on, {
+        remember,
+        beforeChange: () => {
+          if (!gesture.changed) store.checkpoint();
+          gesture.changed = true;
+        },
+      });
+    } catch (err) {
+      stopPaint();
+      messageDialog('Could not paint steps', err.message);
+      return false;
+    }
+  }
+
+  function toggleStep(chId, step, erase = false) {
+    const notes = store.currentPattern.notes[chId] || [];
+    const on = !erase && !notes.some((note) => noteStep(note) === step && !note.m);
+    const gesture = { chId, step, on, changed: false };
+    if (paintRange(gesture, step) && on) {
+      const hit = store.currentPattern.notes[chId].find((note) => noteStep(note) === step && !note.m);
+      if (hit) engine.preview(store.channel(chId), hit.p, hit.v, 0.25);
+    }
+    return gesture;
+  }
+
   rowsEl.addEventListener('pointerdown', (e) => {
     const pad = e.target.closest('.cr-pad');
-    if (!pad) return;
-    if (e.button !== 0 && e.button !== 2) return; // left paints, right erases, anything else does nothing
+    if (!pad || (e.button !== 0 && e.button !== 2)) return;
     e.preventDefault();
     const chId = Number(pad.closest('.cr-row').dataset.ch);
-    const ch = store.channel(chId);
     const step = Number(pad.dataset.step);
-    const pat = store.currentPattern;
-    // read the notes, not the pad's class: the class can be stale, and only a real
-    // change should cost an undo entry
-    const hasNote = (pat.notes[chId] || []).some((n) => n.s >= step - 1e-6 && n.s < step + 1 - 1e-6);
-    paint = { chId, step, id: e.pointerId, on: e.button === 2 ? false : !hasNote, changed: false };
     store.selectChannel(chId);
-    if (paint.on === hasNote) return; // e.g. erasing an empty step: nothing to do, no undo entry
-    store.checkpoint();
-    paint.changed = true;
-    store.toggleStep(pat, chId, step, paint.on);
-    if (paint.on) engine.preview(ch, ch.rootPitch ?? 60, 0.8, 0.25);
+    paint = { ...toggleStep(chId, step, e.button === 2), id: e.pointerId };
   });
-  // paint by pointer position instead of pointerover: fast drags can skip pads otherwise
+  // Paint by pointer position instead of pointerover: fast drags can skip pads otherwise.
   window.addEventListener('pointermove', (e) => {
     if (!paint || e.pointerId !== paint.id) return;
-    if (e.buttons === 0) { stopPaint(); return; } // the pointerup happened outside the window
+    if (e.buttons === 0) { stopPaint(); return; }
     const pad = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.cr-pad');
     if (!pad || Number(pad.closest('.cr-row').dataset.ch) !== paint.chId) return;
     const step = Number(pad.dataset.step);
-    const hits = rowMap.get(paint.chId)?.hits;
-    if (!hits) return;
-    for (let i = Math.min(step, paint.step); i <= Math.max(step, paint.step); i++) {
-      if (hits.has(i) === paint.on) continue;
-      if (!paint.changed) store.checkpoint();
-      paint.changed = true;
-      store.toggleStep(store.currentPattern, paint.chId, i, paint.on);
-    }
-    paint.step = step;
+    if (paint.step === step) return;
+    paintRange(paint, step);
+    if (paint) paint.step = step;
   });
   // the gesture always ends: pointerup, cancelled drags, or losing the window mid-drag
   window.addEventListener('pointerup', stopPaint);
@@ -418,6 +446,7 @@ export function createChannelRack(app) {
     }
   });
   store.on('channels', () => {
+    if (paint && !store.channel(paint.chId)) stopPaint();
     // Row handlers close over the channel object. A replacement with the same id must rebind them.
     const channels = store.project.channels;
     if (channels.length === rowMap.size && channels.every((ch, i) =>
@@ -433,6 +462,7 @@ export function createChannelRack(app) {
   store.on('notes', refreshPads);
   store.on('patterns', refreshPads);
   store.on('selection', () => {
+    if (paint && paint.chId !== store.selectedChannel?.id) stopPaint();
     if (shownPattern !== store.currentPattern) { stopPaint(); refreshPads(); }
     refreshSelection();
   });

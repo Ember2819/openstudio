@@ -1,5 +1,6 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
 import { checkClipTime, checkTimeline } from './timeline.js';
+import { paintSteps } from './stepedit.js';
 import { pruneGroups } from './playlistops.js';
 import { loadProjectData } from './projectload.js';
 import { defaultParams } from './audio/instruments.js';
@@ -419,16 +420,18 @@ export class Store extends Emitter {
   }
 
   toggleStep(pat, chId, step, on) {
-    const list = this.notesOf(pat, chId);
-    const hits = list.filter((n) => n.s >= step - 1e-6 && n.s < step + 1 - 1e-6);
-    if (on === undefined) on = hits.length === 0;
-    if (on && hits.length === 0) {
-      list.push({ p: this.channel(chId)?.rootPitch ?? ROOT_NOTE, s: step, l: 1, v: 0.78 });
-      this.normalizePattern(pat);
-    } else if (!on && hits.length) {
-      pat.notes[chId] = list.filter((n) => !hits.includes(n));
-    }
+    return this.paintSteps(pat, chId, step, step, on);
+  }
+
+  paintSteps(pat, chId, from, to, on, { remember, beforeChange } = {}) {
+    const root = this.channel(chId)?.rootPitch ?? ROOT_NOTE;
+    const list = paintSteps(pat.notes[chId] || [], from, to, on, root, remember);
+    if (!list) return false;
+    beforeChange?.();
+    pat.notes[chId] = list;
+    this.normalizePattern(pat);
     this.emit('notes');
+    return true;
   }
 
   // ---------- playlist ----------
