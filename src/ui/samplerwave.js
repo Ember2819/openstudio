@@ -175,7 +175,12 @@ export function samplerWave(app, ch, sample, setSlices) {
   function refresh() {
     queued ??= requestAnimationFrame(draw);
   }
-  const observer = new ResizeObserver(refresh);
+  // ResizeObserver already runs before paint. Queueing another frame
+  // here stretches the previous bitmap across the new dimensions.
+  const observer = new ResizeObserver(() => {
+    if (queued != null) cancelAnimationFrame(queued);
+    draw();
+  });
   observer.observe(canvas);
   return {
     canvas, refresh,

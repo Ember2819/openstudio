@@ -41,10 +41,15 @@
   ok('the upper handle trims and its knob readout follows', Math.abs(ch.params.start - 0.25) < 0.005 && parseFloat(field('start').textContent) > 24);
   wave.setPointerCapture = capture;
   win.setRect(0, 0, 460, 476);
-  await wait(150);
+  // The window transition lasts up to 220 ms by default and can span
+  // several slow WebKit frames. Assert the actual final dimensions.
+  const end = performance.now() + 3000;
+  while (win.el.offsetWidth !== 460 && performance.now() < end) await wait(20);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   ok('the backing image follows a narrow window without horizontal overflow',
-    Math.abs(wave.width - wave.clientWidth * devicePixelRatio) < 2 && win.body.scrollWidth <= win.body.clientWidth + 1,
-    [wave.width, wave.clientWidth, win.body.scrollWidth, win.body.clientWidth]);
+    win.el.offsetWidth === 460 && Math.abs(wave.width - wave.clientWidth * devicePixelRatio) < 2 &&
+    win.body.scrollWidth <= win.body.clientWidth + 1,
+    [win.el.offsetWidth, wave.width, wave.clientWidth, win.body.scrollWidth, win.body.clientWidth]);
   field('attack').click();
   const input = document.querySelector('.modal-body input[name=value]');
   input.value = '13.5';
