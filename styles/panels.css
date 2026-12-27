@@ -16,6 +16,8 @@
 .cr-pled.gap, .cr-pad.gap, .cr-bar.gap { margin-left: var(--beat-gap); }
 .cr-pled.on { background: var(--green); color: var(--green-ink); }
 
+.cr-rows:focus { outline: none; }
+.cr-rows:focus .cursor { outline: 2px solid var(--accent); outline-offset: -1px; }
 .cr-rows { min-width: max-content; padding: 3px 0; }
 .cr-row { display: flex; align-items: center; height: var(--rack-row, 35px); position: relative; }
 .cr-left-head, .cr-row .cr-left { display: grid; grid-template-columns: 14px 24px 24px 28px minmax(0, 1fr) 22px; gap: 4px; padding: 0 8px; }

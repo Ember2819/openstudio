@@ -11,6 +11,7 @@ import { overlayScrollbars } from './scrollbars.js';
 import { appearance } from '../theme.js';
 import { drawRackPreview, previewTarget, rackNotes } from './rackpreview.js';
 import { previewGrid, rackOffset, rackRange, PAD_WIDTH, PAD_GAP, BEAT_GAP } from './rackgrid.js';
+import { installRackCursor } from './rackcursor.js';
 import { installStepGraph } from './stepgraph.js';
 import { mixerRouteItems as routeMenuItems } from './routemenu.js';
 
@@ -56,7 +57,10 @@ export function createChannelRack(app) {
 
   const ledsEl = h('div', { class: 'cr-leds' });
   const header = h('div', { class: 'cr-header' }, h('div', { class: 'cr-left cr-left-head' }, ['Pan', 'Vol', 'FX', 'Channel'].map((text) => h('span', {}, text))), ledsEl);
-  const rowsEl = h('div', { class: 'cr-rows' });
+  const rowsEl = h('div', {
+    class: 'cr-rows', tabIndex: 0, role: 'grid', 'aria-label': 'Channel rack steps',
+    'aria-description': 'Use the arrow keys to move, Space to toggle a step, Enter to edit notes and Escape to return to playback shortcuts.',
+  });
   const addBtn = h('button', { class: 'cr-add', 'data-hint': 'Add channel' }, icon('plus'), 'Add channel');
   addBtn.addEventListener('click', () => showMenuBelow(addBtn, actions.channelMenuItems()));
   const footer = h('div', { class: 'cr-footer' });
@@ -188,7 +192,11 @@ export function createChannelRack(app) {
   }
 
   // FL-style rack shortcuts while the rack has focus
-  scroll.tabIndex = 0;
+  scroll.tabIndex = -1;
+  const cursor = installRackCursor({
+    grid: rowsEl, scroll, header, store, rows: rowMap, viewport: () => viewport,
+    resizeGrid, toggleStep, openRoll,
+  });
   scroll.addEventListener('keydown', (e) => {
     const ch = store.selectedChannel;
     if (!ch) return;
@@ -196,11 +204,12 @@ export function createChannelRack(app) {
     if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault(); e.stopPropagation();
       store.moveChannel(ch.id, e.key === 'ArrowUp' ? -1 : 1);
+      cursor.reveal();
     } else if (!e.altKey && !ctrl && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault(); e.stopPropagation();
       const list = store.project.channels;
       const i = list.indexOf(ch) + (e.key === 'ArrowUp' ? -1 : 1);
-      if (list[i]) store.selectChannel(list[i].id);
+      if (list[i]) { store.selectChannel(list[i].id); cursor.reveal(); }
     } else if (ctrl && e.key.toLowerCase() === 'l') {
       e.preventDefault(); e.stopPropagation();
       routeToFree(ch);
@@ -274,9 +283,11 @@ export function createChannelRack(app) {
 
     const edit = h('button', { class: 'cr-edit', 'data-hint': 'Open piano roll · F7' }, icon('pianoroll'));
     edit.addEventListener('click', () => openRoll(ch));
-    const left = h('div', { class: 'cr-left' }, led, pan, vol, mix, name, edit);
-    const pads = h('div', { class: 'cr-pads' });
-    const preview = h('button', { class: 'cr-preview', 'data-hint': 'Open the piano roll at this position' }, h('canvas'));
+    const controls = [led, pan, vol, mix, name, edit];
+    for (const el of controls) el.tabIndex = -1;
+    const left = h('div', { class: 'cr-left', role: 'rowheader' }, controls);
+    const pads = h('div', { class: 'cr-pads', role: 'presentation' });
+    const preview = h('button', { class: 'cr-preview', role: 'gridcell', id: `rack-preview-${ch.id}`, tabIndex: -1, 'aria-colindex': 2, 'data-hint': 'Open the piano roll at this position' }, h('canvas'));
     const jump = (e) => {
       e.preventDefault();
       if (e.type === 'click' && e.detail === 0) return openRoll(ch); // keyboard
@@ -286,9 +297,9 @@ export function createChannelRack(app) {
     };
     preview.addEventListener('click', jump);
     preview.addEventListener('contextmenu', jump);
-    const row = h('div', { class: 'cr-row', dataset: { ch: ch.id } }, left, pads);
+    const row = h('div', { class: 'cr-row', role: 'row', dataset: { ch: ch.id } }, left, pads);
     row.style.setProperty('--ch-color', ch.color);
-    return { row, pads, preview, edit, name, nameTxt, nameIco, led, pan, vol, mix, ch, iconType: channelIcon(ch) };
+    return { row, pads, controls, preview, edit, name, nameTxt, nameIco, led, pan, vol, mix, ch, iconType: channelIcon(ch) };
   }
 
   /** Update the existing rows in place for changes that keep the channel list itself unchanged. */
@@ -327,8 +338,10 @@ export function createChannelRack(app) {
   function rebuild() {
     rowsEl.replaceChildren();
     rowMap.clear();
+    rowsEl.setAttribute('aria-rowcount', store.project.channels.length);
     for (const ch of store.project.channels) {
       const r = buildRow(ch);
+      r.row.setAttribute('aria-rowindex', rowMap.size + 1);
       r.padKey = null;
       r.padStates = null;
       rowMap.set(ch.id, r);
@@ -362,6 +375,7 @@ export function createChannelRack(app) {
     }
     if (scroll.dataset.range !== `${key}:${count}`) {
       scroll.dataset.range = `${key}:${count}`;
+      rowsEl.setAttribute('aria-colcount', count + 1);
       scroll.classList.toggle('short', count <= 32);
       scroll.classList.toggle('windowed', first !== 0 || end !== count);
       scroll.style.setProperty('--steps-width', `${rackOffset(count, group) - PAD_GAP + 12}px`);
@@ -373,7 +387,10 @@ export function createChannelRack(app) {
         const pads = document.createDocumentFragment();
         for (let i = first; i < end; i++) {
           const cls = `cr-pad g${Math.floor(i / group) % 2}${i % group === 0 && i ? ' gap' : ''}`;
-          pads.append(h('div', { class: cls, dataset: { step: i } }));
+          pads.append(h('div', {
+            class: cls, dataset: { step: i }, role: 'gridcell', id: `rack-${row.ch.id}-${i}`, 'aria-colindex': i + 2,
+            'aria-label': `Step ${i + 1}, off`, 'aria-selected': 'false',
+          }));
         }
         row.pads.replaceChildren(pads, row.preview);
         row.padKey = key;
@@ -382,6 +399,11 @@ export function createChannelRack(app) {
       const mode = channelViews.get(row.ch) ?? view;
       const preview = mode === 'preview' || (mode === 'auto' && row.data.melodic);
       row.preview.hidden = !preview;
+      row.preview.setAttribute('aria-colspan', count);
+      row.led.setAttribute('aria-label', `${row.ch.name} enabled${row.ch.solo ? ', solo' : ''}`);
+      row.mix.setAttribute('aria-label', `Route ${row.ch.name}, ${row.ch.mixer ? 'insert ' + row.ch.mixer : 'master'}`);
+      row.pan.setAttribute('aria-label', `${row.ch.name} pan`);
+      row.vol.setAttribute('aria-label', `${row.ch.name} volume`);
       row.pads.classList.toggle('show-preview', preview);
       row.preview.setAttribute('aria-label', `${row.ch.name}, ${row.data.notes.length} notes, open piano roll`);
       row.edit.setAttribute('aria-label', `Open ${row.ch.name} in piano roll`);
@@ -391,12 +413,16 @@ export function createChannelRack(app) {
         if (row.padStates[local] === velocity) continue;
         row.padStates[local] = velocity;
         const pad = row.pads.children[local];
+        const state = velocity > 1 ? `velocity ${velocity - 1}%` : velocity ? 'muted' : 'off';
+        pad.setAttribute('aria-label', `Step ${i + 1}, ${state}`);
+        pad.setAttribute('aria-selected', String(velocity > 1));
         pad.classList.toggle('on', velocity > 1);
         pad.classList.toggle('muted', velocity === 1);
         if (velocity > 1) pad.style.setProperty('--velocity', `${velocity - 1}%`);
       }
     }
     refreshPreviews();
+    cursor.refresh();
   }
 
   function resizeGrid() {
@@ -431,8 +457,13 @@ export function createChannelRack(app) {
   function refreshSelection() {
     const sel = store.project.selected.channel;
     if (sel === lastSel) return;
-    if (lastSel != null) rowMap.get(lastSel)?.row.classList.remove('selected');
-    rowMap.get(sel)?.row.classList.add('selected');
+    for (const id of [lastSel, sel]) {
+      const r = rowMap.get(id);
+      if (!r) continue;
+      r.row.classList.toggle('selected', id === sel);
+      for (const control of r.controls) control.tabIndex = id === sel ? 0 : -1;
+    }
+    cursor.refresh();
     lastSel = sel;
   }
 
@@ -473,6 +504,7 @@ export function createChannelRack(app) {
     const chId = Number(pad.closest('.cr-row').dataset.ch);
     const step = Number(pad.dataset.step);
     store.selectChannel(chId);
+    cursor.setStep(step);
     paint = { ...toggleStep(chId, step, e.button === 2), id: e.pointerId };
   });
   // Paint by pointer position instead of pointerover: fast drags can skip pads otherwise.
@@ -484,7 +516,7 @@ export function createChannelRack(app) {
     const step = Number(pad.dataset.step);
     if (paint.step === step) return;
     paintRange(paint, step);
-    if (paint) paint.step = step;
+    if (paint) { paint.step = step; cursor.setStep(step); }
   });
   // the gesture always ends: pointerup, cancelled drags, or losing the window mid-drag
   window.addEventListener('pointerup', stopPaint);

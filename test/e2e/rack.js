@@ -59,5 +59,28 @@
   ok('fast step drag fills skipped pads with one undo frame', row(kick).querySelectorAll('.cr-pad.on').length === 10 && store.undoStack.length === history + 1);
   store.undo();
   ok('undo reverses one gesture', row(kick).querySelectorAll('.cr-pad.on').length === 4);
+  const grid = q('.cr-rows');
+  const key = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', { key, code: key === ' ' ? 'Space' : key, bubbles: true, cancelable: true }));
+  const active = () => document.getElementById(grid.getAttribute('aria-activedescendant'));
+  store.currentPattern.bars = 256;
+  store.emit('notes');
+  grid.focus();
+  key(grid, 'End');
+  key(grid, 'ArrowDown');
+  const target = active();
+  const r = target.getBoundingClientRect();
+  ok('keyboard reaches step 4096 on the next channel without thousands of tab stops', target.dataset.step === '4095' &&
+    target.closest('.cr-row') === row(store.project.channels[1]) && r.right <= q('.cr-scroll').getBoundingClientRect().right &&
+    grid.querySelectorAll('button:not([tabindex="-1"])').length <= 4);
+  key(grid, ' ');
+  ok('space edits the focused pad without starting transport', target.classList.contains('on') && !a.transport.playing &&
+    target.getAttribute('aria-selected') === 'true' && target.getAttribute('aria-label').includes('78%'));
+  key(grid, 'Delete');
+  key(grid, 'PageUp');
+  ok('delete and beat navigation work in the virtualized grid', !target.classList.contains('on') && active().dataset.step === '4091');
+  key(grid, 'Home');
+  ok('Home brings the first column back into view', active().dataset.step === '0' && q('.cr-scroll').scrollLeft < 2);
+  key(grid, 'Escape');
+  ok('Escape returns focus to the rack transport shortcuts', document.activeElement === q('.cr-scroll'));
   return log.join('\n');
 })()
