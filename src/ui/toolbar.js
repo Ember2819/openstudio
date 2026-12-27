@@ -98,8 +98,9 @@ export function createToolbar(app) {
             checked: rec?.monitorTrack != null,
             action: () => rec.setMonitor(rec.monitorTrack != null ? null : sel) },
           { separator: true },
-          { label: 'Default input', checked: !rec?.deviceId, action: () => rec.setDevice('') },
-          ...devs.filter((d) => d.id && d.id !== 'default').map((d) => ({ label: d.name, checked: rec.deviceId === d.id, action: () => rec.setDevice(d.id) })),
+          ...(rec?.capturing ? [{ label: 'Stop recording to switch inputs', disabled: true }] : []),
+          { label: 'Default input', disabled: rec?.capturing, checked: !rec?.deviceId, action: () => rec.setDevice('') },
+          ...devs.filter((d) => d.id && d.id !== 'default').map((d) => ({ label: d.name, disabled: rec.capturing, checked: rec.deviceId === d.id, action: () => rec.setDevice(d.id) })),
         ];
       } },
       { label: 'MIDI controller links', submenu: () => {

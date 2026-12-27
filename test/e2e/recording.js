@@ -74,6 +74,8 @@
   // …and switching recording off in the middle of a take
   t.setRecording(false);
   ok('stop and play in quick succession gives two takes', await until(() => audioClips() === 2, 3000));
+  const restarts = s.project.playlist.clips.filter((c) => c.type === 'audio');
+  ok('both takes begin at step zero with no delay for draining the first', restarts.length === 2 && restarts.every((c) => Math.abs(c.start) < 0.05));
   ok('switching recording off during a take closes the device', await until(() => !a.recorder.armed, 2000));
   t.stop();
 

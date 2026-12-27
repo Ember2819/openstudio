@@ -20,7 +20,7 @@ const invoke = async (cmd, args) => {
 };
 globalThis.window = Object.assign(new EventTarget(), { __TAURI__: { core: { invoke } } });
 await import('../src/native.js');
-const api = window.studioAPI;
+const api = globalThis.window.studioAPI;
 
 test('FLP aliases keep both original references while reading and storing the resolved file once', async () => {
   const result = await api.flpSamples(paths.map((p) => p.ref));
