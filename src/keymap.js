@@ -9,6 +9,7 @@ export const COMMANDS = [
   ['to-start', 'Jump to the start', 'Transport', ['Home']],
   ['toggle-mode', 'Switch pattern / song mode', 'Transport', ['Ctrl+L']],
   ['metronome', 'Metronome', 'Transport', ['Ctrl+M']],
+  ['typing-piano', 'Typing keyboard to piano', 'Transport', ['Ctrl+T']],
   ['record', 'Record', 'Transport', []],
   ['loop', 'Loop the loop region', 'Transport', []],
   ['undo', 'Undo', 'Edit', ['Ctrl+Z']],

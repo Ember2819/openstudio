@@ -1,5 +1,5 @@
 import { keymap } from '../keymap.js';
-import { h } from '../util.js';
+import { h, fmtDb, faderToGain } from '../util.js';
 import { icon } from './icons.js';
 import { createKnob, hint, showAutomationMenu } from './knob.js';
 import { showMenu, showMenuBelow, closeMenus } from './menu.js';
@@ -26,8 +26,19 @@ export function createToolbar(app) {
     { label: 'Audio into the playlist', checked: app.transport.recordAudio, action: () => app.transport.setRecordAudio(!app.transport.recordAudio) },
   ];
   const root = document.getElementById('toolbar');
+  const withKey = (label, id) => {
+    const key = keymap.label(id);
+    return key ? `${label} (${key})` : label;
+  };
 
   // ------------------------------------------------------------------ menus
+  const exportMenu = () => [
+    { label: 'Export audio (WAV)…', shortcut: keymap.label('export-wav'), action: actions.exportWav },
+    { label: 'Export audio (FLAC, lossless)…', action: actions.exportFlac },
+    { label: 'Export audio (MP3)', submenu: [320, 256, 192].map((kbps) => ({ label: `${kbps} kbps…`, shortcut: kbps === 320 ? keymap.label('export-mp3') : '', action: () => actions.exportMp3(kbps) })) },
+    { label: 'Export stems (one WAV per mixer track)…', shortcut: keymap.label('export-stems'), action: actions.exportStems },
+    { label: 'Export MIDI…', action: actions.exportMidi },
+  ];
   const menus = {
     FILE: () => [
       { label: 'New project', shortcut: keymap.label('new'), action: actions.newProject },
@@ -46,11 +57,7 @@ export function createToolbar(app) {
       { label: 'Import sample…', action: actions.addSamplerFromFile },
       { label: 'Import MIDI file…', action: () => actions.importMidiFile() },
       { separator: true },
-      { label: 'Export audio (WAV)…', shortcut: keymap.label('export-wav'), action: actions.exportWav },
-      { label: 'Export audio (FLAC, lossless)…', action: actions.exportFlac },
-      { label: 'Export audio (MP3)', submenu: [320, 256, 192].map((kbps) => ({ label: `${kbps} kbps…`, shortcut: kbps === 320 ? keymap.label('export-mp3') : '', action: () => actions.exportMp3(kbps) })) },
-      { label: 'Export stems (one WAV per mixer track)…', shortcut: keymap.label('export-stems'), action: actions.exportStems },
-      { label: 'Export MIDI…', action: actions.exportMidi },
+      ...exportMenu(),
       { separator: true },
       { label: 'Quit OpenStudio', action: () => window.studioAPI.requestClose() },
     ],
@@ -90,6 +97,7 @@ export function createToolbar(app) {
     OPTIONS: () => [
       { label: 'Metronome', shortcut: keymap.label('metronome'), checked: transport.metronome, action: () => transport.setMetronome(!transport.metronome) },
       { label: 'Record', submenu: recordMenu },
+      { label: 'Typing keyboard to piano', shortcut: keymap.label('typing-piano'), checked: app.ui.typingPiano, action: actions.toggleTypingPiano },
       { label: 'Audio input', submenu: () => {
         const rec = app.recorder;
         const devs = rec?.known ?? [];
@@ -168,15 +176,19 @@ export function createToolbar(app) {
   }
 
   // -------------------------------------------------------------- transport
-  const patBtn = h('button', { class: 'ps-half', 'data-hint': 'Pattern mode — plays the selected pattern (Ctrl+L)', onClick: () => transport.setMode('pattern') }, 'PAT');
-  const songBtn = h('button', { class: 'ps-half', 'data-hint': 'Song mode — plays the playlist (Ctrl+L)', onClick: () => transport.setMode('song') }, 'SONG');
-  const modeSwitch = h('div', { class: 'mode-switch' }, patBtn, songBtn);
+  const patBtn = h('button', { class: 'ps-half', 'data-hint': 'Pattern mode — plays the selected pattern (Ctrl+L)', onClick: () => transport.setMode('pattern') }, 'Pattern');
+  const songBtn = h('button', { class: 'ps-half', 'data-hint': 'Song mode — plays the playlist (Ctrl+L)', onClick: () => transport.setMode('song') }, 'Song');
+  const modeSwitch = h('div', { class: 'mode-switch', role: 'group', 'aria-label': 'Playback source' }, patBtn, songBtn);
 
   const restartBtn = h('button', { class: 'tbtn big restart', 'data-hint': 'Back to the start (Home)', onClick: () => transport.restart() }, icon('restart'));
   const playBtn = h('button', { class: 'tbtn big play', 'data-hint': 'Play / Pause (Space)', onClick: () => transport.togglePlay() }, icon('play'));
   const stopBtn = h('button', { class: 'tbtn big stop', 'data-hint': 'Stop — back to where playback started', onClick: () => transport.stop() }, icon('stop'));
   const recBtn = h('button', { class: 'tbtn big rec', 'data-hint': 'Record — notes into the piano roll and / or audio input into the playlist (right-click to choose)', onClick: () => transport.setRecording(!transport.recording) }, icon('record'));
   recBtn.addEventListener('contextmenu', (e) => { e.preventDefault(); const r = recBtn.getBoundingClientRect(); showMenu(recordMenu(), r.left, r.bottom); });
+  const recordOptions = h('button', { class: 'tbtn rec-options', 'data-hint': 'Choose what to record', 'aria-haspopup': 'menu',
+    onClick: () => showMenuBelow(recBtn, recordMenu()) }, icon('chevronDown'));
+  const typingBtn = h('button', { class: 'tbtn typing-piano', 'aria-label': 'Typing keyboard to piano',
+    onClick: () => actions.toggleTypingPiano() }, icon('keys'));
   const metroBtn = h('button', { class: 'tbtn', 'data-hint': 'Metronome (Ctrl+M)', onClick: () => transport.setMetronome(!transport.metronome) }, icon('metronome'));
 
   const loopBtn = h('button', { class: 'tbtn', 'data-hint': 'Loop the playlist region (Shift+drag on the playlist ruler to set it)', onClick: () => transport.setLoop(!transport.loopEnabled) }, icon('loop'));
@@ -199,8 +211,9 @@ export function createToolbar(app) {
     transport.setBpm(next);
   };
   const typeTempo = async () => {
+    const session = store.session;
     const v = await promptDialog('Tempo', String(store.project.bpm), 'Beats per minute (10–522)');
-    if (v?.trim()) changeTempo(Number(v));
+    if (session === store.session && v?.trim() && Number.isFinite(Number(v))) changeTempo(Number(v));
   };
   tempoBox.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -227,7 +240,8 @@ export function createToolbar(app) {
     else typeTempo();
   });
   const refreshTempo = (bpm = store.project.bpm) => {
-    const value = bpm.toFixed(3);
+    const value = String(Number(bpm.toFixed(3)));
+    if (tempoBox.classList.contains('fractional') !== (value.length > 4)) tempoBox.classList.toggle('fractional', value.length > 4);
     if (tempoVal.textContent !== value) tempoVal.textContent = value;
     if (tempoBox.getAttribute('aria-valuenow') !== value) tempoBox.setAttribute('aria-valuenow', value);
   };
@@ -235,13 +249,26 @@ export function createToolbar(app) {
 
   // time display
   let timeMode = 'ms';
-  const timeLabel = h('div', { class: 'time-label' }, 'M:S:CS');
-  const stateLabel = h('div', { class: 'time-state' }, h('i', { class: 'state-dot' }), h('span', {}, 'STOPPED'));
+  try { if (localStorage.getItem('openstudio.clock') === 'bst') timeMode = 'bst'; } catch { /* temporary session */ }
+  const timeLabel = h('span', { class: 'time-label' });
+  const stateLabel = h('div', { class: 'time-state' }, h('i', { class: 'state-dot' }), h('span', {}, 'Stopped'));
   const timeBig = h('span', { class: 'time-big' }, '0:00');
   const timeSmall = h('span', { class: 'time-small' }, '.00');
-  const timeBox = h('button', { class: 'time-box', 'data-hint': 'Song position — click to switch between M:S:CS and B:S:T' },
+  const timeBox = h('button', { class: 'time-box' },
     h('div', { class: 'time-head' }, stateLabel, timeLabel), h('div', { class: 'time-digits' }, timeBig, timeSmall));
-  timeBox.addEventListener('click', () => { timeMode = timeMode === 'ms' ? 'bst' : 'ms'; timeLabel.textContent = timeMode === 'ms' ? 'M:S:CS' : 'B:S:T'; });
+  const labelClock = () => {
+    timeLabel.textContent = timeMode === 'ms' ? 'Time' : 'Bars';
+    timeBox.dataset.mode = timeMode;
+    const flip = timeMode === 'ms' ? 'Show bars, beats and ticks' : 'Show minutes, seconds and hundredths';
+    timeBox.dataset.hint = flip;
+    timeBox.setAttribute('aria-description', flip);
+  };
+  labelClock();
+  timeBox.addEventListener('click', () => {
+    timeMode = timeMode === 'ms' ? 'bst' : 'ms';
+    labelClock();
+    try { localStorage.setItem('openstudio.clock', timeMode); } catch { /* temporary session */ }
+  });
 
   // master meter + voices / memory
   const meterCanvas = h('canvas', { class: 'master-meter', width: 192, height: 28 });
@@ -253,14 +280,14 @@ export function createToolbar(app) {
 
   // master controls
   const masterKnob = createKnob({
-    value: store.project.mixer[0].vol, min: 0, max: 1, def: 0.8, size: 30, label: 'Master volume',
-    fmt: (v) => `${Math.round((v / 0.8) * 100)}%`,
+    value: store.project.mixer[0].vol, min: 0, max: 1, def: 0.8, size: 26, label: 'Master volume',
+    fmt: (v) => fmtDb(faderToGain(v)) + ' dB',
     onStart: () => store.checkpoint(),
     target: { kind: 'mixer', track: 0, param: 'vol' },
     onChange: (v) => { store.project.mixer[0].vol = v; store.emit('mixer'); },
   });
   const pitchKnob = createKnob({
-    value: store.project.masterPitch, min: -12, max: 12, def: 0, step: 1, size: 24, bipolar: true, label: 'Master pitch',
+    value: store.project.masterPitch, min: -12, max: 12, def: 0, step: 1, size: 26, bipolar: true, label: 'Master pitch',
     fmt: (v) => `${v > 0 ? '+' : ''}${v} semitones`,
     onStart: () => store.checkpoint(),
     onChange: (v) => { store.project.masterPitch = v; },
@@ -269,8 +296,11 @@ export function createToolbar(app) {
   // right-hand buttons
   const undoBtn = h('button', { class: 'tbtn', 'data-hint': 'Undo (Ctrl+Z)', onClick: actions.undo }, icon('undo'));
   const redoBtn = h('button', { class: 'tbtn', 'data-hint': 'Redo (Ctrl+Y)', onClick: actions.redo }, icon('redo'));
-  const saveBtn = h('button', { class: 'tbtn', 'data-hint': 'Save project (Ctrl+S)', onClick: () => actions.saveProject(false) }, icon('save'));
-  const exportBtn = h('button', { class: 'tbtn tb-export', 'data-hint': 'Export audio (Ctrl+R)', onClick: actions.exportWav }, icon('export'));
+  const saveBtn = h('button', { class: 'tbtn tb-save', 'aria-label': 'Save project', onClick: () => actions.saveProject(false) },
+    icon('save'), h('span', {}, 'Save'));
+  const exportBtn = h('button', { class: 'tbtn tb-export', 'aria-label': 'Export options', 'aria-haspopup': 'menu',
+    'data-hint': 'Export audio, stems or MIDI', onClick: () => showMenuBelow(exportBtn, exportMenu()) },
+  icon('export'), h('span', {}, 'Export'), icon('chevronDown'));
   const helpBtn = h('button', { class: 'tbtn tb-help', 'data-hint': 'Keyboard shortcuts (F1)', onClick: actions.showShortcuts }, icon('help'));
   const prefsBtn = h('button', { class: 'tbtn tb-prefs', 'data-hint': 'Settings — themes, colours and wallpaper (Ctrl+,)', onClick: () => actions.togglePreferences() }, icon('gear'));
 
@@ -280,10 +310,10 @@ export function createToolbar(app) {
     'data-hint': 'Find a command or jump to a channel, pattern, mixer track or marker', onClick: () => actions.findCommand() },
   icon('search'), h('span', {}, 'Find command'), findKey);
 
-  const updateBtn = h('button', { class: 'update-pill', hidden: true, onClick: () => actions.checkForUpdates() }, icon('export'), 'Update available');
+  const updateBtn = h('button', { class: 'update-pill', 'aria-label': 'Update available', hidden: true, onClick: () => actions.checkForUpdates() }, icon('export'), h('span', {}, 'Update available'));
 
-  const projName = h('div', { class: 'hint-title' }, store.project.name);
-  const hintPanel = h('div', { class: 'hint-panel' }, icon('file'), projName);
+  const projName = h('span', { class: 'hint-title' }, store.project.name);
+  const hintPanel = h('div', { class: 'hint-panel' }, icon('file'), projName, h('i', { class: 'unsaved-dot', 'aria-hidden': 'true' }));
 
   const snapBtn = createSnapSelect(app);
 
@@ -322,15 +352,16 @@ export function createToolbar(app) {
   const patAdd = h('button', { class: 'tbtn small', 'data-hint': 'New pattern', onClick: () => store.addPattern() }, icon('plus'));
 
   const toggles = [
-    ['browser', 'browser', 'Browser (Alt+F8)', () => actions.toggleBrowser(), () => app.browserVisible()],
-    ['rack', 'channelrack', 'Channel rack (F6)', () => wm.get('rack').toggle(), () => wm.get('rack')?.visible],
-    ['piano', 'pianoroll', 'Piano roll (F7)', () => wm.get('piano').toggle(), () => wm.get('piano')?.visible],
-    ['playlist', 'playlist', 'Playlist (F5)', () => wm.get('playlist').toggle(), () => wm.get('playlist')?.visible],
-    ['mixer', 'mixer', 'Mixer (F9)', () => wm.get('mixer').toggle(), () => wm.get('mixer')?.visible],
-  ].map(([id, ico, tip, fn, isOn]) => {
-    const b = h('button', { class: 'tbtn wide', 'data-hint': tip, 'aria-label': tip, onClick: fn }, icon(ico, 'lg'), h('span', {}, tip.split(' (')[0]));
-    b._isOn = isOn;
-    return b;
+    ['browser', 'browser', 'Browser', 'Browser'],
+    ['rack', 'channelrack', 'Channel rack', 'Rack'],
+    ['piano', 'pianoroll', 'Piano roll', 'Piano roll'],
+    ['playlist', 'playlist', 'Playlist', 'Playlist'],
+    ['mixer', 'mixer', 'Mixer', 'Mixer'],
+  ].map(([id, glyph, label, short]) => {
+    const onClick = () => id === 'browser' ? actions.toggleBrowser() : wm.get(id).toggle();
+    const button = h('button', { class: 'tbtn wide', dataset: { panel: id }, 'aria-label': label, onClick },
+      icon(glyph, 'lg'), h('span', {}, short));
+    return { id, button, label };
   });
 
   const statusEl = h('div', { class: 'audio-status', 'data-hint': 'Audio device sample rate and output latency' });
@@ -341,18 +372,20 @@ export function createToolbar(app) {
     h('div', { class: 'brand' }, icon('studio'), 'OpenStudio'),
     h('div', { class: 'menubar' }, menuButtons),
     h('div', { class: 'tb-sep' }), hintPanel,
-    h('div', { class: 'tb-flex' }), updateBtn, statusEl, findBtn,
+    h('div', { class: 'tb-flex' }), statusEl, updateBtn, findBtn,
     h('div', { class: 'tb-group utilities' }, undoBtn, redoBtn, h('div', { class: 'tb-sep' }), saveBtn, exportBtn, helpBtn, prefsBtn));
 
   const row2 = h('div', { class: 'tb-row tb-row2' },
-    h('div', { class: 'transport' }, modeSwitch, h('div', { class: 'tb-group transport-btns' }, restartBtn, playBtn, stopBtn, recBtn)),
-    h('div', { class: 'tb-group timing' }, tempoBox, tsBtn, metroBtn, loopBtn),
-    timeBox,
-    h('div', { class: 'tb-flex scrub-slot' }, scrub.el),
-    meters, h('div', { class: 'knob-pair' }, masterKnob, pitchKnob),
+    h('div', { class: 'transport', role: 'group', 'aria-label': 'Transport' }, modeSwitch,
+      h('div', { class: 'tb-group transport-btns' }, restartBtn, playBtn, stopBtn, recBtn, recordOptions)),
+    h('div', { class: 'tb-group timing' }, tempoBox, tsBtn, metroBtn, loopBtn, typingBtn),
+    h('div', { class: 'tb-flex clock-zone' }, h('div', { class: 'clock-inner' },
+      timeBox, h('div', { class: 'scrub-slot' }, scrub.el))),
+    meters, h('div', { class: 'knob-pair' },
+      h('div', {}, masterKnob, h('span', {}, 'Vol')), h('div', {}, pitchKnob, h('span', {}, 'Pitch'))),
     snapBtn,
-    h('div', { class: 'pat-group' }, patPrev, patBox, patNext, patAdd),
-    h('div', { class: 'tb-group toggles' }, toggles));
+    h('div', { class: 'pat-group', role: 'group', 'aria-label': 'Current pattern' }, patPrev, patBox, patNext, patAdd),
+    h('nav', { class: 'tb-group toggles', 'aria-label': 'Studio windows' }, toggles.map((t) => t.button)));
 
   root.append(row1, row2);
 
@@ -374,17 +407,26 @@ export function createToolbar(app) {
     playBtn.classList.toggle('on', state === 'playing');
     playBtn.classList.toggle('paused', state === 'paused');
     if (timeBox.dataset.state !== state) playBtn.replaceChildren(icon(state === 'playing' ? 'pause' : 'play'));
-    playBtn.dataset.hint = state === 'playing' ? 'Pause (Space)' : state === 'paused' ? 'Resume (Space)' : 'Play (Space)';
+    playBtn.dataset.hint = withKey(state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Play', 'play');
     playBtn.setAttribute('aria-label', playBtn.dataset.hint);
     stopBtn.classList.toggle('active', state !== 'stopped');
     restartBtn.disabled = state === 'stopped' && transport.resumeStep === 0;
     timeBox.dataset.state = state;
-    stateLabel.lastChild.textContent = state.toUpperCase();
+    timeBox.classList.toggle('recording', transport.recording && transport.playing);
+    stateLabel.lastChild.textContent = transport.recording && transport.playing ? 'Recording' : state;
     recBtn.classList.toggle('on', transport.recording);
     metroBtn.classList.toggle('on', transport.metronome);
     loopBtn.classList.toggle('on', transport.loopEnabled);
-    toggles.forEach((b) => b.classList.toggle('on', !!b._isOn()));
-    for (const b of [patBtn, songBtn, recBtn, metroBtn, loopBtn, ...toggles]) b.setAttribute('aria-pressed', String(b.classList.contains('on')));
+    typingBtn.classList.toggle('on', !!app.ui.typingPiano);
+    typingBtn.dataset.hint = withKey(app.ui.typingPiano ? 'Typing keyboard plays notes' : 'Enable typing keyboard to play notes', 'typing-piano');
+    for (const { id, button, label } of toggles) {
+      const on = id === 'browser' ? app.browserVisible() : wm.get(id)?.visible;
+      button.classList.toggle('on', !!on);
+      button.classList.toggle('current', !!on && wm.active?.id === id);
+      button.setAttribute('aria-pressed', String(!!on));
+      button.dataset.hint = withKey(label, id);
+    }
+    for (const b of [patBtn, songBtn, recBtn, metroBtn, loopBtn, typingBtn]) b.setAttribute('aria-pressed', String(b.classList.contains('on')));
     updateHistory();
   };
 
@@ -395,7 +437,10 @@ export function createToolbar(app) {
   let busyText = '';
   const refreshProject = () => {
     const p = store.project;
-    projName.textContent = busyText || `${store.dirty ? '• ' : ''}${p.name}`;
+    projName.textContent = busyText || p.name;
+    hintPanel.classList.toggle('dirty', store.dirty);
+    hintPanel.dataset.hint = busyText || (store.filePath || p.name) + (store.dirty ? ' · Unsaved changes' : '');
+    hintPanel.setAttribute('aria-label', hintPanel.dataset.hint);
     const pat = store.currentPattern;
     patName.textContent = pat.name;
     patSwatch.style.background = pat.color;
@@ -409,7 +454,23 @@ export function createToolbar(app) {
   transport.on('change', refreshStatic);
   transport.on('mode', refreshStatic);
   transport.on('bpm', () => refreshTempo());
+  const refreshKeys = () => {
+    for (const [btn, id, label] of [
+      [undoBtn, 'undo', 'Undo'], [redoBtn, 'redo', 'Redo'], [saveBtn, 'save', 'Save project'],
+      [helpBtn, 'help', 'Keyboard shortcuts'], [prefsBtn, 'preferences', 'Settings'],
+      [restartBtn, 'to-start', 'Back to the start'], [metroBtn, 'metronome', 'Metronome'],
+      [patBtn, 'toggle-mode', 'Play the selected pattern'], [songBtn, 'toggle-mode', 'Play the playlist'],
+    ]) {
+      btn.dataset.hint = withKey(label, id);
+      btn.setAttribute('aria-label', label);
+    }
+    refreshStatic();
+  };
+  keymap.on('change', refreshKeys);
+  refreshKeys();
+  wm.on('focus', refreshStatic);
   wm.on('visibility', refreshStatic);
+  app.on('typing-piano', refreshStatic);
   app.on('browser', refreshStatic);
   for (const evt of ['project', 'patterns', 'settings']) store.on(evt, refreshProject);
   store.on('selection', () => {

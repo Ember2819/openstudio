@@ -12,11 +12,21 @@ const isTyping = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' 
 export function installShortcuts(app) {
   const { store, transport, wm, actions } = app;
   const input = app.input;
+  const typingKey = 'openstudio.typing-piano';
+  app.ui.typingPiano = true;
+  try { app.ui.typingPiano = localStorage.getItem(typingKey) !== 'off'; } catch { /* temporary session */ }
+  actions.toggleTypingPiano = () => {
+    app.ui.typingPiano = !app.ui.typingPiano;
+    if (!app.ui.typingPiano) input.allOff('keyboard');
+    try { localStorage.setItem(typingKey, app.ui.typingPiano ? 'on' : 'off'); } catch { /* temporary session */ }
+    app.emit('typing-piano');
+  };
   const RUN = {
     play: () => transport.togglePlay(),
     'to-start': () => transport.seek(0),
     'toggle-mode': () => transport.toggleMode(),
     metronome: () => transport.setMetronome(!transport.metronome),
+    'typing-piano': () => actions.toggleTypingPiano(),
     record: () => transport.setRecording(!transport.recording),
     loop: () => transport.setLoop(!transport.loopEnabled),
     undo: () => actions.undo(),
@@ -66,7 +76,7 @@ export function installShortcuts(app) {
     if (e.ctrlKey || e.metaKey) return;
 
     // typing keyboard → piano
-    if (e.altKey || e.repeat) return;
+    if (e.altKey || e.repeat || !app.ui.typingPiano || e.defaultPrevented || e.isComposing) return;
     const semis = LOWER[e.code] ?? (UPPER[e.code] != null ? UPPER[e.code] + 12 : undefined);
     if (semis === undefined) return;
     const ch = store.selectedChannel;
