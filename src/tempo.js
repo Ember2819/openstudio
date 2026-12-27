@@ -20,15 +20,22 @@ export function tempoClips(store) {
   return out.sort((a, b) => a.clip.start - b.clip.start);
 }
 
+// Rightmost item whose position is at or before the query. Later clips win ties.
+function previous(items, value, position) {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (position(items[mid]) <= value) lo = mid + 1; else hi = mid;
+  }
+  return lo - 1;
+}
+
 /** Tempo (BPM) at a step, given the sorted tempo clips. */
 export function bpmAt(store, step, clips, mode = store.project.mode) {
   const proj = store.project;
   if (mode !== 'song' || !clips.length) return proj.bpm;
-  let hit = null;
-  for (const c of clips) {
-    if (c.clip.start > step + 1e-9) break;
-    hit = c;
-  }
+  const hit = clips[previous(clips, step + 1e-9, (c) => c.clip.start)];
   if (!hit) return proj.bpm;
   const { clip, auto } = hit;
   const local = Math.min(step, clip.start + clip.len) - clip.start + (clip.offset || 0);
@@ -44,7 +51,7 @@ export class TempoMap {
     this.store = store;
     this.key = '';
     this.clips = [];
-    this.cum = [0]; // cum[i] = seconds at the start of step i (only built when the tempo varies)
+    this.runs = null;
   }
 
   _refresh() {
@@ -53,7 +60,7 @@ export class TempoMap {
     if (key === this.key) return;
     this.key = key;
     this.clips = tempoClips(this.store);
-    this.cum = [0];
+    this.runs = null;
   }
 
   /** Does the tempo change anywhere? */
@@ -64,15 +71,61 @@ export class TempoMap {
   /** Length of one step (seconds) at `step`. */
   stepDur(step) { return 60 / this.bpm(step) / STEPS_PER_BEAT; }
 
+  // Split at clip boundaries and keyframes. Between them the curve is monotone,
+  // so matching first and last durations mean the whole run is constant. Only
+  // actual ramps need per-step sums, even in projects with hours of empty space.
+  _index() {
+    if (this.runs) return this.runs;
+    const cuts = new Set([0]);
+    const cut = (s) => cuts.add(Math.ceil(s - 1e-9));
+    for (const { clip, auto } of this.clips) {
+      cut(clip.start);
+      cut(clip.start + clip.len);
+      for (const pt of auto.points) {
+        const local = pt.x - (clip.offset || 0);
+        if (local > 0 && local < clip.len) cut(clip.start + local);
+      }
+    }
+    const starts = [...cuts].sort((a, b) => a - b);
+    let time = 0;
+    const runs = [];
+    for (let i = 0; i < starts.length; i++) {
+      const start = starts[i];
+      const end = starts[i + 1] ?? Infinity;
+      const dur = this.stepDur(start);
+      if (end === Infinity || dur === this.stepDur(end - 1)) {
+        runs.push({ start, time, dur });
+        time += dur * (end - start);
+        continue;
+      }
+      // Keep even a wildly oversized ramp from an imported file bounded. Beyond
+      // one million changing steps per segment, sample at the block midpoint.
+      const stride = Math.ceil((end - start) / (1 << 20));
+      const sums = new Float64Array(Math.ceil((end - start) / stride) + 1);
+      for (let j = 1; j < sums.length; j++) {
+        const a = start + (j - 1) * stride;
+        const n = Math.min(stride, end - a);
+        const bpm = bpmAt(this.store, a + (n - 1) / 2, this.clips);
+        sums[j] = sums[j - 1] + n * 60 / bpm / STEPS_PER_BEAT;
+      }
+      runs.push({ start, time, sums, stride, end });
+      time += sums.at(-1);
+    }
+    return this.runs = runs;
+  }
+
   /** Seconds from the song start to `step` (fractional steps allowed). */
   timeAt(step) {
-    this._refresh();
+    if (!Number.isFinite(step)) throw new RangeError('Step must be finite');
     if (!this.varies) return (step * 60) / this.store.project.bpm / STEPS_PER_BEAT;
     if (step <= 0) return step * this.stepDur(0);
-    const whole = Math.floor(step);
-    const cum = this.cum;
-    for (let i = cum.length - 1; i < whole; i++) cum.push(cum[i] + this.stepDur(i));
-    return cum[whole] + (step - whole) * this.stepDur(whole);
+    const runs = this._index();
+    const r = runs[previous(runs, step, (x) => x.start)];
+    if (!r.sums) return r.time + (step - r.start) * r.dur;
+    const i = Math.floor((step - r.start) / r.stride);
+    const a = r.start + i * r.stride;
+    const f = (step - a) / Math.min(r.stride, r.end - a);
+    return r.time + r.sums[i] + f * (r.sums[i + 1] - r.sums[i]);
   }
 
   /** Audio clips end at the last frame, including under a tempo ramp. */
@@ -83,16 +136,17 @@ export class TempoMap {
 
   /** The (fractional) step that sounds `seconds` after the song start. */
   stepAt(seconds) {
-    this._refresh();
+    if (!Number.isFinite(seconds)) throw new RangeError('Seconds must be finite');
     if (!this.varies) return (seconds * this.store.project.bpm * STEPS_PER_BEAT) / 60;
     if (seconds <= 0) return 0;
-    let hi = 1;
-    while (this.timeAt(hi) < seconds) hi *= 2;
-    let lo = Math.floor(hi / 2);
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (this.timeAt(mid) <= seconds) lo = mid; else hi = mid;
-    }
-    return lo + (seconds - this.timeAt(lo)) / this.stepDur(lo);
+    const runs = this._index();
+    const r = runs[previous(runs, seconds, (x) => x.time)];
+    if (!r.sums) return r.start + (seconds - r.time) / r.dur;
+    const local = seconds - r.time;
+    const i = previous(r.sums, local, (x) => x);
+    if (i === r.sums.length - 1) return r.end;
+    const a = r.start + i * r.stride;
+    const f = (local - r.sums[i]) / (r.sums[i + 1] - r.sums[i]);
+    return a + f * Math.min(r.stride, r.end - a);
   }
 }
