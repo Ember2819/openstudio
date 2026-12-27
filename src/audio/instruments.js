@@ -376,18 +376,28 @@ export const DRUM_VOICES = Object.keys(DRUMS);
  * `start` / `end` trim it and `loop` repeats loopStart..loopEnd while the note is held.
  */
 export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root = ROOT_NOTE, slices = null) {
+  const sliced = Array.isArray(slices) && slices.length > 0;
+  const key = Math.round(pitch);
+  const index = sliced ? key - Math.round(root) : -1;
+  if (sliced && (index < 0 || index >= slices.length)) return null;
+  const len = buffer.duration;
+  const from = sliced ? slices[index] : (p.start ?? 0);
+  const to = sliced ? (slices[index + 1] ?? 1) : (p.end ?? 1);
+  const looping = !sliced && p.loop && (p.loopEnd ?? 1) > (p.loopStart ?? 0);
+  // A fixed minimum fraction can add seconds of unwanted audio to a
+  // short selection in a long take. Start and duration use source seconds.
+  if (!(from >= 0 && from < 1) || (!looping && !(to > from && to <= 1))) return null;
   const src = ctx.createBufferSource();
   src.buffer = p.reverse ? reversed(ctx, buffer) : buffer;
-  const sliced = Array.isArray(slices) && slices.length > 0;
-  const index = sliced ? pitch - root : -1;
-  if (sliced && (index < 0 || index >= slices.length)) return null; // no slice on this key
-  // fine pitch (fractional pitch / semis) still applies to slices; the key itself only picks the slice
-  const keyShift = sliced ? pitch - Math.round(pitch) : pitch - root;
+  const keyShift = sliced ? pitch - key : pitch - root;
   src.playbackRate.value = Math.pow(2, (keyShift + semis + (p.pitch || 0)) / 12);
+  const region = len * (to - from);
+  const natural = looping ? Infinity : region / src.playbackRate.value;
   const g = ctx.createGain();
   const peak = 0.25 + vel * 0.75;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(peak, t + Math.max(p.attack, 0.001));
+  const attack = Math.max(p.attack ?? 0.001, 0.001);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + attack);
   let node = src;
   if (p.cutoff < 19500) {
     const lp = ctx.createBiquadFilter();
@@ -396,36 +406,45 @@ export function playSample(ctx, dest, buffer, pitch, t, dur, vel, semis, p, root
     src.connect(lp);
     node = lp;
   }
+  if (!looping && to < 1 && natural >= 2 / ctx.sampleRate) {
+    // Fade independently of the envelope. Setting it to full volume at
+    // the trim boundary would make a short slice jump during a slow attack.
+    const tail = ctx.createGain();
+    tail.gain.setValueAtTime(1, t + natural - Math.min(0.004, natural / 4));
+    tail.gain.linearRampToValueAtTime(0, t + natural);
+    node.connect(tail);
+    node = tail;
+  }
   node.connect(g).connect(dest);
-  const len = buffer.duration;
-  const from = sliced ? slices[index] : (p.start || 0);
-  const to = sliced ? (slices[index + 1] ?? 1) : Math.max(from + 0.001, p.end ?? 1);
   const offset = len * from;
-  const looping = !sliced && p.loop && (p.loopEnd ?? 1) > (p.loopStart ?? 0);
   if (looping) {
     src.loop = true;
     src.loopStart = len * (p.loopStart ?? 0);
     src.loopEnd = len * (p.loopEnd ?? 1);
-  }
-  const gated = p.gate || looping; // a loop plays until the note ends
-  const natural = looping ? Infinity : (len * (to - from)) / src.playbackRate.value;
+    src.start(t, offset);
+  } else src.start(t, offset, region);
+
+  const gated = p.gate || looping;
   const voice = { nodes: [src], out: g, end: t + natural + 0.05, released: false, pitchParams: [src.detune] };
   voice.release = (when) => {
     if (voice.released || !gated) return;
     voice.released = true;
     const rt = Math.max(when, t + 0.002);
-    g.gain.cancelAndHoldAtTime(rt);
-    g.gain.setTargetAtTime(0.0001, rt, Math.max(p.release, 0.01) / 3);
-    src.stop(rt + p.release * 1.6 + 0.05);
-    voice.end = rt + p.release * 1.6 + 0.05;
+    if (rt >= t + natural) return;
+    // Preserve the rising segment up to key-up, including on WebKit
+    // versions where cancelAndHoldAtTime discards a future ramp.
+    if (rt < t + attack) {
+      g.gain.cancelScheduledValues(rt);
+      g.gain.linearRampToValueAtTime(peak * (rt - t) / attack, rt);
+    }
+    const release = Math.max(p.release ?? 0.05, 0.01);
+    g.gain.setTargetAtTime(0, rt, release / 3);
+    const stop = rt + release * 2 + 0.02;
+    if (stop < t + natural) {
+      src.stop(stop);
+      voice.end = stop;
+    }
   };
-  if (looping) src.start(t, offset);
-  else {
-    src.start(t, offset, len * (to - from));
-    // a short fade at the end of a trimmed region or slice avoids a click
-    const stopAt = t + natural;
-    if (to < 1 && natural > 0.01) { g.gain.setValueAtTime(peak, Math.max(t + 0.001, stopAt - 0.004)); g.gain.linearRampToValueAtTime(0.0001, stopAt); }
-  }
   if (gated && Number.isFinite(dur)) voice.release(t + dur);
   return voice;
 }
