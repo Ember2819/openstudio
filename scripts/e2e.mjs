@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds and launches the real app (headless via xvfb when there is no display), runs test/e2e/smoke.js inside it
+// Builds and launches the real app (headless via xvfb when there is no display), runs the selected tests inside it
 // (through the harness in src-tauri/src/harness.rs) and fails on any "FAIL" line or renderer error.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -16,7 +16,18 @@ if (!scripts.length) throw new Error(`No desktop tests matched ${only.join(', ')
 const app = buildDebugApp();
 
 function runScript(name) {
-  const script = readFileSync(join(root, 'test/e2e', name), 'utf8');
+  const source = readFileSync(join(root, 'test/e2e', name), 'utf8');
+  // Instrument loading and the first layout can outlast the fixed start-up
+  // delay, particularly on software-rendered WebKit in a hosted runner.
+  const script = `(async () => {
+    const until = performance.now() + 40000;
+    while (!window.openstudio || document.getElementById('splash')) {
+      if (performance.now() > until) throw new Error('Timed out waiting for the studio to open');
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return (\n${source}\n);
+  })()`;
   const work = mkdtempSync(join(tmpdir(), 'openstudio-e2e-'));
   let res;
   try {
@@ -27,26 +38,33 @@ function runScript(name) {
   } finally {
     rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
-  if (res.error) {
-    console.error(`E2E: ${name}: ${res.error.message}`);
-    return false;
-  }
+  if (res.error) return [res.error.message];
   const out = `${res.stdout}\n${res.stderr}`;
-  const evalLine = out.split('\n').find((l) => l.startsWith('[eval] '));
-  const errors = out.split('\n').filter((l) => l.startsWith('[renderer]') && !/ResizeObserver loop/.test(l));
+  const output = out.split('\n');
+  const evalLine = output.find((l) => l.startsWith('[eval] '));
+  const failures = output.filter((l) => l.startsWith('[renderer]') && !/ResizeObserver loop/.test(l));
+  if (res.status !== 0) failures.push(`App exited with ${res.signal || res.status}`);
   if (!evalLine) {
     console.error(out.slice(-3000));
-    console.error(`E2E: ${name}: the app did not report results`);
-    return false;
+    failures.push(output.find((l) => l.startsWith('[eval error]')) || 'The app did not report results');
+    return failures;
   }
-  const lines = JSON.parse(evalLine.slice(7)).split('\n');
+  let lines;
+  try { lines = JSON.parse(evalLine.slice(7)).split('\n'); }
+  catch (err) { return [...failures, 'Invalid test result: ' + err.message]; }
   console.log(`# ${name}`);
-  for (const l of lines) console.log(l);
-  for (const e of errors) console.log(`FAIL renderer error: ${e}`);
-  return !lines.some((l) => l.startsWith('FAIL')) && errors.length === 0;
+  for (const line of lines) {
+    console.log(line);
+    if (line.startsWith('FAIL')) failures.push(line);
+  }
+  if (!lines.some((l) => l.startsWith('ok ') || l.startsWith('FAIL'))) failures.push('The script did not report any assertions');
+  return failures;
 }
 
-const results = scripts.map(runScript);
-const failed = results.some((r) => !r);
+// A long suite can run beyond the CI log tail. Repeat the failed assertions
+// together with their script names after the last process has finished.
+const failures = scripts.flatMap((name) => runScript(name).map((error) => `${name}: ${error}`));
+const failed = failures.length > 0;
+for (const failure of failures) console.error(`FAIL ${failure}`);
 console.log(failed ? '\nE2E FAILED' : '\nE2E passed');
 process.exit(failed ? 1 : 0);

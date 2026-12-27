@@ -3,7 +3,7 @@
   const a = window.openstudio, store = a.store, transport = a.transport;
   const log = [];
   const ok = (label, value) => log.push(`${value ? 'ok' : 'FAIL'} ${label}`);
-  const wait = (ms = 60) => new Promise((done) => setTimeout(done, ms));
+  const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   const piano = a.wm.get('piano');
   const q = (selector) => piano.el.querySelector(selector);
   const root = q('.pr-root'), grid = q('.pr-scroller'), spacer = q('.pr-spacer'), ruler = q('.pr-ruler');
@@ -37,14 +37,17 @@
   store.selectPattern(store.project.patterns[2].id);
   piano.show();
   if (!piano.maximized) piano.toggleMaximize();
-  await wait(350);
+  // Wait for the real opening and maximize transitions before measuring.
+  await settle();
+  await Promise.all(piano.el.getAnimations().map((animation) => animation.finished.catch(() => {})));
+  await settle();
   const initialScale = px();
   ok('maximizing the opening view fits the pattern and its pitch range', Math.abs(center() - 58.5) < 1 &&
     Math.abs(initialScale * 32 - grid.clientWidth + 14) < 2 && visible(31, 53) && visible(0, 64));
   const history = store.undoStack.length;
   click(grid, 9, 64);
   key('%', 'Digit5', { shiftKey: true });
-  await wait();
+  await settle();
   ok('selection zoom frames the clicked note without editing it', px() > initialScale && visible(8, 64) && visible(12, 64) &&
     Math.abs(center() - 64) < 1 && store.undoStack.length === history);
   key('$', 'Digit4', { shiftKey: true });
@@ -68,7 +71,7 @@
   alternate?.click();
   ok('the Pattern option seeks locally', transport.mode === 'pattern' && Math.abs(transport.position() - 8) < 1e-5);
   store.resetToDefault();
-  await wait();
+  await settle();
   a.ui.typingPiano = false;
   a.ui.snap = 'step';
   const notes = () => store.currentPattern.notes[store.selectedChannel.id] || [];
@@ -140,7 +143,7 @@
   store.currentPattern.notes[store.selectedChannel.id] = [low, high, { p: 62, s: 5, l: 1, v: 0.8 }];
   store.emit('notes');
   q('.pr-fit').click();
-  await wait();
+  await settle();
   const lanePoint = (type, step, v, button = 0) => {
     const r = lane.getBoundingClientRect();
     pointer(lane, type, step, 0, { button, clientY: r.bottom - 8 - (v * 127 - 1) / 126 * (r.height - 16) });
@@ -166,15 +169,15 @@
   const split = q('.pr-lane-divider');
   const h = lane.offsetHeight;
   laneKey(split, 'ArrowUp');
-  await wait();
+  await settle();
   ok('keyboard lane resizing updates both the control and the canvas', lane.offsetHeight === h + 8 &&
     Number(split.getAttribute('aria-valuenow')) === h + 8 && lane.width === Math.round(grid.clientWidth * devicePixelRatio));
   piano.hide();
-  await wait();
+  await settle();
   piano.show();
   ok('a reopened piano uses the saved split before measuring the note grid', lane.offsetHeight === h + 8);
   laneKey(split, 'Enter');
-  await wait();
+  await settle();
   ok('resetting the event divider restores the original layout', lane.offsetHeight === h);
   lane.setPointerCapture = captureLane;
   const midi = Uint8Array.from([
@@ -188,7 +191,7 @@
   }
   const beforeDrop = store.undoStack.length;
   drop();
-  await wait();
+  await settle();
   key('b', 'KeyB', { ctrlKey: true });
   ok('dropping MIDI and duplicating preserves one-tick timing, minimum velocity and the top key',
     notes().length === 5 && notes().slice(-2).every((n, i) => n.p === 127 && n.v === 1 / 127 && n.l === 1 / 24 &&
@@ -198,12 +201,12 @@
   drop();
   const destination = store.selectedChannel.id;
   store.selectChannel(store.project.channels[1].id);
-  await wait();
+  await settle();
   ok('a MIDI drop refuses to follow a channel change during file reading', !notes().length &&
     store.currentPattern.notes[destination].length === 3 && store.undoStack.length === beforeDrop);
   store.selectChannel(destination);
   q('.pr-fit').click();
-  await wait();
+  await settle();
 
   const keys = q('.pr-keys');
   const captureKeys = keys.setPointerCapture;

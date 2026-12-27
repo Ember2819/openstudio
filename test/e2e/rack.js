@@ -3,7 +3,7 @@
   const a = window.openstudio, store = a.store, log = [];
   const ok = (name, condition) => log.push(`${condition ? 'ok' : 'FAIL'} ${name}`);
   const q = (selector) => document.querySelector(selector);
-  const wait = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
+  const settle = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   const pointer = (el, type, init = {}) => {
     const r = el.getBoundingClientRect();
     el.dispatchEvent(new PointerEvent(type, {
@@ -23,7 +23,7 @@
   const pad = (ch, step) => row(ch).querySelector(`.cr-pad[data-step="${step}"]`);
   ok('swing does not force a drum row into piano roll view', !q('.cr-preview:not([hidden])') && row(hat).querySelectorAll('.cr-pad.on').length === 8);
   store.selectPattern(chords.id);
-  await wait();
+  await settle();
   const preview = q('.cr-preview:not([hidden])');
   const notes = JSON.stringify(chords.notes);
   ok('chords open in preview without editable pads underneath', preview && preview === row(keys).querySelector('.cr-preview') &&
@@ -31,7 +31,7 @@
   if (preview) {
     const r = preview.getBoundingClientRect();
     preview.dispatchEvent(new MouseEvent('click', { detail: 1, clientX: r.left + r.width * 0.8, clientY: r.bottom - 2, bubbles: true }));
-    await wait();
+    await settle();
     const scroller = q('.pr-scroller[aria-label="Piano roll notes"]');
     const rowHeight = scroller.querySelector('.pr-spacer').offsetHeight / 128;
     const centerPitch = 127.5 - (scroller.scrollTop + scroller.clientHeight / 2) / rowHeight;
@@ -85,7 +85,7 @@
   ok('Escape returns focus to the rack transport shortcuts', document.activeElement === q('.cr-scroll'));
   a.actions.loadDemo();
   q('.cr-graph-toggle').click();
-  await wait(100);
+  await settle();
   const bars = q('.cr-bars'), lane = q('.cr-graph select');
   const choose = (name) => { lane.value = name; lane.dispatchEvent(new Event('change')); };
   const hits = () => store.currentPattern.notes[store.selectedChannel.id];
