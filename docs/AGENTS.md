@@ -450,7 +450,7 @@ One undo restores the previous mix. A concurrent edit cancels the operation.
   changed sends and edited or linked effects. Existing effect settings from older projects are preserved.
 - Calibration uses channel volume for a shared insert or split kit. A recording needs its own insert for
   adjustment. Linked controls stay in place. The tool reports levels even if it has no independent fader.
-- The default is 24 active sources. Raise `maxSources` up to 125 if the report shows `skippedSources`.
+- The default is 24 active sources. Raise `maxSources` up to 500 if the report shows `skippedSources`.
   Selecting a shorter section also reduces the number of passes. Use `calibrate: false` to skip rendering.
 
 ### Preview a render or export a loop

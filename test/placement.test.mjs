@@ -25,7 +25,7 @@ test('free tracks respect the exact range, track mutes and an audio clip’s des
   assert.equal(store.freePlaylistTracks(2, 1)[0], 2);
   assert.equal(store.freePlaylistTracks(2, 1, { audio: true })[0], 3);
   assert.equal(store.freePlaylistTracks(2.25, 1)[0], 0);
-  for (const i of [-1, 0.1, 125, NaN]) assert.throws(() => add(store, i), /track/i);
+  for (const i of [-1, 0.1, PLAYLIST_TRACKS, NaN]) assert.throws(() => add(store, i), /track/i);
 });
 
 test('a full timeline refuses automatic MCP placements in one undo-safe edit', async () => {
@@ -43,7 +43,7 @@ test('a full timeline refuses automatic MCP placements in one undo-safe edit', a
   assert.equal(placed.clips[0].track, 0);
 });
 
-test('a take is preserved on a valid lane even with all 125 tracks in use', () => {
+test('a take is preserved on a valid lane even with all tracks in use', () => {
   const app = makeApp();
   const s = app.store;
   fill(s);
@@ -59,12 +59,12 @@ test('a take is preserved on a valid lane even with all 125 tracks in use', () =
 test('split preserves playback length, clip grouping and distinct lanes at the bottom edge', () => {
   const s = new Store();
   makeSplit(s);
-  const original = add(s, 124, 0, 48);
+  const original = add(s, PLAYLIST_TRACKS - 1, 0, 48);
   original.offset = 1.5;
   const group = groupClips(s, [original, add(s, 120, 64)]);
   add(s, 0, 0, 1);
   const parts = splitByChannel(s, original);
-  assert.deepEqual(parts.map((p) => p.track), [124, 1]);
+  assert.deepEqual(parts.map((p) => p.track), [PLAYLIST_TRACKS - 1, 1]);
   for (const part of parts) {
     assert.equal(part.group, group);
     assert.equal(part.offset, 1.5);

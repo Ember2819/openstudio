@@ -160,7 +160,7 @@ export function createBrowser(app) {
 
   function projectNodes() {
     const proj = store.project;
-    const routed = new Set(proj.channels.map((c) => c.mixer));
+    const routed = store.usedMixerTracks();
     return [
       {
         label: 'Current project', icon: 'file',
@@ -198,8 +198,14 @@ export function createBrowser(app) {
           }] : []),
           {
             label: 'Mixer', icon: 'mixer',
-            children: proj.mixer.slice(0, 126).map((m, i) => ({ m, i })).filter(({ m, i }) => i === 0 || routed.has(i))
-              .map(({ m, i }) => ({ label: m.name, icon: 'mixer', onClick: () => { proj.selected.mixer = i; store.emit('mixerSelection'); }, onDbl: () => wm.get('mixer').show() })),
+            children: [...routed].sort((a, b) => a - b).map((i) => ({ m: proj.mixer[i], i }))
+              .map(({ m, i }) => ({
+                label: !i || m.name === 'Insert ' + i ? m.name : i + ' · ' + m.name,
+                path: 'mixer-' + i, icon: 'mixer', color: m.color,
+                hint: 'Select mixer track · Double-click to open the mixer',
+                onClick: () => { proj.selected.mixer = i; store.emit('mixerSelection'); },
+                onDbl: () => wm.get('mixer').show(),
+              })),
           },
         ],
       },
@@ -339,11 +345,15 @@ export function createBrowser(app) {
     return button;
   }
 
-  // Dragging clips and faders should not rebuild the sound library.
-  const automationKey = () => JSON.stringify(store.project.automations.map((a) => [a.id, a.color, automationName(store, a), describeTarget(store, a.target)]));
-  let curves;
+  // A new route, renamed insert or deleted curve changes the tree.
+  // Dragging clips and faders should leave existing rows mounted.
+  const projectKey = () => JSON.stringify([
+    store.project.automations.map((a) => [a.id, a.color, automationName(store, a), describeTarget(store, a.target)]),
+    [...store.usedMixerTracks()].map((i) => [i, store.project.mixer[i].name, store.project.mixer[i].color]),
+  ]);
+  let outline;
   function render() {
-    curves = automationKey();
+    outline = projectKey();
     const q = search.value.trim().toLowerCase();
     const fragment = document.createDocumentFragment();
     let count = 0;
@@ -448,7 +458,7 @@ export function createBrowser(app) {
     if (next) { selectRow(next); next.scrollIntoView({ block: 'nearest' }); }
   });
   for (const evt of ['project', 'channels', 'patterns', 'sampleReady']) store.on(evt, render);
-  for (const evt of ['playlist', 'mixer']) store.on(evt, () => { if (curves !== automationKey()) render(); });
+  for (const evt of ['playlist', 'mixer', 'pads']) store.on(evt, () => { if (outline !== projectKey()) render(); });
   store.on('soundfontReady', () => { sounds = null; byFavorite.clear(); render(); });
   render();
 

@@ -73,12 +73,12 @@ test('loading a damaged or old project fills in defaults and keeps ids unique', 
   s.load(JSON.stringify({
     channels: [{ id: 7, type: 'synth', name: 'Lead' }],
     patterns: [{ id: 2, name: 'P' }],
-    playlist: { clips: [{ id: 9, pat: 2, track: 400, start: 0, len: 16 }, { id: 10, start: 0, len: 0 }] },
+    playlist: { clips: [{ id: 9, pat: 2, track: 900, start: 0, len: 16 }, { id: 10, start: 0, len: 0 }] },
   }));
   const p = s.project;
-  assert.equal(p.playlist.tracks.length, 125);
+  assert.equal(p.playlist.tracks.length, 500);
   assert.equal(p.playlist.clips.length, 1, 'zero-length clips are dropped');
-  assert.equal(p.playlist.clips[0].track, 124);
+  assert.equal(p.playlist.clips[0].track, 499);
   assert.equal(p.playlist.clips[0].type, 'pattern');
   assert.equal(p.channels[0].vol, 0.78);
   assert.ok(p.channels[0].params.cutoff > 0);

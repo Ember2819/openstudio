@@ -84,7 +84,7 @@ test('automatic fade previews follow the working position and never bake in inci
 test('invalid fields and competing project edits cannot corrupt or apply a stale draft', async () => {
   const { app, c, store } = clip();
   const edit = await openClipDraft(app, c);
-  for (const [key, value] of [['start', -1], ['track', 125], ['track', 2.4], ['gain', NaN], ['len', 0], ['offset', 1e18], ['fadeIn', 100], ['pitch', -25], ['mode', 'typo']]) {
+  for (const [key, value] of [['start', -1], ['track', 500], ['track', 2.4], ['gain', NaN], ['len', 0], ['offset', 1e18], ['fadeIn', 100], ['pitch', -25], ['mode', 'typo']]) {
     assert.throws(() => edit.change(key, value));
     assert.deepEqual(edit.clip, c);
   }

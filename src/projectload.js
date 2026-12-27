@@ -187,7 +187,10 @@ export function loadProjectData(store, base, raw, samples) {
   if (p.mode !== 'song') p.mode = 'pattern';
   if (!Number.isFinite(p.loop?.start) || !Number.isFinite(p.loop?.end) || p.loop.start < 0 || p.loop.start >= p.loop.end) p.loop = null;
   normalizeMixer(store, base.mixer, project.mixer);
-  if (!validMixerOrder(p)) delete p.mixerOrder;
+  // Preserve strip identities (and seeded effect tails) from older
+  // projects. New inserts are appended in their natural order.
+  if (!validMixerOrder(p, project.mixer?.length)) delete p.mixerOrder;
+  else while (p.mixerOrder.length < p.mixer.length) p.mixerOrder.push(p.mixerOrder.length);
   p.selected = { ...base.selected, ...p.selected };
   p.selected.mixer = index(p.selected.mixer, p.mixer);
   p.automations = Array.isArray(p.automations) ? p.automations : [];

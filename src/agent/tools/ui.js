@@ -1,3 +1,4 @@
+import { MIXER_TRACKS } from '../../limits.js';
 import { bool, choice, int, obj, ref } from '../schema.js';
 import { automationOf, channelOf, fail, mixerTrackOf, patternOf } from '../helpers.js';
 
@@ -36,7 +37,7 @@ export const tools = [
     name: 'set_selection',
     title: 'Set selection',
     description: 'Change what the editors show, like clicking in the app: the selected channel (piano roll / settings follow it), the current pattern (channel rack and pattern-mode playback), and the selected mixer track (effects panel).',
-    inputSchema: obj({ channel: ref('Channel'), pattern: ref('Pattern'), mixerTrack: int('Mixer track 0-125', { minimum: 0, maximum: 125 }) }),
+    inputSchema: obj({ channel: ref('Channel'), pattern: ref('Pattern'), mixerTrack: int('Mixer track, 0 for master', { minimum: 0, maximum: MIXER_TRACKS - 1 }) }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: 'Set selection' },
     run(a, app) {
       const { store } = app;

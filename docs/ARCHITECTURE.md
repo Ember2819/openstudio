@@ -40,9 +40,9 @@ One plain JSON object, `store.project`:
 | --- | --- |
 | `channels[]` | Instruments: `type` is `sf` (SoundFont), `synth`, `sampler` or `drum`; volume, pan, mixer track, params |
 | `patterns[]` | `notes[channelId] = [{ p, s, l, v, m? }]` — pitch, start and length in **steps** (16th notes), velocity, mute |
-| `playlist` | 125 `tracks[]` and `clips[]` of type `pattern`, `audio` or `auto` (start/len in steps) |
+| `playlist` | 500 `tracks[]` and `clips[]` of type `pattern`, `audio` or `auto` (start/len in steps) |
 | `automations[]` | A target descriptor plus curve points (`x` in steps, `y` normalised 0–1) |
-| `mixer[]` | Track 0 is master, 1–125 inserts: volume, pan, mute/solo, 10 FX slots, sends |
+| `mixer[]` | Track 0 is master, 1–500 are inserts with volume, pan, mute/solo, 10 FX slots, sends |
 | `loop`, `swing`, `bpm`, `timeSig`, `mode` | Transport-level settings |
 
 Conventions worth knowing:

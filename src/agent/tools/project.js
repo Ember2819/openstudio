@@ -5,7 +5,7 @@ import { importMidiClip, parseMidi } from '../../midiimport.js';
 import { buildMidi } from '../../midifile.js';
 import { parseFlp, importFlp, flpSamplePaths } from '../../flp.js';
 import { saveSnapshot, watchProject } from '../../projectio.js';
-import { validTimeSig } from '../../state.js';
+import { PLAYLIST_TRACKS, validTimeSig } from '../../state.js';
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -159,7 +159,7 @@ export const tools = [
     description: 'Import a Standard MIDI File as a new pattern with one channel per track/MIDI channel (channel 10 becomes a drum kit), and place it in the playlist. On an empty project the file\'s tempo is used.',
     inputSchema: obj({
       path: str('Absolute path of the .mid file'),
-      track: int('Playlist track for the new clip (default: first free track)', { minimum: 0, maximum: 124 }),
+      track: int('Playlist track for the new clip (default: first free track)', { minimum: 0, maximum: PLAYLIST_TRACKS - 1 }),
       start: step('Playlist start in steps (default 0)'),
     }, ['path']),
     annotations: { ...WRITE, title: 'Import MIDI' },

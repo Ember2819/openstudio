@@ -13,7 +13,7 @@ test('invalid mixer graphs never reach a live project listener or replace an uns
   s.on('project', () => changes++);
   for (const invalid of [
     [{ sends: { 1: 1 } }],
-    [null, { sends: { 500: 1 } }],
+    [null, { sends: { 501: 1 } }],
     [null, { sends: { 2: 0.8 } }, { sends: { 1: 0.8 } }],
     [null, { sends: { 2: 'bad' } }],
     [null, { fx: [{ type: 'missing-effect' }] }],

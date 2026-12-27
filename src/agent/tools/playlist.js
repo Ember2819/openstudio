@@ -1,3 +1,4 @@
+import { MIXER_TRACKS, PLAYLIST_TRACKS } from '../../limits.js';
 import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, guardRecording, patternOf, playlistTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
@@ -15,7 +16,7 @@ import { TempoMap } from '../../tempo.js';
 import { watchProject } from '../../projectio.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
-const TRACK = int('Playlist track, 0-124 (0 is the top track)', { minimum: 0, maximum: 124 });
+const TRACK = int('Playlist track, 0 is the top track', { minimum: 0, maximum: PLAYLIST_TRACKS - 1 });
 
 const TENSION = num('Curve bend from -1 (late) to 1 (early). Default 0.', { minimum: -1, maximum: 1 });
 const AUDIO_FIELDS = {
@@ -262,7 +263,7 @@ export const tools = [
       track: TRACK,
       action: choice(['remove', 'normalize', 'crossfade', 'group', 'ungroup', 'duplicate', 'slice', 'slip', 'trim_left', 'trim_right', 'move', 'make_unique', 'fit_to_pattern', 'split_by_channel', 'render_to_audio', 'mute', 'unmute'], 'What to do'),
       steps: step('Signed step offset. Duplicate takes a positive offset or defaults to the selection span.', { minimum: -MAX_STEP }),
-      tracks: int('Move by this many tracks (positive is down)', { minimum: -124, maximum: 124 }),
+      tracks: int('Move by this many tracks (positive is down)', { minimum: 1 - PLAYLIST_TRACKS, maximum: PLAYLIST_TRACKS - 1 }),
       at: step('Absolute position to slice at, in steps'),
       curve: choice(FADE_CURVES, 'Crossfade curve (default equalPower)'),
       tension: TENSION,
@@ -395,7 +396,7 @@ export const tools = [
     name: 'update_playlist_track',
     title: 'Update playlist track',
     description: 'Name, colour, mute or solo a playlist track, or route its audio clips to a mixer insert. Solo isolates sound sources and keeps automation and tempo active. Mute takes precedence.',
-    inputSchema: obj({ track: TRACK, name: str('Track name'), color: COLOR, mute: bool('Mute the whole track'), solo: bool('Solo this track along with other soloed tracks'), mixer: int('Mixer track for audio clips on this track', { minimum: 0, maximum: 125 }) }, ['track']),
+    inputSchema: obj({ track: TRACK, name: str('Track name'), color: COLOR, mute: bool('Mute the whole track'), solo: bool('Solo this track along with other soloed tracks'), mixer: int('Mixer track for audio clips on this track', { minimum: 0, maximum: MIXER_TRACKS - 1 }) }, ['track']),
     annotations: { ...WRITE, idempotentHint: true, title: 'Update playlist track' },
     run(a, app) {
       const { store } = app;

@@ -1,3 +1,4 @@
+import { MIXER_TRACKS, PLAYLIST_TRACKS } from '../../limits.js';
 import { COLOR, arr, bool, choice, int, num, step, obj, str } from '../schema.js';
 import { automationOf, channelOf, edit, fail, mixerTrackOf } from '../helpers.js';
 import { PAGE, readPage } from '../read.js';
@@ -10,8 +11,8 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fals
 
 const TARGET = obj({
   kind: choice(['mixer', 'channel', 'fx', 'slotMix', 'send', 'chparam', 'tempo'], 'What is automated'),
-  to: int('send: destination insert', { minimum: 1, maximum: 125 }),
-  track: int('mixer, send, slotMix or fx source track', { minimum: 0, maximum: 125 }),
+  to: int('send: destination insert', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
+  track: int('mixer, send, slotMix or fx source track', { minimum: 0, maximum: MIXER_TRACKS - 1 }),
   slot: int('fx or slotMix: effect slot', { minimum: 0, maximum: 9 }),
   id: int('channel / chparam: channel id'),
   param: choice(['vol', 'pan'], 'mixer / channel: which control'),
@@ -134,7 +135,7 @@ export const tools = [
       name: str('Name (default: describes the target)'),
       length: step('Curve length in steps (default one project bar)', { minimum: MIN_LENGTH }),
       points: arr(POINT, 'Curve points (at least 2 recommended)', { minItems: 1 }),
-      track: int('Playlist track for the clip (default: first free)', { minimum: 0, maximum: 124 }),
+      track: int('Playlist track for the clip (default: first free)', { minimum: 0, maximum: PLAYLIST_TRACKS - 1 }),
       start: step('Clip start in steps (default 0)'),
       color: COLOR,
     }, ['target']),

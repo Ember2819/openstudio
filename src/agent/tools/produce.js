@@ -8,7 +8,7 @@ import { STYLES, STYLE_IDS, DRUM_LANES } from '../music/styles.js';
 import { ENGINE_PRESETS, DRUM_KIT, allEnginePresets } from '../../audio/instruments.js';
 import { autoMix } from '../automix.js';
 import { COLORS } from '../../util.js';
-import { Store, blankProject } from '../../state.js';
+import { MIXER_TRACKS, Store, blankProject } from '../../state.js';
 import { SFX } from '../../audio/sfx.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -169,7 +169,7 @@ export const tools = [
       calibrate: bool('Measure stems and balance the faders (default true)'),
       plan: bool('Start with role-based routing, levels, pan and effects (default true). false only adjusts measured levels.'),
       range: obj({ start: step('First absolute step'), end: step('Exclusive end step') }, ['start', 'end'], 'Measure up to 64 bars or 15 minutes. Default is the busiest four bars of the current song or pattern.'),
-      maxSources: int('Maximum measured instruments and audio tracks (default 24)', { minimum: 1, maximum: 125 }),
+      maxSources: int('Maximum measured instruments and audio tracks (default 24)', { minimum: 1, maximum: MIXER_TRACKS - 1 }),
       dryRun: bool('Preview without changing the project or playback'),
       expectedRevision: str('Revision from get_project or a mix preview', { minLength: 1, maxLength: 128 }),
       style: choice(STYLE_IDS, 'Style, for the amount of reverb and delay (default: the song\'s)'),

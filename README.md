@@ -35,7 +35,7 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 **Workflow**
 - **Opens FL Studio projects (.flp)** — patterns, notes, playlist, channels and mixer, with built-in stand-ins for FL
   plugins and samples found beside the project.
-- **Channel rack** with swing, mute/solo and routing to all 125 mixer inserts. Click a melody preview to open
+- **Channel rack** with swing, mute/solo and routing to all 500 mixer inserts. Click a melody preview to open
   the piano roll, or change the display under **View**. Turn on **Mute removed steps** to restore hits with
   their original timing and velocity. Tab to the grid, move with the arrows and press **Space** to toggle
   a step. **Escape** returns Space to playback.
@@ -79,7 +79,7 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 - **Editing** in either timeline. Draw places one item, Paint repeats it, Shift-drag copies it, and a right-drag
   erases notes and regular clips along the pointer path. Click **Fit** for the entire arrangement or pattern. Shift-click it to zoom
   to the selection. Use **Shift+4** to return to the previous view.
-- **Mixer** with 125 inserts, ten effect slots each, and stereo meters with resettable peaks. Filter to
+- **Mixer** with 500 inserts, ten effect slots each, and stereo meters with resettable peaks. Filter to
   **Used** or choose **Compact** to fit more strips. Click a level for exact dB entry. Shift-select a range
   or Ctrl-click individual headers to move faders together. Alt isolates one control. **F2** renames and colors
   tracks. **Alt+←/→** reorders them with all their routing. Eight fader groups are saved with the project.
@@ -125,7 +125,7 @@ piano-roll / playlist / mixer workflow built with **Tauri** and the **Web Audio 
 
 ## Screenshots
 
-**Channel rack & mixer** — step sequencing with swing, mute/solo and mixer routing, beside a 125-insert mixer with
+**Channel rack & mixer** — step sequencing with swing, mute/solo and mixer routing, beside a 500-insert mixer with
 sends and stereo meters.
 
 ![Channel rack and mixer](docs/channel-rack-and-mixer.png)

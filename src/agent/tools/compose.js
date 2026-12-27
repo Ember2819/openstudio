@@ -1,3 +1,4 @@
+import { PLAYLIST_TRACKS } from '../../limits.js';
 import { bool, choice, int, num, obj, ref, str, arr } from '../schema.js';
 import { channelOf, edit, fail, guardRecording, patternOf } from '../helpers.js';
 import { songContext, rememberSong, partFor } from '../music/session.js';
@@ -317,7 +318,7 @@ export const tools = [
         bars: int('Section length in bars', { minimum: 1, maximum: 256 }),
         clips: arr(obj({
           pattern: ref('Pattern to play'),
-          track: int('Playlist track 0-124 (default: the first free track)', { minimum: 0, maximum: 124 }),
+          track: int('Playlist track, 0-based (default: the first free track)', { minimum: 0, maximum: PLAYLIST_TRACKS - 1 }),
           bars: int('How long it plays in bars (default: the whole section)', { minimum: 1, maximum: 256 }),
           at: int('Start this many bars into the section (default 0)', { minimum: 0, maximum: 255 }),
         }, ['pattern']), 'Pattern clips in this section', { minItems: 1, maxItems: 64 }),

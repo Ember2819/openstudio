@@ -11,7 +11,7 @@ import { projectRevision } from '../revision.js';
 import { MIXER_TRACKS } from '../../state.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
-const TRACK = int('Mixer track: 0 = master, 1-125 = inserts', { minimum: 0, maximum: 125 });
+const TRACK = int('Mixer track, 0 for master or a positive insert number', { minimum: 0, maximum: MIXER_TRACKS - 1 });
 const INSERT = int('Mixer insert number', { minimum: 1, maximum: MIXER_TRACKS - 1 });
 const REVISION = str('Only apply to this project revision. For a batch put expectedRevision on apply_edits instead.');
 function checkRevision(store, a) {

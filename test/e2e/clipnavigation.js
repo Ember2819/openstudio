@@ -35,14 +35,14 @@
   ok('an invalid bar position disables placement', placement('.primary').disabled);
   fill('start', '2:1.5');
   fill('length', '5.25');
-  fill('track', '124');
+  fill('track', '499');
   fill('offset', '1.625');
   placement('.primary').click();
   await settle();
   const [one] = list();
-  ok('place a pattern precisely without a mouse', one?.start === 16.5 && one.track === 124 && one.offset === 1.625 &&
+  ok('place a pattern precisely without a mouse', one?.start === 16.5 && one.track === 499 && one.offset === 1.625 &&
     one.len === 5.25 && store.undoStack.length === 1);
-  ok('the cursor follows the new clip onto the last track', grid === document.activeElement && name().includes('Track 125') &&
+  ok('the cursor follows the new clip onto the last track', grid === document.activeElement && name().includes('Track 500') &&
     name().includes('bar 2, step 1.5') && grid.scrollTop > 0 && active()?.getAttribute('aria-selected') === 'true');
   key('F2');
   await settle();

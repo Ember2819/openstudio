@@ -34,7 +34,7 @@ test('clip placement validates endpoints before touching the shared pattern or a
   assert.equal(auto.autoId, a.id);
   assert.ok(!('pat' in auto));
   for (const patch of [{ type: 'audio' }, { type: 'auto' }, { len: 0 }, { len: -1 }, { start: -1 }, { start: MAX_STEP - 2 },
-    { track: -1 }, { track: 125 }, { source: 5000 }, { offset: NaN }, { len: Infinity }]) {
+    { track: -1 }, { track: 500 }, { source: 5000 }, { offset: NaN }, { len: Infinity }]) {
     assert.throws(() => checkedPlacement(s, { ...base, ...patch }));
   }
   assert.equal(s.snapshot(), before);
@@ -47,15 +47,15 @@ test('nudging a mixed selection clamps the group and preserves source frames und
   auto.points[1].y = valueToNorm(store, target, 144);
   store.addClip({ type: 'auto', autoId: auto.id, start: 1, len: 16, track: 10 });
   const sampleId = store.addSample('Audio', new ArrayBuffer(8), { duration: 6 });
-  const a = store.addClip({ type: 'audio', sampleId, start: 3.5, len: 10.5, offset: 2.5, track: 122, reverse: true });
+  const a = store.addClip({ type: 'audio', sampleId, start: 3.5, len: 10.5, offset: 2.5, track: 497, reverse: true });
   const b = store.addClip({ pat, start: 1.5, track: 1, len: 9 });
   const map = new TempoMap(store, 'song'), take = sourceRange(a, map);
   nudgeClips(store, [a, b], -16, -3);
-  assert.deepEqual([a.start, a.track, b.start, b.track], [2, 121, 0, 0]);
+  assert.deepEqual([a.start, a.track, b.start, b.track], [2, 496, 0, 0]);
   nudgeClips(store, [a, b], -1, -1);
   assert.equal(store.undoStack.length, 1, 'blocked movement is no edit');
   nudgeClips(store, [a, b], 8, 10);
-  assert.deepEqual([a.start, a.track, b.start, b.track], [10, 124, 8, 3]);
+  assert.deepEqual([a.start, a.track, b.start, b.track], [10, 499, 8, 3]);
   for (const field of ['from', 'to']) assert.ok(Math.abs(sourceRange(a, map)[field] - take[field]) < 1e-6);
   assert.equal(store.undoStack.length, 2);
 });

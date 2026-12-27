@@ -1,4 +1,5 @@
 // Built-in mixer effects. Each effect: { input, output, set(key, value), dispose() }.
+import { MIXER_TRACKS } from '../limits.js';
 import { alignLink } from './latency.js';
 import { hashSeed, rng } from '../random.js';
 
@@ -189,7 +190,7 @@ EFFECT_DEFS.multiband = {
 EFFECT_DEFS.sidechain = {
   name: 'Sidechain compressor',
   params: [
-    { key: 'source', label: 'Key input', type: 'track', min: 1, max: 125, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
+    { key: 'source', label: 'Key input', type: 'track', min: 1, max: MIXER_TRACKS - 1, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
     { key: 'threshold', label: 'Threshold', min: -60, max: 0, def: -30, fmt: (v) => `${v.toFixed(0)} dB` },
     { key: 'ratio', label: 'Ratio', min: 1, max: 20, def: 6, fmt: (v) => `${v.toFixed(1)}:1` },
     { key: 'depth', label: 'Max reduction', min: 0, max: 48, def: 18, fmt: (v) => `−${v.toFixed(0)} dB` },
@@ -252,7 +253,7 @@ EFFECT_DEFS.pitchcorrect = {
 EFFECT_DEFS.vocoder = {
   name: 'Vocoder',
   params: [
-    { key: 'source', label: 'Modulator (voice)', type: 'track', min: 1, max: 125, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
+    { key: 'source', label: 'Modulator (voice)', type: 'track', min: 1, max: MIXER_TRACKS - 1, def: 1, step: 1, fmt: (v) => `Insert ${v}` },
     { key: 'formant', label: 'Formant', min: -12, max: 12, def: 0, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} st` },
     { key: 'release', label: 'Release', min: 0.005, max: 0.3, def: 0.04, log: true, fmt: (v) => `${(v * 1000).toFixed(0)} ms` },
     { key: 'sibilance', label: 'Sibilance', min: 0, max: 1, def: 0.3, fmt: pct },

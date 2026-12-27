@@ -123,12 +123,15 @@ try {
   const beforeBatch = await must('get_project');
   const edits = [
     { tool: 'add_pattern', as: 'part', arguments: { name: 'Batch test' } },
-    { tool: 'add_clips', arguments: { clips: [{ type: 'pattern', pattern: { $ref: 'part.id' }, start: 24, track: 3 }] } },
+    { tool: 'add_clips', arguments: { clips: [{ type: 'pattern', pattern: { $ref: 'part.id' }, start: 24, track: 499 }] } },
+    { tool: 'update_playlist_track', arguments: { track: 499, mixer: 500 } },
   ];
   const preview = await must('apply_edits', { edits, expectedRevision: beforeBatch.revision, dryRun: true });
   ok('preview has no side effects', preview.changed && !preview.applied && (await must('get_project')).revision === beforeBatch.revision);
   const commit = await must('apply_edits', { edits, expectedRevision: preview.revision });
   ok('batch resolves ids and publishes together', commit.applied && (await must('get_project')).playlist.clipCount === 1);
+  const lastLane = (await must('get_project', { detail: 'index' })).playlist.tracks.find((row) => row.track === 499);
+  ok('the last playlist lane reaches the last insert', lastLane?.mixer === 500 && lastLane.clips === 1);
   const stale = await run('apply_edits', { edits, expectedRevision: preview.revision });
   ok('stale batch rejected', stale.error?.includes('revision'));
   await must('history', { action: 'undo' });
@@ -162,14 +165,14 @@ try {
   const kit = await must('apply_edits', { edits: [
     { tool: 'add_channel', as: 'kit', arguments: { type: 'pads', emptyPads: true } },
     { tool: 'set_pads', arguments: { channel: { $ref: 'kit.id' }, pads: [
-      { pad: 'B2', key: 'E3', mixer: 9, spread: true, layers: [{ voice: 'rim' }, { voice: 'kick' }] },
+      { pad: 'B2', key: 'E3', mixer: 500, spread: true, layers: [{ voice: 'rim' }, { voice: 'kick' }] },
     ] } },
     { tool: 'set_steps', arguments: { channel: { $ref: 'kit.id' }, grid: 'X...x...', pitch: 'E3' } },
   ] });
   const id = kit.results[0].value.id;
   const pad = (await must('get_pads', { channel: id, pad: 'B2' })).pads[0];
   const hits = await must('render_audio', { scope: 'pattern', channel: id, tail: 0, range: { start: 0, end: 8 } });
-  ok('agent pad edits reach an audible kit with two velocity layers', pad.key === 40 && pad.mixer === 9 &&
+  ok('agent pad edits reach an audible kit with two velocity layers', pad.key === 40 && pad.mixer === 500 &&
     pad.layers[0].max === 64 && pad.layers[1].min === 65 && !hits.silent);
   await must('history', { action: 'undo' });
   ok('undoing a kit setup removes the channel and its pattern notes', (await must('get_project')).counts.channels === reverted.counts.channels);

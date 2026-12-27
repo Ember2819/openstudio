@@ -1,4 +1,5 @@
 import { Emitter, COLORS, ROOT_NOTE, arrayBufferToBase64 } from './util.js';
+import { MIXER_TRACKS, PLAYLIST_TRACKS } from './limits.js';
 import { checkClipTime, checkTimeline } from './timeline.js';
 import { feedbackSources } from './audio/routing.js';
 import { makePads, checkPads, defaultPadKey } from './audio/pads.js';
@@ -10,8 +11,7 @@ import { defaultParams } from './audio/instruments.js';
 
 export const STEPS_PER_BEAT = 4;
 export const STEPS_PER_BAR = 16; // in 4/4; a project's bar length is barSteps(project)
-export const MIXER_TRACKS = 126; // 0 = master, 1..125 inserts
-export const PLAYLIST_TRACKS = 125;
+export { MIXER_TRACKS, PLAYLIST_TRACKS };
 const slotTarget = (t) => t.kind === 'fx' || t.kind === 'slotMix';
 const UNDO_BUDGET = 96 * 1024 * 1024; // characters kept in the undo history (~190 MB of UTF-16)
 
@@ -351,7 +351,11 @@ export class Store extends Emitter {
       if (m.name !== `Insert ${i}` || m.vol !== 0.8 || m.pan !== 0 || m.mute || m.solo || m.color ||
           m.master === false || m.bypass || m.group || m.bus || m.fx.some(Boolean) || sends.length) used.add(i);
       for (const to of sends) used.add(Number(to));
-      for (const fx of m.fx) if (fx?.params?.source != null) used.add(fx.params.source);
+      for (const fx of m.fx) {
+        if (fx?.type !== 'sidechain' && fx?.type !== 'vocoder') continue;
+        const source = Math.round(fx.params.source);
+        if (source > 0 && p.mixer[source]) used.add(source);
+      }
     });
     return used;
   }

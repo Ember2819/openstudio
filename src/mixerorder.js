@@ -4,9 +4,9 @@
 export const stripId = (project, i) => project.mixerOrder?.[i] ?? i;
 export const stripIndex = (project, id) => project.mixerOrder?.indexOf(id) ?? id;
 
-export function validMixerOrder(p) {
+export function validMixerOrder(p, savedLength = p.mixer.length) {
   const order = p.mixerOrder;
-  return Array.isArray(order) && order.length === p.mixer.length && order[0] === 0 &&
+  return Array.isArray(order) && order.length === savedLength && savedLength <= p.mixer.length && order[0] === 0 &&
     order.every((i) => Number.isInteger(i) && i >= 0 && i < order.length) && new Set(order).size === order.length;
 }
 

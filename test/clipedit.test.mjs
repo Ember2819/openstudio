@@ -63,7 +63,7 @@ test('copy validation precedes mutation, nested stretch settings and group ids a
   groupClips(s, [a, b]);
   const before = s.snapshot();
   assert.throws(() => copyClips(s, [a, b], MAX_STEP - 3));
-  assert.throws(() => copyClips(s, [a, b], 0, 124));
+  assert.throws(() => copyClips(s, [a, b], 0, 499));
   assert.equal(s.snapshot(), before);
   const [x, y] = copyClips(s, [a, b], 1.5, 2);
   assert.equal(x.group, y.group);

@@ -67,7 +67,7 @@ test('one invalid pad, source or velocity range rolls back the entire kit edit',
   for (const bad of [
     { pad: 2, layers: [{ sample: 999 }] }, { pad: 2, layers: [{}] }, { pad: 2, layers: [{ voice: 'kick', reverse: true }] },
     { pad: 2, layers: [{ voice: 'ride', min: 92, max: 10 }] }, { pad: 2, layers: [{ voice: 'ride', sample: 11 }] },
-    { pad: 2, key: 122 }, { pad: 'a1' }, { pad: 33 }, { pad: 'B17' }, { pad: 'C1' }, { pad: 2, mixer: 126 },
+    { pad: 2, key: 122 }, { pad: 'a1' }, { pad: 33 }, { pad: 'B17' }, { pad: 'C1' }, { pad: 2, mixer: 501 },
   ]) {
     await callFails(app, 'set_pads', { pads: [{ pad: 'A1', key: 122, name: 'Changed' }, bad] });
     assert.equal(app.store.snapshot(), before);

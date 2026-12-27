@@ -1,4 +1,4 @@
-// Read-only views of the project for agents: compact, named, and without the 125 empty mixer/playlist tracks.
+// Read-only views of the project for agents: compact, named, and without the empty mixer/playlist tracks.
 import { mixerSources } from '../mixersources.js';
 import { padName, padNumber } from '../audio/pads.js';
 import { PARAM_META } from '../audio/instruments.js';

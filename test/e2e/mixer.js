@@ -89,16 +89,16 @@
   ok('undo carries the open effect back', a.effectWindow.current()?.track === 1 && q('.fxw-track').textContent.includes('Rhythm'));
   a.effectWindow.win.hide();
   key(name, 'End');
-  ok('End selects and reveals the last insert', s.project.selected.mixer === 125 &&
-    strip(125).getBoundingClientRect().right <= q('.mx-scroll').getBoundingClientRect().right + 1);
-  key(strip(125, '.mx-name'), 'l', { ctrlKey: true });
-  ok('Ctrl+L routes the selected channel to the focused strip', s.selectedChannel.mixer === 125);
+  ok('End selects and reveals the last insert', s.project.selected.mixer === 500 &&
+    strip(500).getBoundingClientRect().right <= q('.mx-scroll').getBoundingClientRect().right + 1);
+  key(strip(500, '.mx-name'), 'l', { ctrlKey: true });
+  ok('Ctrl+L routes the selected channel to the focused strip', s.selectedChannel.mixer === 500);
   click(list('.mx-toggle')[0]);
-  ok('Used keeps named tracks, buses and selected channels', !strip(1).hidden && !strip(5).hidden && !strip(125).hidden && !strip(7));
-  key(strip(125, '.mx-name'), 'a', { ctrlKey: true });
-  ok('Ctrl+A respects the used filter', selected() === '1,2,3,4,5,125');
-  key(strip(125, '.mx-name'), 'Escape');
-  ok('Escape returns to just the current insert', selected() === '125');
+  ok('Used keeps named tracks, buses and selected channels', !strip(1).hidden && !strip(5).hidden && !strip(500).hidden && !strip(7));
+  key(strip(500, '.mx-name'), 'a', { ctrlKey: true });
+  ok('Ctrl+A respects the used filter', selected() === '1,2,3,4,5,500');
+  key(strip(500, '.mx-name'), 'Escape');
+  ok('Escape returns to just the current insert', selected() === '500');
   click(strip(1, '.mx-name'));
   win.el.classList.add('resizing');
   const overflow = [];

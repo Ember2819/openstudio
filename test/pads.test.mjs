@@ -93,7 +93,7 @@ test('invalid maps fail without replacing the current project or introducing bro
   const ch = s.addChannel({ type: 'pads', name: 'Kit' });
   const before = s.serialize();
   for (const changes of [
-    { gain: 3 }, { pan: NaN }, { mode: 'missing' }, { key: 128 }, { cutBy: 33 }, { mixer: 126 },
+    { gain: 3 }, { pan: NaN }, { mode: 'missing' }, { key: 128 }, { cutBy: 33 }, { mixer: 501 },
     { layers: [makeLayer({ sampleId: 777 })] }, { layers: [makeLayer({ voice: 'kick', min: 45, max: 30 })] },
     { layers: [makeLayer({ voice: 'unknown' })] }, { layers: [makeLayer({ sampleId: 1, voice: 'kick' })] },
     { layers: [makeLayer({ voice: 'hat', start: 1, end: 1 })] },

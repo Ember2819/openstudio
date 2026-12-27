@@ -579,7 +579,7 @@ test('edit_clips moves, trims, slips and slices with fractional steps and one un
 test('edit_clips rejects an ambiguous or out-of-range move before modifying any clips', async () => {
   const app = makeApp();
   const { store } = app;
-  const pair = [0, 124].map((track) => store.addClip({ track, pat: store.currentPattern.id, start: 0, len: 3.125 }));
+  const pair = [0, 499].map((track) => store.addClip({ track, pat: store.currentPattern.id, start: 0, len: 3.125 }));
   const ids = pair.map((c) => c.id);
   const before = store.snapshot();
   for (const args of [

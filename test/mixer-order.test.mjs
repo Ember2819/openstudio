@@ -6,19 +6,19 @@ import { link } from '../src/controllers.js';
 
 test('every valid mixer relocation is a stable permutation, including discontinuous selections', () => {
   const { store: s } = makeApp();
-  for (const tracks of [[1], [2, 3, 8], [4, 98, 121], [125], [63, 64]]) {
-    for (let shift = 1 - tracks[0]; shift <= 125 - tracks.at(-1); shift++) {
+  for (const tracks of [[1], [2, 3, 8], [4, 98, 121], [125], [63, 64], [500], [4, 245, 396, 498]]) {
+    for (let shift = 1 - tracks[0]; shift <= 500 - tracks.at(-1); shift++) {
       const dest = mixerMove(s.project.mixer, tracks, shift);
       assert.equal(dest[0], 0);
-      assert.equal(new Set(dest).size, 126);
+      assert.equal(new Set(dest).size, 501);
       let last = -1;
       dest.forEach((j, i) => {
         if (tracks.includes(i)) assert.equal(j, i + shift);
-        else { assert.ok(last < j && j < 126); last = j; }
+        else { assert.ok(last < j && j < 501); last = j; }
       });
     }
   }
-  for (const tracks of [[0], [2, 2], [-1], [], [125]]) assert.throws(() => moveInserts(s, tracks, 1), RangeError);
+  for (const tracks of [[0], [2, 2], [-1], [], [500]]) assert.throws(() => moveInserts(s, tracks, 1), RangeError);
   assert.equal(s.dirty, false);
 });
 
@@ -134,4 +134,57 @@ test('old projects with orphan curves or broken strip identities can still be in
   const summary = await call(app, 'get_project');
   assert.equal(summary.mixer.length, 5);
   assert.equal(summary.automations.length, 1);
+});
+
+test('legacy projects keep reordered inserts, controls and sends when extended to 500', () => {
+  const { store } = makeApp();
+  moveInserts(store, [1], 124);
+  const before = JSON.parse(store.serialize());
+  before.mixer.length = before.mixerOrder.length = 126;
+  before.playlist.tracks.length = 125;
+  before.mixer[3].sends = { 125: 0.55 };
+  before.mixer[125].name = 'Inputs';
+  before.playlist.tracks[124].mixer = 125;
+  before.selected.mixer = 125;
+  store.load(JSON.stringify(before));
+  const p = store.project;
+  assert.equal(p.mixer.length, 501);
+  assert.equal(p.playlist.tracks.length, 500);
+  assert.equal(stripId(p, 125), 1);
+  assert.equal(stripIndex(p, 500), 500);
+  assert.equal(p.mixer[125].name, 'Inputs');
+  assert.equal(p.playlist.tracks[124].mixer, 125);
+  assert.equal(p.mixer[3].sends[125], 0.55);
+  assert.equal(p.selected.mixer, 125);
+  moveInserts(store, [125], 375);
+  assert.equal(stripId(p, 500), 1);
+  assert.equal(p.playlist.tracks[124].mixer, 500);
+  assert.equal(p.mixer[3].sends[500], 0.55);
+  store.undo();
+  assert.equal(store.project.mixer[125].name, 'Inputs');
+  before.mixerOrder[1] = 0;
+  store.load(JSON.stringify(before));
+  assert.equal(store.project.mixerOrder, undefined);
+});
+
+test('an agent routes the last lane and channel, uses insert 500 as a key and edits its send', async () => {
+  const app = makeApp(), s = app.store;
+  const edits = [
+    { tool: 'update_channel', arguments: { channel: s.selectedChannel.id, mixer: 500 } },
+    { tool: 'update_playlist_track', arguments: { track: 499, name: 'Last', mixer: 500 } },
+    { tool: 'set_effect', arguments: { track: 499, type: 'sidechain', params: { source: 500 } } },
+    { tool: 'route_mixer_tracks', arguments: { from: [500], to: 498, action: 'add' } },
+    { tool: 'create_automation', arguments: { target: { kind: 'send', track: 500, to: 498 }, track: 499 } },
+  ];
+  await call(app, 'apply_edits', { edits });
+  s.load(s.serialize());
+  const p = s.project;
+  assert.equal(p.mixer[499].fx[0].params.source, 500);
+  assert.equal(p.playlist.clips[0].track, 499);
+  assert.equal(p.playlist.tracks[499].mixer, 500);
+  assert.equal(s.selectedChannel.mixer, 500);
+  assert.equal(p.automations[0].target.track, 500);
+  assert.equal(p.mixer[500].sends[498], 0.8);
+  await callFails(app, 'get_mixer_track', { track: 501 });
+  await callFails(app, 'update_playlist_track', { track: 500, mixer: 1 });
 });

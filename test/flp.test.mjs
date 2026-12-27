@@ -33,7 +33,7 @@ function mixerRecord(insert, pid, value, slot = 0) {
   return [...u32(0), pid, 0, ...u16((insert << 6) | slot), ...i32(value)];
 }
 
-function buildFlp() {
+function buildFlp(lastLane = 0) {
   const e = [];
   e.push(...ev(199, ascii('21.0.3.3517')));
   e.push(...ev(156, 128500)); // 128.5 BPM
@@ -61,7 +61,7 @@ function buildFlp() {
   e.push(...ev(99, 0), ...ev(241, utf16('Arrangement')));
   e.push(...ev(233, [
     ...item({ pos: 0, len: 384, track: 0, pattern: 1 }),
-    ...item({ pos: 384, len: 384, track: 0, pattern: 1, start: 96, muted: true }),
+    ...item({ pos: 384, len: 384, track: lastLane, pattern: 1, start: 96, muted: true }),
     ...item({ pos: 0, len: 384, track: 3, pattern: 9 }), // a pattern that does not exist
     ...item({ pos: 96, len: 24, track: 4, channel: 4 }), // an audio clip whose file is missing
   ]));
@@ -230,4 +230,14 @@ test('several FL Studio paths pointing at the same sample share one audio entry 
   assert.equal(samplerIds.length, 2);
   assert.equal(samplerIds[0], samplerIds[1]);
   assert.equal(store.samples.size, 1);
+});
+
+test('FLP arrangement lanes beyond 125 stay separate through import and save', () => {
+  const store = new Store();
+  for (const index of [124, 125, 199, 255, 499]) {
+    const flp = parseFlp(buildFlp(index));
+    importFlp(store, flp);
+    store.load(store.serialize());
+    assert.equal(store.project.playlist.clips[1].track, index);
+  }
 });

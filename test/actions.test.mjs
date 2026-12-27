@@ -169,12 +169,12 @@ test('playlist drops keep fractional durations and refuse to place clips outside
   const app = setup();
   const { store, actions, transport } = app;
   const files = ['one.wav', 'two.wav'].map((name) => new File([new Uint8Array(32)], name));
-  await actions.importSamples(files, { start: 1, track: 124 });
+  await actions.importSamples(files, { start: 1, track: 499 });
   assert.match(dialogs.join(), /tracks/);
   assert.equal(store.samples.size, 0);
   assert.equal(store.dirty, false);
-  const clips = await actions.importSamples(files, { start: 1, track: 123 });
-  assert.deepEqual(clips.map((c) => c.track), [123, 124]);
+  const clips = await actions.importSamples(files, { start: 1, track: 498 });
+  assert.deepEqual(clips.map((c) => c.track), [498, 499]);
   assert.ok(Math.abs(clips[0].len * transport.stepDur - 2) < 1e-6);
   store.undo();
   assert.equal(store.project.playlist.clips.length, 0);

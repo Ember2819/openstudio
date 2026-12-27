@@ -238,7 +238,7 @@ export class Engine {
   }
 
   /**
-   * A mixer strip, built on first use. Only a handful of the 125 inserts are ever used, and each strip is ~9
+   * A mixer strip, built on first use. Most projects use only a few inserts, and each strip is ~9
    * nodes (two of them analysers that the browser keeps processing), so strips nobody routes to stay unbuilt —
    * which also makes every offline render (export, agent analysis) start much faster.
    */

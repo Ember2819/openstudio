@@ -1,3 +1,4 @@
+import { MIXER_TRACKS } from '../limits.js';
 import { h } from '../util.js';
 import { projectRevision } from '../agent/revision.js';
 import { guardRecording } from '../agent/helpers.js';
@@ -120,7 +121,7 @@ export async function autoMixDialog(app) {
       scope: scope.field.value === 'pattern' ? 'pattern' : 'song',
       ...(scope.field.value === 'loop' ? { range: { start: loop.start, end: loop.end } } : {}),
       plan: mode.field.value === 'all', style: style.field.value,
-      strength: +strength.value / 100, maxSources: 125, expectedRevision: projectRevision(store),
+      strength: +strength.value / 100, maxSources: MIXER_TRACKS - 1, expectedRevision: projectRevision(store),
     };
     error.textContent = '';
     form.hidden = primary.disabled = true;

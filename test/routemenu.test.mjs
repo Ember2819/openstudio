@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mixerRouteItems, ROUTE_GROUP } from '../src/ui/routemenu.js';
 
-// the app's mixer: track 0 is Master, 1..125 are inserts (MIXER_TRACKS)
+// Exercise an incomplete final group with a legacy mixer size.
 const INSERTS = 125;
 const names = (overrides = {}) =>
   Array.from({ length: INSERTS + 1 }, (_, i) => overrides[i] ?? (i === 0 ? 'Master' : `Insert ${i}`));
@@ -51,4 +51,17 @@ test('renamed tracks keep their insert number in the label', () => {
   // default names and the master stay as they are
   assert.equal(items[0].label, 'Master');
   assert.equal(items.at(-1).submenu().at(-1).label, 'Insert 125');
+});
+
+test('the final route group reaches insert 500 once and marks it correctly', () => {
+  const names = Array.from({ length: 501 }, (_, i) => i ? 'Insert ' + i : 'Master');
+  let target;
+  const menu = mixerRouteItems(names, 500, (i) => { target = i; });
+  assert.equal(menu.at(-1).label, 'Inserts 497–500');
+  assert.equal(menu.at(-1).checked, true);
+  const final = menu.slice(1).flatMap((item) => item.submenu());
+  assert.equal(final.length, 500);
+  assert.equal(final.filter((item) => item.checked).length, 1);
+  final.at(-1).action();
+  assert.equal(target, 500);
 });
