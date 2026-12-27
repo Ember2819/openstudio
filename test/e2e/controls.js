@@ -38,6 +38,49 @@
   ok('recording source is discoverable by left click', /Audio into the playlist/.test(q('.menu')?.textContent));
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 
+  const navigate = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+    key, code: key === ' ' ? 'Space' : key, bubbles: true, cancelable: true,
+  }));
+  const activeName = () => document.activeElement.querySelector('.m-label')?.textContent;
+  const file = q('.menubar [role=menuitem]');
+  file.focus();
+  navigate('End');
+  ok('the main menu has one Tab stop and End reaches Help', document.activeElement.textContent === 'Help' &&
+    [...bar.querySelectorAll('.menu-btn')].filter((el) => el.tabIndex === 0).length === 1);
+  navigate('ArrowRight');
+  navigate('ArrowDown');
+  ok('opening File focuses the first command', activeName() === 'New project' && file.getAttribute('aria-expanded') === 'true');
+  navigate('ArrowDown');
+  const parent = document.activeElement;
+  navigate('ArrowRight');
+  ok('Right opens a submenu and moves focus inside', parent.getAttribute('aria-expanded') === 'true' &&
+    document.getElementById(parent.getAttribute('aria-controls'))?.contains(document.activeElement));
+  navigate('Escape');
+  ok('Escape returns to the submenu trigger', document.activeElement === parent && parent.getAttribute('aria-expanded') === 'false');
+  navigate('s');
+  navigate('a');
+  ok('typing a prefix locates a menu command', activeName() === 'Save');
+  navigate('ArrowRight');
+  ok('Right from a command opens the next main menu', q('.menu')?.getAttribute('aria-label') === 'Edit' && file.getAttribute('aria-expanded') === 'false');
+  navigate('Enter');
+  ok('disabled Undo remains discoverable without invoking Clear', activeName() === 'Undo' &&
+    document.activeElement.getAttribute('aria-disabled') === 'true' && !a.store.undoStack.length);
+  navigate('Escape');
+  ok('closing the menu restores its button', !q('.menu') && document.activeElement.textContent === 'Edit');
+  const snap = a.wm.get('playlist').el.querySelector('.snap-dd');
+  snap.focus();
+  snap.click();
+  navigate('End');
+  navigate(' ');
+  ok('Space chooses a snap division and leaves playback stopped', a.ui.snap === 'bar' && document.activeElement === snap && !a.transport.playing);
+  snap.click();
+  navigate('Home');
+  navigate('Enter');
+  ok('Enter restores Line snap', a.ui.snap === 'line' && !q('.menu'));
+  snap.click();
+  navigate('Tab');
+  ok('Tab dismisses menus without activating a command', !q('.menu') && a.ui.snap === 'line');
+
   const notes = [];
   a.on('keyboardNote', (e) => notes.push(e));
   key('KeyZ');

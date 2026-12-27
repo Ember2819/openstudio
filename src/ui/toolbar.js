@@ -148,10 +148,24 @@ export function createToolbar(app) {
     ],
   };
 
-  const menuButtons = Object.keys(menus).map((name) => {
-    const b = h('button', { class: 'menu-btn', 'aria-haspopup': 'menu' }, name[0] + name.slice(1).toLowerCase());
-    b.addEventListener('click', () => open(b, name));
+  const menuNames = Object.keys(menus);
+  const menuButtons = menuNames.map((name, index) => {
+    const b = h('button', { class: 'menu-btn', role: 'menuitem', tabIndex: index ? -1 : 0,
+      'aria-haspopup': 'menu', 'aria-expanded': 'false' }, name[0] + name.slice(1).toLowerCase());
+    b.addEventListener('focus', () => {
+      for (const other of menuButtons) other.tabIndex = other === b ? 0 : -1;
+    });
+    b.addEventListener('click', (e) => open(b, name, { keyboard: e.detail === 0 }));
     b.addEventListener('pointerenter', () => { if (menuOpen && menuOpen !== b) open(b, name); });
+    b.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const move = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: menuButtons.length - 1 };
+      if (Object.hasOwn(move, e.key)) menuButtons[(move[e.key] + menuButtons.length) % menuButtons.length].focus();
+      else if (['ArrowDown', 'ArrowUp', ' ', 'Enter'].includes(e.key)) open(b, name, { keyboard: true, last: e.key === 'ArrowUp' });
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
     return b;
   });
   let menuOpen = null;
@@ -161,17 +175,26 @@ export function createToolbar(app) {
     const over = e.target.closest?.('.menu') || menuButtons.some((b) => b.contains(e.target));
     if (over) { clearTimeout(leaveTimer); leaveTimer = null; } else if (!leaveTimer) leaveTimer = setTimeout(closeMenus, 220);
   };
-  function open(btn, name) {
+  function open(btn, name, options) {
     closeMenus();
     menuOpen = btn;
     menuButtons.forEach((m) => m.classList.toggle('open', m === btn));
-    showMenuBelow(btn, menus[name](), { onClose: () => {
-      menuOpen = null;
-      menuButtons.forEach((m) => m.classList.remove('open'));
-      clearTimeout(leaveTimer);
-      leaveTimer = null;
-      window.removeEventListener('pointermove', onMenuPointerMove, true);
-    } });
+    showMenuBelow(btn, menus[name](), {
+      ...options,
+      onSwitch(dir) {
+        const next = (menuButtons.indexOf(btn) + dir + menuButtons.length) % menuButtons.length;
+        closeMenus();
+        menuButtons[next].focus();
+        open(menuButtons[next], menuNames[next], { keyboard: true });
+      },
+      onClose() {
+        menuOpen = null;
+        menuButtons.forEach((m) => m.classList.remove('open'));
+        clearTimeout(leaveTimer);
+        leaveTimer = null;
+        window.removeEventListener('pointermove', onMenuPointerMove, true);
+      },
+    });
     window.addEventListener('pointermove', onMenuPointerMove, true);
   }
 
@@ -186,7 +209,7 @@ export function createToolbar(app) {
   const recBtn = h('button', { class: 'tbtn big rec', 'data-hint': 'Record — notes into the piano roll and / or audio input into the playlist (right-click to choose)', onClick: () => transport.setRecording(!transport.recording) }, icon('record'));
   recBtn.addEventListener('contextmenu', (e) => { e.preventDefault(); const r = recBtn.getBoundingClientRect(); showMenu(recordMenu(), r.left, r.bottom); });
   const recordOptions = h('button', { class: 'tbtn rec-options', 'data-hint': 'Choose what to record', 'aria-haspopup': 'menu',
-    onClick: () => showMenuBelow(recBtn, recordMenu()) }, icon('chevronDown'));
+    onClick: () => showMenuBelow(recordOptions, recordMenu()) }, icon('chevronDown'));
   const typingBtn = h('button', { class: 'tbtn typing-piano', 'aria-label': 'Typing keyboard to piano',
     onClick: () => actions.toggleTypingPiano() }, icon('keys'));
   const metroBtn = h('button', { class: 'tbtn', 'data-hint': 'Metronome (Ctrl+M)', onClick: () => transport.setMetronome(!transport.metronome) }, icon('metronome'));
@@ -370,7 +393,7 @@ export function createToolbar(app) {
 
   const row1 = h('div', { class: 'tb-row tb-row1' },
     h('div', { class: 'brand' }, icon('studio'), 'OpenStudio'),
-    h('div', { class: 'menubar' }, menuButtons),
+    h('div', { class: 'menubar', role: 'menubar', 'aria-label': 'Main menu' }, menuButtons),
     h('div', { class: 'tb-sep' }), hintPanel,
     h('div', { class: 'tb-flex' }), statusEl, updateBtn, findBtn,
     h('div', { class: 'tb-group utilities' }, undoBtn, redoBtn, h('div', { class: 'tb-sep' }), saveBtn, exportBtn, helpBtn, prefsBtn));
