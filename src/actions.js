@@ -588,8 +588,8 @@ export function createActions(app) {
     addAudioTake(buffer, step) { return a.addAudioTakes([{ buffer, step }])[0]; },
 
     /**
-     * Recorded takes -> samples and audio clips, one undo step. Several takes are the passes of a loop: each goes on
-     * the next free track and all but the last are muted, so the newest pass plays and the others are there to comp.
+     * Recordings become samples and clips together. The recorder supplies
+     * per-pass mutes so seeks and material before a loop remain audible.
      */
     addAudioTakes(takes) {
       if (!takes.length) return [];
@@ -598,10 +598,10 @@ export function createActions(app) {
       const clips = store.transaction(() => {
         const names = new Set([...store.samples.values()].map((s) => s.name));
         let n = 1;
-        return takes.map(({ buffer, step }, i) => {
+        return takes.map(({ buffer, step, mute }, i) => {
           while (names.has(`Take ${n}.wav`)) n++;
           const id = store.addSample(`Take ${n++}.wav`, encodeWav(buffer, { float: true }), buffer);
-          const start = Math.max(0, Math.round(step * 1000) / 1000);
+          const start = Math.max(0, Math.round(step * 1e6) / 1e6);
           const len = transport.songTempo.stepsForDuration(start, buffer.duration);
           let [track] = store.freePlaylistTracks(start, len, { audio: true });
           if (track == null) {
@@ -611,7 +611,7 @@ export function createActions(app) {
             if (track === -1) track = tracks.length - 1;
           }
           if (/^Track \d+$/.test(tracks[track].name)) tracks[track].name = 'Audio';
-          return store.addClip({ type: 'audio', sampleId: id, track, start, len, mute: i < takes.length - 1 });
+          return store.addClip({ type: 'audio', sampleId: id, track, start, len, mute: mute ?? i < takes.length - 1 });
         });
       });
       store.emit('playlist');

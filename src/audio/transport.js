@@ -303,7 +303,7 @@ export class Transport extends Emitter {
     this.playlist = this.mode === 'song' ? playlistSources(this.store) : null;
     if (this.playlist?.audio.size) {
       const loop = this._activeLoop();
-      const end = loop?.end ?? this._playlistEnd();
+      const end = loop?.end ?? this._wrapEnd();
       preparePlaylist(this, end && step >= end - 1e-6 ? loop?.start ?? 0 : step, LOOKAHEAD);
     }
     this._point(step);
@@ -350,6 +350,12 @@ export class Transport extends Emitter {
   /** Song length in steps: the loop end while the loop is on, else the last bar that has clips. 0 when empty. */
   get _songEnd() {
     return this._activeLoop()?.end ?? this._playlistEnd();
+  }
+
+  // A normal take is open-ended. Only explicit loop recording should
+  // send a performer back to the beginning of an existing arrangement.
+  _wrapEnd() {
+    return this.recording && (this.recordNotes || this.recordAudio) && !this.loopEnabled ? 0 : this._playlistEnd();
   }
 
   /** The last bar that has clips, in steps (0 when the playlist is empty). */
@@ -457,11 +463,11 @@ export class Transport extends Emitter {
     let songEnd = null; // the playlist end, looked up once per tick
     while (this.nextTime < horizon) {
       // where playback leaves this step early: a loop end that is not on a step
-      let to = null;
+      let to = null, wrapped = false;
       // the song position wraps like a song even when nothing is placed (the fallback keeps playing the
       // edited pattern through the loop region / pattern length, so loop recording still splits passes)
+      const loop = this._activeLoop();
       if (this.mode === 'song') {
-        const loop = this._activeLoop();
         const pos = this.from ?? this.nextStep;
         let wrap = null;
         if (loop) {
@@ -470,12 +476,13 @@ export class Transport extends Emitter {
           // like FL Studio, the song wraps to the start once it runs past the last bar that has clips.
           // Never the fallback's pattern length: a seek at or past a short pattern would snap the song
           // back to 0 the moment Play starts.
-          songEnd ??= this._playlistEnd();
+          songEnd ??= this._wrapEnd();
           if (songEnd > 0 && pos >= songEnd - 1e-6) wrap = 0;
         }
         if (wrap != null) {
           // audio clips were started for their whole length: the pass that is ending must not keep playing
           // under the next one (each loop pass stacked another copy of a clip that spans the loop end)
+          wrapped = !this.jumped;
           this.engine.cutAudio?.(this.nextTime);
           this._point(wrap);
         }
@@ -488,7 +495,10 @@ export class Transport extends Emitter {
       this._scheduleStep(this.nextStep, this.nextTime, dur, to);
       // resuming part-way into a step: the queue reports the exact position and only the rest of the step remains
       const start = this.from ?? this.nextStep;
-      this.queue.push({ time: this.nextTime, step: start, to: to ?? this.nextStep + 1, jump: this.jumped, elapsed: this.elapsed, dur });
+      const scheduled = { time: this.nextTime, step: start, to: to ?? this.nextStep + 1, jump: this.jumped,
+        wrapped, loopStart: loop?.start, elapsed: this.elapsed, dur };
+      this.queue.push(scheduled);
+      if (this.recording && this.recordAudio) this.emit('recordSpan', scheduled);
       const span = (to ?? this.nextStep + 1) - start;
       this.elapsed += span;
       this.nextTime += span * dur;

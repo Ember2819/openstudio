@@ -79,6 +79,23 @@
   ok('switching recording off during a take closes the device', await until(() => !a.recorder.armed, 2000));
   t.stop();
 
+  // A seek is not an overdub. A new take can start past the old song end.
+  t.setRecording(true);
+  await until(() => a.recorder.armed);
+  t.seek(32.125);
+  t.play();
+  await wait(340);
+  t.seek(40.3125);
+  await wait(420);
+  t.stop();
+  await a.recorder.whenFinished();
+  const sought = s.project.playlist.clips.filter((c) => c.type === 'audio').slice(2);
+  ok('separate audio passages after a seek are both audible', sought.length === 2 &&
+    sought[0].start === 32.125 && sought[1].start === 40.3125 && sought.every((c) => !c.mute && c.len > 0));
+  s.undo();
+  ok('one undo removes the seek passages and keeps previous recordings', audioClips() === 2);
+  t.setRecording(false);
+
   // monitoring: the input plays through a mixer track (its meter moves) without recording
   await a.recorder.setMonitor(5);
   ok('monitoring opens the input', await until(() => a.recorder.armed));
