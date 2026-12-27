@@ -1,11 +1,11 @@
 import { bool, choice, int, num, obj, ref, str, arr } from '../schema.js';
-import { channelOf, edit, fail, patternOf } from '../helpers.js';
+import { channelOf, edit, fail, guardRecording, patternOf } from '../helpers.js';
 import { songContext, rememberSong, partFor } from '../music/session.js';
 import { roleOf, isDrumRole } from '../music/roles.js';
 import { STYLE_IDS, STRUCTURES, DEFAULT_STRUCTURE, SECTION_ROLES, ROLES, DRUM_LANES } from '../music/styles.js';
 import { SFX } from '../../audio/sfx.js';
 import { noteName } from '../../util.js';
-import { STEPS_PER_BAR } from '../../state.js';
+import { addMarker } from '../../playlistops.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const KINDS = ['intro', 'verse', 'build', 'chorus', 'drop', 'break', 'outro'];
@@ -60,8 +60,12 @@ export const tools = [
       const pat = patternOf(store, a.pattern);
       const has = Object.values(pat.notes).some((l) => l.length);
       const bars = a.bars ?? (has ? pat.bars : 4);
+      if (bars > 64) fail('compose can write up to 64 bars. Choose a shorter pattern or specify bars.');
+      const seen = new Set();
       const work = a.parts.map((p) => {
         const ch = channelOf(store, p.channel);
+        if (seen.has(ch.id)) fail(`Only specify channel "${ch.name}" once. Each part replaces its channel's notes.`);
+        seen.add(ch.id);
         const role = p.role ?? roleOf(ch);
         if (role === 'fx' && ch.type !== 'sfx') fail(`"${ch.name}" is not a Sound FX channel: role "fx" needs one (add_channel type "sfx")`);
         return { p, ch, role };
@@ -99,12 +103,13 @@ export const tools = [
       style: choice(STYLE_IDS, 'Style (default: the song\'s style from setup_song, else pop)'),
       key: str('Key, e.g. "A minor" (default: the song\'s key)'),
       progression: str('Chord progression: roman numerals, chord names, or a name like "epic" (default: the style\'s)'),
-      structure: { type: ['string', 'array'], items: SECTION, description: `A named form (${Object.keys(STRUCTURES).join(', ')}) or your own list of sections. Default: the style's usual form.` },
+      structure: { type: ['string', 'array'], items: SECTION, minItems: 1, maxItems: 64, description: `A named form (${Object.keys(STRUCTURES).join(', ')}) or your own list of sections. Default: the style's usual form.` },
       bpm: num('Tempo (default: the style\'s typical tempo, unless the project already has one from setup_song)', { minimum: 40, maximum: 220 }),
       seed: int('Random seed: the same seed builds the same song (default 1)', { minimum: 0, maximum: 1000000 }),
       variation: num('0-1: how much changes between bars (default 0.45)', { minimum: 0, maximum: 1 }),
       humanize: num('0-1: timing / velocity drift (default 0.35)', { minimum: 0, maximum: 1 }),
       name: str('Project name'),
+      markers: bool('Mark the beginning of each section on the playlist (default true)'),
       clear: bool('Replace the existing arrangement (playlist clips and all patterns). Required when the playlist already has clips.'),
     }),
     annotations: { ...WRITE, destructiveHint: true, title: 'Build a whole song' },
@@ -114,12 +119,14 @@ export const tools = [
       const ctx = songContext(app, a);
       const { style } = ctx;
 
+      guardRecording(app);
       // sections
       let sections;
       if (Array.isArray(a.structure)) sections = a.structure.map((s) => ({ energy: 0.7, kind: 'verse', ...s }));
       else {
         const id = a.structure ?? DEFAULT_STRUCTURE[ctx.styleId];
-        sections = (STRUCTURES[id] ?? fail(`Unknown structure "${id}" — ${Object.keys(STRUCTURES).join(', ')}`)).sections;
+        if (!Object.hasOwn(STRUCTURES, id)) fail(`Unknown structure "${id}" — ${Object.keys(STRUCTURES).join(', ')}`);
+        sections = STRUCTURES[id].sections;
       }
       if (!sections.length) fail('The structure has no sections');
 
@@ -142,13 +149,20 @@ export const tools = [
       const seed = a.seed ?? 1;
       const common = { seed, variation: a.variation ?? 0.45, humanize: a.humanize };
       const made = new Map(); // cache key -> pattern
-      const patterns = [];
+      let patterns = [];
       const placed = [];
       const skipped = new Set();
 
       edit(store, () => {
-        if (a.clear) { proj.playlist.clips = []; proj.patterns = []; }
-        else proj.patterns = proj.patterns.filter((p) => Object.values(p.notes).some((l) => l.length)); // drop untouched empty ones
+        if (a.clear) {
+          proj.playlist.clips = [];
+          proj.patterns = [];
+          proj.loop = null;
+          proj.markers = proj.markers.filter((m) => !m.section);
+        } else if (proj.patterns.length === 1) {
+          const [p] = proj.patterns;
+          if (p.name === 'Pattern 1' && !Object.values(p.notes).some((l) => l.length)) proj.patterns = [];
+        }
         const addPattern = (name, bars) => {
           const p = store._addPattern(name);
           p.bars = bars;
@@ -165,14 +179,18 @@ export const tools = [
         };
         let cursor = 0;
         for (const [index, sec0] of sections.entries()) {
+          const step = cursor * store.barSteps;
+          if (a.markers !== false && !proj.markers.some((m) => m.step === step)) {
+            addMarker(store, step, sec0.name.trim()).section = true;
+          }
           const sec = leadsIntoLift(index) ? { ...sec0, riser: true } : sec0;
           const kind = sec.kind ?? 'verse';
           const energy = sec.energy ?? 0.7;
           const active = SECTION_ROLES[kind] ?? SECTION_ROLES.verse;
           const patBars = Math.min(sec.bars, 8);
           const place = (pat, track, startBar, bars) => {
-            const clip = store.addClip({ type: 'pattern', pat: pat.id, track: TRACKS.indexOf(track), start: startBar * STEPS_PER_BAR, len: bars * STEPS_PER_BAR });
-            placed.push({ clip: clip.id, section: sec.name, track, pattern: pat.name, patternId: pat.id });
+            const clip = store.addClip({ type: 'pattern', pat: pat.id, track: TRACKS.indexOf(track), start: startBar * store.barSteps, len: bars * store.barSteps });
+            placed.push({ clip: clip.id, section: index, track, pattern: pat.name, patternId: pat.id });
           };
           const cacheKey = (group) => `${group}|${kind}|${Math.round(energy * 10)}|${patBars}`;
 
@@ -222,7 +240,7 @@ export const tools = [
             if (!pat) {
               pat = addPattern(`FX – Texture ${patBars} bars`, patBars);
               pat.color = textureCh.color;
-              pat.notes[textureCh.id] = [{ p: 60, s: 0, l: patBars * STEPS_PER_BAR, v: 0.9 }];
+              pat.notes[textureCh.id] = [{ p: 60, s: 0, l: patBars * store.barSteps, v: 0.9 }];
               made.set(key, pat);
             }
             place(pat, 'texture', cursor, sec.bars);
@@ -257,6 +275,7 @@ export const tools = [
         // a pattern nothing was written into (a section with no drum lanes, say) is only clutter
         const used = new Set(placed.map((p) => p.patternId));
         proj.patterns = proj.patterns.filter((p) => !patterns.includes(p) || used.has(p.id));
+        patterns = patterns.filter((p) => used.has(p.id));
         if (!proj.patterns.length) addPattern('Pattern 1', 1);
         // name the tracks that got clips, in order
         for (const [i, t] of TRACKS.entries()) {
@@ -269,18 +288,18 @@ export const tools = [
         if (a.bpm !== undefined) proj.bpm = a.bpm;
         else if (proj.bpm === 130 && !wasSet) proj.bpm = style.bpm[1];
         proj.swing = style.swing;
-        proj.mode = 'song';
+        transport.setMode('song');
         store.emit('patterns'); store.emit('notes'); store.emit('playlist'); store.emit('selection');
+        if (a.clear) store.emit('loop');
       });
-      transport.emit('mode');
       transport.emit('bpm');
       const bpm = proj.bpm;
       const totalBars = sections.reduce((n, s) => n + s.bars, 0);
       let at = 1;
       return {
         style: ctx.styleId, key: ctx.key.name, bpm, chords: ctx.chordNames,
-        bars: totalBars, seconds: Math.round((totalBars * 4 * 60) / bpm),
-        sections: sections.map((s) => { const row = { name: s.name, bars: `${at}-${at + s.bars - 1}`, energy: s.energy ?? 0.7, plays: [...new Set(placed.filter((p) => p.section === s.name).map((p) => p.track))] }; at += s.bars; return row; }),
+        bars: totalBars, seconds: Math.round((totalBars * store.barSteps * 15) / bpm),
+        sections: sections.map((s, index) => { const row = { name: s.name, bars: `${at}-${at + s.bars - 1}`, energy: s.energy ?? 0.7, plays: [...new Set(placed.filter((p) => p.section === index).map((p) => p.track))] }; at += s.bars; return row; }),
         patterns: patterns.map((p) => ({ id: p.id, name: p.name, bars: p.bars })),
         clips: placed.length,
         ...(skipped.size ? { skipped: [...skipped] } : {}),
@@ -332,10 +351,9 @@ export const tools = [
           }
           cursor += s.bars;
         }
-        proj.mode = 'song';
+        transport.setMode('song');
         store.emit('playlist');
       });
-      transport.emit('mode');
       return { endBar: cursor + 1, totalBars: cursor, clips: out };
     },
   },

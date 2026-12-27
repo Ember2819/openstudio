@@ -1,5 +1,5 @@
 import { arr, bool, choice, int, maybe, num, step, obj, str } from '../schema.js';
-import { edit, fail } from '../helpers.js';
+import { edit, fail, guardRecording } from '../helpers.js';
 import { summarize, transportInfo } from '../describe.js';
 import { importMidiClip, parseMidi } from '../../midiimport.js';
 import { buildMidi } from '../../midifile.js';
@@ -11,10 +11,6 @@ const RO = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 /** Refuse to throw away the user's unsaved work unless the agent says so explicitly. */
-function guardRecording(app) {
-  if (app.recorder?.capturing || (app.transport.recording && app.transport.playing)) fail('A recording is in progress. Stop the transport and wait for the take to finish first.');
-}
-
 function guardUnsaved(app, force, what) {
   guardRecording(app);
   if (app.store.dirty && !force) fail(`The project has unsaved changes. Save it first (save_project), or pass force: true to ${what} anyway and discard them.`);
@@ -68,7 +64,7 @@ export const tools = [
     inputSchema: obj({
       name: str('Project name'),
       bpm: num('Tempo in beats per minute', { minimum: 10, maximum: 522 }),
-      timeSig: arr(int('', { minimum: 1, maximum: 32 }), 'Time signature [beats per bar, beat unit (2, 4, 8 or 16)], e.g. [3, 4] or [6, 8]. A bar is beats × 16 / unit steps. The composing tools (compose, build_song) write 4/4.', { minItems: 2, maxItems: 2 }),
+      timeSig: arr(int('', { minimum: 1, maximum: 32 }), 'Time signature [beats per bar, beat unit (2, 4, 8 or 16)], e.g. [3, 4] or [6, 8]. A bar is beats × 16 / unit steps. compose and build_song scale their templates to the project meter.', { minItems: 2, maxItems: 2 }),
       swing: num('Swing amount 0-1 (shifts every second step)', { minimum: 0, maximum: 1 }),
       masterPitch: int('Master transposition in semitones', { minimum: -12, maximum: 12 }),
       mode: choice(['pattern', 'song'], '"pattern" loops the selected pattern, "song" plays the playlist'),

@@ -1,5 +1,5 @@
 import { bool, choice, num, obj, str } from '../schema.js';
-import { edit, fail, pickByName } from '../helpers.js';
+import { edit, fail, guardRecording, pickByName } from '../helpers.js';
 import { songContext, rememberSong } from '../music/session.js';
 import { isDrumRole } from '../music/roles.js';
 import { critique } from '../music/critique.js';
@@ -8,6 +8,7 @@ import { STYLES, STYLE_IDS, DRUM_LANES } from '../music/styles.js';
 import { ENGINE_PRESETS, DRUM_KIT, allEnginePresets } from '../../audio/instruments.js';
 import { autoMix } from '../automix.js';
 import { COLORS } from '../../util.js';
+import { Store, blankProject } from '../../state.js';
 import { SFX } from '../../audio/sfx.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -49,11 +50,23 @@ function specFromText(app, text, role) {
   return fail(`"${text}" is not a synth / FM / organ / plucked / sfx preset, and the General MIDI bank is not loaded yet — see list_catalog`);
 }
 
+// A different meter can resize the initial pattern. Reading it can also
+// create empty note lists. Ignore both when recognizing a fresh project.
+function needsClear(p) {
+  if (p.song || p.automations.length || p.controllerLinks.length || p.playlist.clips.length) return true;
+  if (p.patterns.length !== 1 || Object.values(p.patterns[0].notes).some((l) => l.length)) return true;
+  const initial = new Store().project;
+  const pat = p.patterns[0];
+  return pat.name !== initial.patterns[0].name || pat.color !== initial.patterns[0].color ||
+    JSON.stringify(p.channels) !== JSON.stringify(initial.channels) ||
+    JSON.stringify(p.mixer) !== JSON.stringify(initial.mixer);
+}
+
 export const tools = [
   {
     name: 'setup_song',
     title: 'Set up a song',
-    description: 'Start a song in a style: creates a well-chosen set of instruments (drums as separate kick / snare / hat … channels, bass, chords, pad, arpeggio, lead, riser and impact effects), routes each to its own mixer track with sensible levels, pan, high-pass, compression, shared reverb and delay buses and a master chain, sets tempo and swing, and remembers style and key for compose and build_song. A fresh project\'s four default drum channels are replaced; a project with notes needs clear: true. Swap any instrument afterwards with update_channel, or choose them up front with `instruments` (a name per role, e.g. { "bass": "Slap Bass 1", "lead": "Vocal Lead" }). Style list: music_theory kind "styles".',
+    description: 'Start a song in a style: creates a well-chosen set of instruments (drums as separate kick / snare / hat … channels, bass, chords, pad, arpeggio, lead, riser and impact effects), routes each to its own mixer track with sensible levels, pan, high-pass, compression, shared reverb and delay buses and a master chain, sets tempo and swing, and remembers style and key for compose and build_song. A fresh project\'s four default drum channels are replaced; an edited rack, mix, or arrangement needs clear: true. Swap any instrument afterwards with update_channel, or choose them up front with `instruments` (a name per role, e.g. { "bass": "Slap Bass 1", "lead": "Vocal Lead" }). Style list: music_theory kind "styles".',
     inputSchema: obj({
       style: choice(STYLE_IDS, 'Style'),
       key: str('Key, e.g. "A minor" (default: a typical key for the style)'),
@@ -62,16 +75,16 @@ export const tools = [
       name: str('Project name'),
       instruments: { type: 'object', description: 'Override instruments by role: { role: "instrument or preset name" }, e.g. { "bass": "Reese Bass", "chords": "Grand Piano" }', additionalProperties: true },
       mix: bool('Also apply the starting mix (default true)'),
-      clear: bool('Replace everything: remove all existing channels, notes and clips (required when the project has notes)'),
+      clear: bool('Start fresh with the same project name, meter and sample library. Clears the rack, patterns, playlist, markers, loop, automation, controller links and mix.'),
     }, ['style']),
     annotations: { ...WRITE, destructiveHint: true, title: 'Set up a song' },
     run(a, app) {
       const { store, transport } = app;
       const proj = store.project;
       const style = STYLES[a.style];
-      const ctx = songContext(app, { style: a.style, key: a.key ?? DEFAULT_KEY[a.style], progression: a.progression });
-      const hasNotes = proj.patterns.some((p) => Object.values(p.notes).some((l) => l.length)) || proj.playlist.clips.length > 0;
-      if (hasNotes && !a.clear) fail('The project already has notes or clips. Pass clear: true to start over with a new set of instruments, or add channels with add_channel.');
+      guardRecording(app);
+      const ctx = songContext(app, { style: a.style, key: a.key ?? DEFAULT_KEY[a.style], progression: a.progression }, { fresh: true });
+      if (!a.clear && needsClear(proj)) fail('This project already contains edits. Pass clear: true to start over, or add channels with add_channel.');
 
       const cast = { ...style.cast };
       const overrides = {};
@@ -91,6 +104,13 @@ export const tools = [
 
       const made = [];
       edit(store, () => {
+        if (a.clear) {
+          const fresh = blankProject();
+          for (const key of ['playlist', 'automations', 'markers', 'controllerLinks', 'mixer', 'selected', 'masterPitch', 'loop']) {
+            proj[key] = fresh[key];
+          }
+          delete proj.song;
+        }
         proj.channels = [];
         proj.playlist.clips = [];
         proj.patterns = [];
@@ -108,8 +128,13 @@ export const tools = [
         if (a.name) proj.name = a.name.trim() || proj.name;
         rememberSong(app, ctx, { bpmSet: true });
         if (a.mix !== false) applyMixPlan(app, { style: a.style, bpm: proj.bpm });
-        store.emit('channels'); store.emit('patterns'); store.emit('notes'); store.emit('playlist'); store.emit('selection'); store.emit('mixer'); store.emit('mixerSelection');
       });
+      if (!app.staging) {
+        transport.stop();
+        transport.seek(0);
+        if (a.clear) transport.setLoop(false);
+      }
+      store.emit('project', { history: true });
       transport.emit('bpm');
       transport.emit('mode');
       return {

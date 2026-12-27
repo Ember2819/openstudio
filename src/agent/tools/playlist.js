@@ -1,7 +1,7 @@
 import { COLOR, arr, bool, choice, int, num, step, obj, ref, str } from '../schema.js';
 import { automationOf, clipOf, edit, fail, patternOf, playlistTrackOf } from '../helpers.js';
 import { clipInfo } from '../describe.js';
-import { markers, addMarker, removeMarker, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
+import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupClips, ungroupClips, remapGroups, pruneGroups } from '../../playlistops.js';
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const TRACK = int('Playlist track, 0-124 (0 is the top track)', { minimum: 0, maximum: 124 });
@@ -53,15 +53,14 @@ export const tools = [
           if (a.step === undefined) fail('add needs step');
           edit(store, () => { addMarker(store, a.step, a.name?.trim()); store.emit('playlist'); });
           break;
-        case 'rename': { const m = byId(); if (!a.name?.trim()) fail('rename needs name'); edit(store, () => { m.name = a.name.trim(); store.emit('playlist'); }); break; }
+        case 'rename': { const m = byId(); if (!a.name?.trim()) fail('rename needs name'); edit(store, () => { m.name = a.name.trim(); delete m.section; store.emit('playlist'); }); break; }
         case 'remove': { const m = byId(); edit(store, () => { removeMarker(store, m.id); store.emit('playlist'); }); break; }
         case 'jump': transport.seek(byId().step); break;
         case 'loop': {
           const m = byId();
-          const list = markers(store);
-          const bar = store.barSteps;
-          const end = list[list.indexOf(list.find((x) => x.id === m.id)) + 1]?.step ?? Math.max(m.step + bar, Math.ceil(store.playlistEndStep() / bar) * bar);
-          edit(store, () => { store.project.loop = { start: m.step, end }; store.emit('loop'); });
+          const { loop } = markerRegions(store).find((r) => r.marker === m);
+          if (!loop) fail('This marker is at the end of the timeline.');
+          edit(store, () => { store.project.loop = loop; store.emit('loop'); });
           transport.setLoop(true);
           break;
         }

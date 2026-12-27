@@ -1,6 +1,8 @@
 // Playlist operations shared by the playlist window and agent tools: time markers and splitting a pattern clip into
 // one clip per channel. Each mutates the project; the caller checkpoints first and emits afterwards.
 
+import { MAX_STEP } from './timeline.js';
+
 /** Time markers, sorted: [{ id, step, name }]. */
 export function markers(store) {
   const list = store.project.markers ?? [];
@@ -27,6 +29,22 @@ export function nextMarker(store, step, dir = 1) {
   const list = markers(store);
   if (dir > 0) return list.find((m) => m.step > step + 1e-6) ?? null;
   return [...list].reverse().find((m) => m.step < step - 1e-6) ?? null;
+}
+
+/** Coincident markers label one position and must never make a zero-length loop. */
+export function markerRegions(store, list = markers(store)) {
+  const bar = store.barSteps;
+  const songEnd = Math.ceil(store.playlistEndStep() / bar) * bar;
+  const regions = [];
+  let next;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const marker = list[i];
+    const start = marker.step;
+    if (list[i + 1]?.step > start) next = list[i + 1];
+    const end = Math.min(MAX_STEP, next?.step ?? Math.max(start + bar, songEnd));
+    regions.push({ marker, next, loop: end > start ? { start, end } : null });
+  }
+  return regions.reverse();
 }
 
 /**

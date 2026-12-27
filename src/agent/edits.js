@@ -2,7 +2,7 @@
 // history, engine and file API are never attached to the preview.
 import { Transport } from '../audio/transport.js';
 import { checkTimeline } from '../timeline.js';
-import { fail } from './helpers.js';
+import { fail, guardRecording } from './helpers.js';
 import { arr, bool, choice, obj, str } from './schema.js';
 import { projectRevision } from './revision.js';
 
@@ -12,7 +12,7 @@ const editable = [
   'set_steps', 'remove_notes', 'transform_notes', 'markers', 'add_clips',
   'update_clips', 'edit_clips', 'update_playlist_track', 'create_automation',
   'update_automation', 'remove_automation', 'update_mixer_track', 'set_effect',
-  'move_effect', 'set_send', 'reset_mixer', 'compose', 'build_song', 'arrange',
+  'move_effect', 'set_send', 'reset_mixer', 'setup_song', 'compose', 'build_song', 'arrange',
 ];
 
 const editSchema = obj({
@@ -66,10 +66,6 @@ function draftFor(app) {
   return { staging: true, store, engine, actions, transport: new Transport(store, engine), signal: app.signal };
 }
 
-function checkRecording(app) {
-  if (app.recorder?.capturing || (app.transport.playing && app.transport.recording)) fail('Stop recording before applying a batch of edits.');
-}
-
 export function createEditTool(run) {
   return {
     name: 'apply_edits',
@@ -83,12 +79,14 @@ export function createEditTool(run) {
     annotations: { title: 'Apply project edits', readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     async run(a, app) {
       const { store, transport, signal } = app;
-      if (!a.dryRun) checkRecording(app);
+      if (!a.dryRun) guardRecording(app);
       const before = projectRevision(store);
       if (a.expectedRevision != null && a.expectedRevision !== before) fail('Project revision mismatch. Call get_project and review the changes before retrying.');
       const draft = draftFor(app);
       const aliases = new Map();
       const results = [];
+      let setup = false;
+      let resetLoop = false;
       for (const [i, edit] of a.edits.entries()) {
         signal?.throwIfAborted();
         const { tool, as } = edit;
@@ -99,6 +97,10 @@ export function createEditTool(run) {
           const result = await run(draft, tool, args);
           if (!result.ok) fail(result.error);
           checkTimeline(draft.store);
+          if (tool === 'setup_song') {
+            setup = true;
+            resetLoop ||= !!args.clear;
+          }
           if (as) aliases.set(as, result.value);
           results.push({ tool, as, value: result.value });
         } catch (err) {
@@ -109,9 +111,14 @@ export function createEditTool(run) {
       if (projectRevision(store) !== before) fail('The project changed while preparing the edits. No edits were applied. Call get_project before retrying.');
       const changed = draft.store.snapshot() !== store.snapshot();
       if (!a.dryRun && changed) {
-        checkRecording(app);
+        guardRecording(app);
         const mode = transport.mode;
         store.transaction(() => { store.project = draft.store.project; });
+        if (setup) {
+          transport.stop();
+          transport.seek(0);
+          if (resetLoop) transport.setLoop(false);
+        }
         store.emit('project', { history: true });
         if (mode !== transport.mode && transport.playing) transport.seek(transport.position(), { setStart: false });
         transport.emit('bpm');

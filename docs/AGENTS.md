@@ -96,7 +96,10 @@ are making, so the tools write music that is in key and in time, and measure wha
 
 ## What agents can do
 
-Time is measured in **steps**: 1 step = a 16th note, 4 = a beat, 16 = a bar (4/4 only). Pitches are MIDI numbers
+Each **step** is a sixteenth note. A bar has `beats × 16 / beatUnit` steps (16 in 4/4, 12 in 3/4 or 6/8).
+`compose` and `build_song` scale their 16-division templates to the current bar. For custom accents and groupings
+use `set_notes` or `set_steps`. The builder adds section markers by default. Set `markers` to false to skip them.
+Pitches are MIDI numbers
 or note names in OpenStudio's octave naming, where **MIDI 60 = C5**. Channels, patterns, clips and automations are
 referred to by id (channels and patterns also by unique name).
 

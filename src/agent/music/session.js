@@ -22,8 +22,8 @@ function defaultProgression(style, key) {
  * Everything a generator needs to know about the song: style, key, chords. Arguments win, then the song settings
  * stored in the project (set by setup_song / build_song), then the style's defaults.
  */
-export function songContext(app, a = {}) {
-  const meta = app.store.project.song ?? {};
+export function songContext(app, a = {}, { fresh = false } = {}) {
+  const meta = fresh ? {} : app.store.project.song ?? {};
   const styleId = a.style ?? meta.style ?? 'pop';
   const style = STYLES[styleId] ?? fail(`Unknown style "${styleId}" — styles: ${STYLE_IDS.join(', ')}`);
   const keyText = a.key ?? meta.key ?? fail('Say which key the song is in, e.g. key: "A minor" or "C major"');
@@ -35,7 +35,7 @@ export function songContext(app, a = {}) {
   let text = progText ? (namedProgression(String(progText).trim().toLowerCase()) ?? progText) : defaultProgression(style, chordKey);
   let progression;
   try { progression = parseProgression(text, chordKey); } catch (e) { fail(`Progression "${progText}": ${e.message}`); }
-  return { styleId, style, key, chordKey, progression, progressionText: text, chordNames: progression.map((c) => c.name) };
+  return { barSteps: app.store.barSteps, styleId, style, key, chordKey, progression, progressionText: text, chordNames: progression.map((c) => c.name) };
 }
 
 /** Remember the song's settings in the project so later calls need not repeat them. */
@@ -63,14 +63,17 @@ function drumNotes(ch, role, drums, only) {
   return notes;
 }
 
-/** Keep every note inside the pattern: one that runs past the end would silently make the pattern a bar longer. */
-function fit(notes, bars) {
-  const end = bars * 16;
+/** Templates use 16 divisions per bar. Scale both edges once, after humanizing,
+ * so the parts agree at bar boundaries even in a very short or odd meter. */
+function fit(notes, bars, barSteps = 16) {
+  const scale = barSteps / 16;
+  const grid = (t) => Math.round(t * scale * 1e6) / 1e6;
   const out = [];
   for (const n of notes) {
-    if (n.s >= end - 0.02) continue;
-    n.l = Math.round(Math.max(0.1, Math.min(n.l, end - n.s)) * 1000) / 1000;
-    out.push(n);
+    if (n.s >= bars * 16 - 0.02) continue;
+    const s = grid(Math.max(0, n.s));
+    const l = Math.min(grid(Math.max(0.1, n.l)), bars * barSteps - s);
+    if (l > 0) out.push({ ...n, s, l });
   }
   return out;
 }
@@ -94,7 +97,7 @@ export function partFor(ch, role, ctx, opts) {
     case 'drums': case 'kick': case 'snare': case 'clap': case 'hat': case 'openhat': case 'perc': case 'tom': case 'crash': case 'ride': {
       drums ??= generateDrums({ style, bars, seed: (opts.seed ?? 1) + 11, energy: base.energy, variation: base.variation, fills: opts.fills ?? true, crash: opts.crash ?? true });
       notes = drumNotes(ch, role, drums, opts.lanes);
-      return { notes: fit(humanize(notes, seed, amount, { timing: false }), bars), drums };
+      return { notes: fit(humanize(notes, seed, amount, { timing: false }), bars, ctx.barSteps), drums };
     }
     case 'bass': notes = generateBass({ ...base, pattern: opts.rhythm }); break;
     case 'chords': case 'stabs': notes = generateChords({ ...base, role, rhythm: opts.rhythm }); break;
@@ -105,9 +108,9 @@ export function partFor(ch, role, ctx, opts) {
       const sound = ch.type === 'sfx' ? ch.params?.sound : null;
       const sustained = sound ? !!SFX[sound]?.sustained : true;
       notes = generateFx({ kind: sustained ? 'riser' : 'impact', bars });
-      return { notes: fit(notes, bars), drums };
+      return { notes: fit(notes, bars, ctx.barSteps), drums };
     }
     default: fail(`Unknown role "${role}"`);
   }
-  return { notes: fit(humanize(notes, seed, amount * (role === 'bass' ? 0.6 : 1)), bars), drums };
+  return { notes: fit(humanize(notes, seed, amount * (role === 'bass' ? 0.6 : 1)), bars, ctx.barSteps), drums };
 }

@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { mixerRouteItems } from './routemenu.js';
 import { showMenu } from './menu.js';
 import { promptDialog, formDialog, messageDialog } from './dialog.js';
-import { markers, addMarker, removeMarker, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups, remapGroups } from '../playlistops.js';
+import { markers, addMarker, removeMarker, markerRegions, splitByChannel, groupOf, groupClips, ungroupClips, pruneGroups, remapGroups } from '../playlistops.js';
 import { guessLoopBpm } from '../audio/stretch.js';
 import { createSnapSelect } from './snapselect.js';
 import { snapSize, snapRound, snapFloor } from './snap.js';
@@ -506,6 +506,7 @@ export function createPlaylist(app) {
     if (name == null || !name.trim()) return;
     store.checkpoint();
     m.name = name.trim();
+    delete m.section;
     store.emit('playlist');
   }
 
@@ -528,13 +529,14 @@ export function createPlaylist(app) {
       } },
       { label: 'Jump to marker', disabled: !list.length, submenu: list.map((m) => ({ label: m.name, action: () => transport.seek(m.step) })) },
       { separator: true },
-      { label: 'Loop between markers', disabled: list.length < 1, submenu: list.map((m, k) => ({ label: `${m.name} → ${list[k + 1]?.name ?? 'end'}`, action: () => {
-        const end = list[k + 1]?.step ?? Math.max(m.step + BAR(), Math.ceil(store.playlistEndStep() / BAR()) * BAR());
-        store.checkpoint();
-        store.project.loop = { start: m.step, end };
-        store.emit('loop');
-        transport.setLoop(true);
-      } })) },
+      { label: 'Loop between markers', disabled: !list.length, submenu: markerRegions(store, list).map(({ marker, next, loop }) => ({
+        label: `${marker.name} → ${next?.name ?? 'end'}`, disabled: !loop, action: () => {
+          store.checkpoint();
+          store.project.loop = loop;
+          store.emit('loop');
+          transport.setLoop(true);
+        },
+      })) },
       { label: 'Clear loop', disabled: !store.project.loop, action: () => { store.checkpoint(); store.project.loop = null; store.emit('loop'); invalidate(); } },
     ], e.clientX, e.clientY);
   }

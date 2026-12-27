@@ -207,7 +207,7 @@ export function createPianoRoll(app) {
 
   const pat = () => store.currentPattern;
   const chan = () => store.selectedChannel;
-  const notes = () => (chan() ? store.notesOf(pat(), chan().id) : []);
+  const notes = () => (chan() ? pat().notes[chan().id] ?? [] : []);
   /** Map(key -> name) when the channel is a full drum kit, else null (keys are labelled with drum names). */
   const kitNames = () => {
     const ch = chan();
@@ -594,7 +594,7 @@ export function createPianoRoll(app) {
       store.checkpoint();
       const tail = { ...hit, s: at, l: hit.s + hit.l - at };
       hit.l = at - hit.s;
-      notes().push(tail);
+      store.notesOf(pat(), chan().id).push(tail);
       emitNotes(); invalidate();
       return;
     }
@@ -857,7 +857,7 @@ export function createPianoRoll(app) {
     if (sameNotes(made, target)) return;
     store.checkpoint();
     removeNotes(target);
-    const list = notes();
+    const list = store.notesOf(pat(), chan().id);
     S.selection.clear();
     for (const n of made) { list.push(n); S.selection.add(n); }
     store.normalizePattern(pat());

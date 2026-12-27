@@ -8,7 +8,7 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fals
 
 const NOTE = obj({
   pitch: PITCH,
-  start: step('Start in steps from the pattern start (16 steps = 1 bar, 4 = 1 beat)'),
+  start: step('Start in steps from the pattern start (4 steps = 1 quarter note)'),
   length: step('Length in steps (1 = a 16th note)', { minimum: 0.0625 }),
   velocity: num('0-1 (default 0.78)', { minimum: 0, maximum: 1 }),
   muted: bool('Note is muted'),
@@ -37,9 +37,13 @@ const matcher = (f) => {
 function parts(store, a, what) {
   if (a.parts && (a.channel !== undefined || a.notes)) fail(`${what}: use either channel + notes, or parts`);
   const list = a.parts ?? [{ channel: a.channel, notes: a.notes }];
+  const seen = new Set();
   return list.map((part, i) => {
     if (part.channel === undefined || !part.notes) fail(`${what}: ${a.parts ? `parts[${i}]` : 'the call'} needs channel and notes`);
-    return { ch: channelOf(store, part.channel), notes: part.notes.map(noteIn) };
+    const ch = channelOf(store, part.channel);
+    if (what === 'set_notes' && seen.has(ch.id)) fail(`Only specify channel "${ch.name}" once in set_notes.`);
+    seen.add(ch.id);
+    return { ch, notes: part.notes.map(noteIn) };
   });
 }
 
@@ -185,19 +189,21 @@ export const tools = [
   {
     name: 'set_steps',
     title: 'Set step grid',
-    description: 'Step-sequencer style input: replace a channel\'s notes in a pattern with a grid string, one character per 16th-note step. "x" = hit, "X" = accent, "o" = ghost note, "." or "-" = rest; spaces and "|" are ignored, so "x...|x...|x...|x..." is one bar. Hits use `pitch` (default C5 / the channel\'s root note) and last one step. The pattern grows to fit the grid.',
-    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), grid: str('e.g. "x...x...x...x..." (16 steps per bar)'), pitch: PITCH }, ['channel', 'grid']),
+    description: 'Step-sequencer style input: replace a channel\'s notes in a pattern with a grid string, one character per 16th-note step. "x" = hit, "X" = accent, "o" = ghost note, "." or "-" = rest; spaces and "|" are ignored, so "x...|x...|x...|x..." is one bar in 4/4. Hits use `pitch` (default C5 / the channel\'s root note) and last one step. The pattern grows to fit the grid.',
+    inputSchema: obj({ pattern: ref('Pattern'), channel: ref('Channel'), grid: str('e.g. "x...x...x...x..." (16 steps per bar in 4/4)'), pitch: PITCH }, ['channel', 'grid']),
     annotations: { ...WRITE, destructiveHint: true, idempotentHint: true, title: 'Set step grid' },
     run(a, app) {
       const { store } = app;
       const pat = patternOf(store, a.pattern);
       const ch = channelOf(store, a.channel);
       const cells = [...a.grid].filter((c) => !/[\s|]/.test(c));
+      if (cells.length > 65536) fail('A step grid can contain at most 65536 steps.');
       const bad = cells.find((c) => !'xXo.-'.includes(c));
       if (bad) fail(`Grid character "${bad}" is not allowed — use x X o . -`);
       const pitch = a.pitch === undefined ? (ch.rootPitch ?? 60) : parsePitch(a.pitch);
       const vel = { x: 0.78, X: 0.98, o: 0.4 };
       edit(store, () => {
+        pat.bars = Math.max(pat.bars, Math.ceil(cells.length / store.barSteps));
         pat.notes[ch.id] = cells.flatMap((c, s) => (vel[c] ? [{ p: pitch, s, l: 1, v: vel[c] }] : []));
         emitNotes(store, pat);
       });

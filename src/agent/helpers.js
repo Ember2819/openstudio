@@ -110,3 +110,7 @@ export function pickByName(items, query, what) {
   if (!partial.length) fail(`No ${what} matches "${query}" — try list_catalog`);
   fail(`"${query}" matches ${partial.length} ${what}s: ${partial.slice(0, 8).map((x) => x.name).join('; ')}${partial.length > 8 ? '; …' : ''}. Use the exact name.`);
 }
+
+export function guardRecording(app) {
+  if (app.recorder?.capturing || (app.transport.recording && app.transport.playing)) fail('A recording is in progress. Stop the transport and wait for the take to finish first.');
+}
