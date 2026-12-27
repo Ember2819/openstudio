@@ -1,0 +1,83 @@
+// The property editor must leave unrelated chord voices and imported timing alone.
+(async () => {
+  const a = window.openstudio, store = a.store, piano = a.wm.get('piano');
+  const log = [];
+  const ok = (name, value) => log.push(`${value ? 'ok' : 'FAIL'} ${name}`);
+  const wait = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+  const q = (s) => document.querySelector(s), root = piano.el.querySelector('.pr-root');
+  const grid = root.querySelector('.pr-scroller'), spacer = root.querySelector('.pr-spacer');
+  const key = (el, key, props = {}) => el.dispatchEvent(new KeyboardEvent('keydown', {
+    key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, bubbles: true, cancelable: true, ...props,
+  }));
+  const list = () => store.currentPattern.notes[store.selectedChannel.id] || [];
+  const dialog = () => q('.note-properties');
+  const field = (key) => dialog()?.querySelector(`[name="${key}"]`);
+  const submit = () => dialog()?.querySelector('.btn.primary').click();
+  const open = (n) => {
+    const r = grid.getBoundingClientRect();
+    const px = spacer.getBoundingClientRect().width / (store.patternSteps(store.currentPattern) + 2 * store.barSteps);
+    const row = spacer.getBoundingClientRect().height / 128;
+    grid.dispatchEvent(new MouseEvent('dblclick', {
+      bubbles: true, cancelable: true, clientX: r.left + n.s * px + 2 - grid.scrollLeft,
+      clientY: r.top + (127.5 - n.p) * row - grid.scrollTop,
+    }));
+  };
+  store.project.timeSig = [6, 8];
+  const short = { s: 1 / 24, l: 1 / 24, p: 60, v: 1 / 127, pan: -0.5 };
+  const long = { s: 1 / 24, l: 8, p: 63, v: 0.9 };
+  store.currentPattern.notes[store.selectedChannel.id] = [short, long];
+  store.emit('notes');
+  piano.show();
+  await wait(350);
+  const before = store.snapshot();
+  open(short);
+  ok('double-click opens properties on the one-tick note with one-based position', field('p')?.value === '60' &&
+    field('step').value === '1.041667' && field('v').value === '0.787');
+  if (!dialog()) return log.join('\n');
+  field('pan').value = '75';
+  q('.np-listen').click();
+  ok('audition leaves the original data and undo stack intact', before === store.snapshot() && store.undoStack.length === 0);
+  key(field('pan'), 'Escape');
+  await wait();
+  ok('Escape discards the draft and returns focus to the roll', before === store.snapshot() && !dialog() && document.activeElement === root);
+  open(short);
+  field('length').value = '';
+  submit();
+  ok('blank length is corrected in place', field('length')?.getAttribute('aria-invalid') === 'true' && store.undoStack.length === 0);
+  key(field('length'), 'Escape');
+  await wait();
+  open(short);
+  field('pan').value = '0';
+  field('mx').value = '-21.5';
+  field('sl').click();
+  submit();
+  await wait();
+  ok('Apply preserves ticks and low velocity, removes zero pan and edits only one voice',
+    short.s === 1 / 24 && short.l === 1 / 24 && short.v === 1 / 127 && !('pan' in short) && short.mx === -0.215 &&
+    short.sl && list()[1] === long && long.mx == null && store.undoStack.length === 1);
+  key(root, 'Enter');
+  submit();
+  await wait();
+  ok('re-applying unchanged properties does not cost an undo', !dialog() && store.undoStack.length === 1);
+  store.undo();
+  ok('all note properties undo together', store.snapshot() === before);
+  key(root, 'Insert');
+  field('bar').value = '3';
+  field('step').value = '12.5';
+  field('length').value = '0.25';
+  field('p').value = '127';
+  field('m').click();
+  submit();
+  await wait();
+  const created = list().at(-1);
+  ok('Insert reaches the top pitch and measures compound bars in steps', created.s === 35.5 && created.p === 127 &&
+    created.l === 0.25 && created.m && store.currentPattern.bars === 3);
+  key(root, 'Enter');
+  field('fine').value = '31';
+  created.p = 126;
+  store.emit('notes');
+  submit();
+  await wait();
+  ok('a concurrent update cannot be overwritten from the dialog', created.p === 126 && created.fine == null && store.undoStack.length === 1);
+  return log.join('\n');
+})()

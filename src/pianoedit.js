@@ -1,6 +1,6 @@
 import { clamp, MAX_PITCH } from './util.js';
 import { MAX_EDIT_NOTES } from './notetools.js';
-import { MAX_STEP } from './timeline.js';
+import { MAX_STEP, checkStep } from './timeline.js';
 import { sweepTest } from './sweep.js';
 
 const EPS = 1e-6;
@@ -91,4 +91,58 @@ export function paintedNotes(notes, cells, intervals, length, slide, mono = fals
     }
   }
   return { additions, removed };
+}
+
+/** Check the full bar that the editor will create before committing a note. */
+export function checkNoteTime({ s, l }, barSteps) {
+  checkStep(s);
+  if (!(Number.isFinite(l) && l > 0 && s + l > s)) throw new RangeError('Choose a positive note length.');
+  const end = checkStep(s + l);
+  checkStep(Math.ceil(end / barSteps - EPS) * barSteps);
+}
+
+// A musician sees bar 1, step 1 at the pattern origin. Preserve untouched
+// fields exactly, including MIDI ticks that cannot be shown as short decimals.
+const percent = ['v', 'pan', 'mx', 'my'];
+export function noteFields(note, barSteps) {
+  const bar = Math.floor(note.s / barSteps);
+  const step = note.s - bar * barSteps + 1;
+  const fields = {
+    p: note.p, bar: bar + 1, step: rounded(step) < barSteps + 1 ? rounded(step) : step, length: rounded(note.l) || note.l,
+    fine: rounded(note.fine ?? 0), m: !!note.m, sl: !!note.sl,
+  };
+  for (const key of percent) fields[key] = Math.round((note[key] ?? (key === 'v' ? 0.78 : 0)) * 100000) / 1000;
+  return fields;
+}
+
+/** Make a draft. A dialog opening, previewing or closing without changes
+ * must never edit the note or change its representation on disk. */
+export function updateNote(note, barSteps, values) {
+  const original = noteFields(note, barSteps);
+  const v = { ...original, ...values };
+  const next = { ...note };
+  if (!Number.isInteger(v.p) || v.p < 0 || v.p > MAX_PITCH) throw new RangeError('Choose a pitch from C0 to G10.');
+  if (!Number.isSafeInteger(v.bar) || v.bar < 1) throw new RangeError('Choose a whole bar from 1 onward.');
+  if (v.bar !== original.bar) next.s += (v.bar - original.bar) * barSteps;
+  if (v.step !== original.step) {
+    if (!(Number.isFinite(v.step) && v.step >= 1 && v.step < barSteps + 1)) throw new RangeError(`Step must be at least 1 and below ${barSteps + 1}.`);
+    next.s = (v.bar - 1) * barSteps + (v.step - 1);
+  }
+  next.p = v.p;
+  if (v.length !== original.length) next.l = v.length;
+  checkNoteTime(next, barSteps);
+  for (const key of [...percent, 'fine']) {
+    if (v[key] === original[key]) continue;
+    const limit = key === 'fine' ? 120 : 100;
+    const min = key === 'v' ? 0 : -limit;
+    if (!Number.isFinite(v[key]) || v[key] < min || v[key] > limit) throw new RangeError(`Use a value from ${min} to ${limit}.`);
+    if (key !== 'v' && !v[key]) delete next[key];
+    else next[key] = key === 'fine' ? v[key] : v[key] / 100;
+  }
+  for (const key of ['m', 'sl']) {
+    if (v[key] === original[key]) continue;
+    if (v[key]) next[key] = true;
+    else delete next[key];
+  }
+  return next;
 }

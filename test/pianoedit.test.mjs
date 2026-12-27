@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resizeNote, cutNotes, sweptNotes, paintPath, paintedNotes } from '../src/pianoedit.js';
+import { resizeNote, cutNotes, sweptNotes, paintPath, paintedNotes, noteFields, updateNote } from '../src/pianoedit.js';
 import { MAX_STEP } from '../src/timeline.js';
 
 test('resizing imported notes never quantizes the original length or creates negative time', () => {
@@ -54,4 +54,30 @@ test('monophonic painting replaces the visited onsets only', () => {
   const made = paintedNotes(notes, cells, [0, 4], 1, false, true);
   assert.deepEqual([...made.removed], [notes[1], notes[2]]);
   assert.deepEqual(made.additions, [{ s: 3, p: 68, l: 1, v: 0.78 }]);
+});
+
+test('note fields display one-based bar and step without rounding untouched MIDI values', () => {
+  const note = { p: 127, v: 1 / 127, s: 12 + 1 / 24, l: 1 / 24, fine: 17.23, mx: 0, m: false };
+  const fields = noteFields(note, 12);
+  assert.equal(fields.bar, 2);
+  assert.equal(fields.step, 1.041667);
+  assert.equal(fields.v, 0.787);
+  assert.deepEqual(updateNote(note, 12, fields), note);
+  assert.deepEqual(updateNote(note, 12, { pan: -19.5, sl: true }), { ...note, pan: -0.195, sl: true });
+  assert.deepEqual(updateNote(note, 12, { bar: 3 }), { ...note, s: note.s + 12 });
+  assert.equal(note.sl, undefined);
+  assert.deepEqual(noteFields({ p: 60, s: 0, l: 1, v: 1 }, 6), {
+    p: 60, bar: 1, step: 1, length: 1, fine: 0, m: false, sl: false, v: 100, pan: 0, mx: 0, my: 0,
+  });
+});
+
+test('editing one note preserves unknown attributes, clears defaults and refuses invalid time and expression', () => {
+  const note = { p: 60, v: 1, s: 0, l: 1, fine: 11, pan: 0.25, sl: true, m: true, tag: 42 };
+  assert.deepEqual(updateNote(note, 6, { p: 0, v: 35, bar: 3, step: 6.5, length: 0.125, pan: 0, fine: 0, sl: false, m: false, mx: -100 }),
+    { p: 0, s: 17.5, l: 0.125, v: 0.35, mx: -1, tag: 42 });
+  for (const values of [{ bar: 2.25 }, { step: 7 }, { bar: 0 }, { step: 0 }, { p: -1 }, { p: 128 },
+    { length: 0 }, { v: 101 }, { fine: -121 }, { mx: NaN }, { my: Infinity }, { pan: -101 }, { length: MAX_STEP }]) {
+    assert.throws(() => updateNote(note, 6, values), RangeError);
+  }
+  assert.equal(note.m, true);
 });

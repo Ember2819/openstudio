@@ -32,6 +32,8 @@ const SHORTCUTS = [
     ['Q 2 W 3 E R 5 T 6 Y 7 U', 'Upper octave'],
   ]],
   ['Piano roll', [
+    ['Double-click / Enter', 'Open a single note’s properties'],
+    ['Insert', 'Add a note at a precise position'],
     ['Del', 'Delete selected notes'],
     ['Ctrl+A / Ctrl+D', 'Select all / deselect'],
     ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy / cut / paste'],
