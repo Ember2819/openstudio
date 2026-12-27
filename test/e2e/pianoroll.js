@@ -173,6 +173,39 @@
   await wait();
   ok('resetting the event divider restores the original layout', lane.offsetHeight === h);
   lane.setPointerCapture = captureLane;
+  const keys = q('.pr-keys');
+  const captureKeys = keys.setPointerCapture;
+  keys.setPointerCapture = () => {};
+  const play = (type, pointerId, pitch) => pointer(keys, type, 0, pitch, {
+    pointerId, pointerType: 'touch',
+    clientY: keys.getBoundingClientRect().top + (127.5 - pitch) * row() - grid.scrollTop,
+  });
+  const seen = [];
+  a.on('keyboardNote', ({ pitch, on }) => seen.push([pitch, on]));
+  play('pointerdown', 2, 60);
+  play('pointerdown', 3, 60);
+  play('pointercancel', 2, 60);
+  ok('a finger lifting at unison leaves the other key lit', seen.length === 2 && seen.every(([p, on]) => p === 60 && on));
+  play('pointermove', 3, 63);
+  window.dispatchEvent(new Event('blur'));
+  ok('sliding between keys and leaving the window release both pitches',
+    JSON.stringify(seen.slice(2)) === JSON.stringify([[60, false], [63, true], [63, false]]));
+  transport.setMode('pattern');
+  transport.setRecordNotes(true);
+  transport.setRecording(true);
+  transport.seek(0);
+  transport.play();
+  const count = notes().length;
+  play('pointerdown', 5, 60);
+  play('pointerdown', 6, 64);
+  ok('on-screen chords use separate recording voices', transport.openRecordNotes.size === 2 && notes().length === count + 2);
+  play('lostpointercapture', 6, 64);
+  ok('losing capture stops just that finger', transport.openRecordNotes.size === 1 && seen.at(-1)[0] === 64 && !seen.at(-1)[1]);
+  piano.hide();
+  ok('closing the piano finishes every remaining note', !transport.openRecordNotes.size && seen.at(-1)[0] === 60 && !seen.at(-1)[1]);
+  transport.stop();
+  transport.setRecording(false);
+  keys.setPointerCapture = captureKeys;
   for (const restore of captures) restore();
   return log.join('\n');
 })()

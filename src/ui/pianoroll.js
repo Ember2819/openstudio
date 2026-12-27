@@ -1,5 +1,6 @@
 import { h, clamp, isBlackKey, noteName, rgba, MAX_PITCH } from '../util.js';
 import { keymap } from '../keymap.js';
+import { installPianoKeys } from './pianokeys.js';
 import { installNoteGestures } from './pianogestures.js';
 import { noteColors, readableInk } from './clipcolors.js';
 import { centeredPitch, pianoView, zoomPiano } from './pianoview.js';
@@ -47,7 +48,7 @@ const CHORDS = {
 };
 
 export function createPianoRoll(app) {
-  const { store, wm, transport, engine } = app;
+  const { store, wm, transport } = app;
   const BAR = () => barSteps(store.project); // steps per bar / beat in the project's time signature
   const BEAT = () => beatSteps(store.project);
 
@@ -197,7 +198,7 @@ export function createPianoRoll(app) {
     ghostBtn);
 
   const cRuler = h('canvas', { class: 'pr-ruler', 'data-hint': 'Seek in the current pattern or its nearest audible song clip' });
-  const cKeys = h('canvas', { class: 'pr-keys' });
+  const cKeys = h('canvas', { class: 'pr-keys', 'data-hint': 'Play notes · Records when Notes is armed · Right-click to select a pitch' });
   const cGrid = h('canvas', { class: 'pr-grid' });
   const cVel = h('canvas', { class: 'pr-vel' });
   const spacer = h('div', { class: 'pr-spacer' });
@@ -502,7 +503,7 @@ export function createPianoRoll(app) {
       const pitch = PITCHES - 1 - r;
       if (isBlackKey(pitch)) continue;
       const y = r * rh - sy;
-      const down = S.pressed.has(pitch);
+      const down = keyboard.pressed(pitch);
       const grad = ctx.createLinearGradient(0, 0, KEYS_W, 0);
       grad.addColorStop(0, down ? T.keyDownA : T.keyWhiteA); grad.addColorStop(1, down ? T.keyDownB : T.keyWhiteB);
       ctx.fillStyle = grad;
@@ -518,7 +519,7 @@ export function createPianoRoll(app) {
       const pitch = PITCHES - 1 - r;
       if (!isBlackKey(pitch)) continue;
       const y = r * rh - sy;
-      const down = S.pressed.has(pitch);
+      const down = keyboard.pressed(pitch);
       const grad = ctx.createLinearGradient(0, 0, KEYS_W * 0.62, 0);
       grad.addColorStop(0, down ? T.keyDownB : T.keyBlackA); grad.addColorStop(1, down ? T.keyDownA : T.keyBlackB);
       ctx.fillStyle = grad;
@@ -537,7 +538,7 @@ export function createPianoRoll(app) {
       const pitch = PITCHES - 1 - r;
       const y = r * rh - sy;
       const name = kit.get(pitch);
-      const down = S.pressed.has(pitch);
+      const down = keyboard.pressed(pitch);
       ctx.fillStyle = down ? T.keyDownB : name ? T.kitKey : T.kitKeyOff;
       ctx.fillRect(0, y, KEYS_W, rh);
       ctx.fillStyle = 'rgba(0,0,0,.35)';
@@ -622,18 +623,11 @@ export function createPianoRoll(app) {
     requestAnimationFrame(() => { notesDirty = false; store.emit('notes'); });
   }
 
+  const keyboard = installPianoKeys({ app, win, keys: cKeys, grid: scroller, root, S, notes, pitchAt, invalidate });
   installNoteGestures({
     store, win, root, grid: scroller, S, chords: CHORDS, world, pitchAt, snap, notes, noteAt,
-    updateSpacer, emitNotes, invalidate, playPreview,
+    updateSpacer, emitNotes, invalidate, playPreview: keyboard.preview,
   });
-
-  let previewVoices = [];
-  function playPreview(ch, pitch, vel, keepOthers = false) {
-    if (!keepOthers) { for (const v of previewVoices) v?.release(engine.ctx.currentTime); previewVoices = []; }
-    S.pressed.add(pitch);
-    previewVoices.push(engine.preview(ch, pitch, vel, 0.35));
-    setTimeout(() => { S.pressed.delete(pitch); invalidate(); }, 220);
-  }
 
   const wheelVelocity = installEventLane({
     win, main, canvas: cVel, label: velLabel, root, grid: scroller, store, S, notes, emitNotes, invalidate,
@@ -650,42 +644,6 @@ export function createPianoRoll(app) {
   }, { passive: false });
   scroller.addEventListener('scroll', invalidate);
   appearance.on('change', invalidate);
-
-  // piano keys: click to audition
-  let keyHeld = null;
-  cKeys.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    const ch = chan();
-    if (!ch) return;
-    root.focus({ preventScroll: true });
-    cKeys.setPointerCapture(e.pointerId);
-    const y = e.offsetY + scroller.scrollTop;
-    const pitch = pitchAt(y);
-    engine.ensure();
-    keyHeld = { pitch, voice: engine.playNote(ch, pitch, 0.8, engine.ctx.currentTime, Infinity) };
-    S.pressed.add(pitch);
-    invalidate();
-  });
-  cKeys.addEventListener('pointermove', (e) => {
-    if (!keyHeld) return;
-    const pitch = pitchAt(e.offsetY + scroller.scrollTop);
-    if (pitch === keyHeld.pitch) return;
-    keyHeld.voice?.release(engine.ctx.currentTime);
-    S.pressed.delete(keyHeld.pitch);
-    keyHeld = { pitch, voice: engine.playNote(chan(), pitch, 0.8, engine.ctx.currentTime, Infinity) };
-    S.pressed.add(pitch);
-    invalidate();
-  });
-  const releaseKey = () => {
-    if (!keyHeld) return;
-    keyHeld.voice?.release(engine.ctx.currentTime);
-    S.pressed.delete(keyHeld.pitch);
-    keyHeld = null;
-    invalidate();
-  };
-  cKeys.addEventListener('pointerup', releaseKey);
-  cKeys.addEventListener('pointercancel', releaseKey);
-  cKeys.addEventListener('wheel', (e) => { scroller.scrollTop += e.deltaY; }, { passive: true });
 
   // ruler: click to move the playhead
   let rulerDrag = null, seekNotice = null;
